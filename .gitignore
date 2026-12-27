@@ -1,0 +1,25 @@
+# Secrets & local env overrides (never commit keys)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Local debug artifacts & personal photo caches (never commit)
+debug/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# SwiftPM & local app bundle build outputs
+.build/
+build/
+dist/
+.swiftpm/
+
+# macOS & editor artifacts
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
