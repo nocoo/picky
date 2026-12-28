@@ -8,7 +8,6 @@ import {
   DialogTitle,
   LayerCard,
   SegmentControl,
-  Skeleton,
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { Empty } from "@nocoo/basalt/components/empty";
@@ -26,6 +25,12 @@ import {
 } from "@nocoo/basalt/icons";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import {
+  MasonryGrid,
+  MasonryPhotoCard,
+  photoMasonryWeight,
+} from "../components/MasonryPhotoCard.tsx";
+import { DayTheaterSkeleton } from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
   type AlbumPhoto,
@@ -60,59 +65,43 @@ function isInteractiveKeyTarget(target: EventTarget | null): boolean {
   );
 }
 
-/** Domain-specific media tile button (no Basalt equivalent for full-bleed photo grid cards). */
-function PhotoTile({
+function DayPhotoCard({
   photo,
   onSelect,
 }: {
   photo: AlbumPhoto;
   onSelect: (localId: string) => void;
 }) {
+  const badges =
+    photo.isFavorite || photo.decision === "stage_delete" ? (
+      <>
+        {photo.isFavorite ? (
+          <Badge tone="danger" variant="soft" className="backdrop-blur-xs">
+            <Heart aria-hidden="true" className="mr-0.5 size-3" />
+            收藏
+          </Badge>
+        ) : null}
+        {photo.decision === "stage_delete" ? (
+          <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+            待删
+          </Badge>
+        ) : null}
+      </>
+    ) : null;
+
   return (
-    <LayerCard
-      padding="none"
-      className="group overflow-hidden transition-colors hover:border-basalt-ring/40"
-    >
-      <button
-        type="button"
-        onClick={() => onSelect(photo.localId)}
-        className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
-      >
-        <div className="relative aspect-[4/3] w-full">
-          <PhotoFrame
-            photo={photo}
-            desiredSize="thumb"
-            className="size-full"
-            imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-            showSourceBadge
-          />
-          <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1">
-            {photo.isFavorite ? (
-              <Badge tone="danger" variant="soft">
-                <Heart aria-hidden="true" className="mr-0.5 size-3" />
-                收藏
-              </Badge>
-            ) : null}
-            {photo.decision === "stage_delete" ? (
-              <Badge tone="warning" variant="soft">
-                待删
-              </Badge>
-            ) : null}
-          </div>
-        </div>
-        <div className="space-y-1 p-basalt-space-sm">
-          <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
-            <span className="font-mono tabular-nums">
-              {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
-            </span>
-            <span>{formatCategoryLabel(photo.effectiveCategory)}</span>
-          </div>
-          <p className="line-clamp-2 text-basalt-sm text-basalt-foreground">
-            {photo.captionZh ?? photo.filename}
-          </p>
-        </div>
-      </button>
-    </LayerCard>
+    <MasonryPhotoCard
+      photo={photo}
+      onSelect={onSelect}
+      topLeftBadges={badges}
+      metaLeft={
+        <span className="font-mono tabular-nums">
+          {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
+        </span>
+      }
+      metaRight={<span>{formatCategoryLabel(photo.effectiveCategory)}</span>}
+      caption={photo.captionZh ?? photo.filename}
+    />
   );
 }
 
@@ -165,35 +154,55 @@ export function DayTheaterView() {
 
   const fallbackHeading = dayKey ? formatDayHeading(dayKey) : "单日剧场";
 
+  const dayNavActions = (
+    <div className="flex items-center gap-2">
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={!detail?.navigation.prevDayKey}
+        onClick={() =>
+          detail?.navigation.prevDayKey && navigate(`/day/${detail.navigation.prevDayKey}`)
+        }
+      >
+        <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
+        前一天
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={!detail?.navigation.nextDayKey}
+        onClick={() =>
+          detail?.navigation.nextDayKey && navigate(`/day/${detail.navigation.nextDayKey}`)
+        }
+      >
+        后一天
+        <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+      </Button>
+    </div>
+  );
+
   if (loading && !detail) {
     return (
-      <div className="space-y-basalt-layout">
+      <div className="space-y-basalt-space-lg">
         {!compact ? (
           <PageHeader
-            breadcrumbs={[{ href: "/", label: "时光回忆" }, { label: dayKey ?? "加载中" }]}
             title={fallbackHeading}
             description="正在载入当日场景时间轴与还原故事..."
+            actions={dayNavActions}
           />
-        ) : null}
-        <Skeleton className="h-36 w-full rounded-lg" />
-        <div className="grid grid-cols-2 gap-basalt-space-md md:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, idx) => (
-            <Skeleton key={idx} className="aspect-[4/3] rounded-lg" />
-          ))}
-        </div>
+        ) : (
+          <div className="flex items-center justify-end">{dayNavActions}</div>
+        )}
+        <DayTheaterSkeleton />
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="space-y-basalt-layout">
+      <div className="space-y-basalt-space-lg">
         {!compact ? (
-          <PageHeader
-            breadcrumbs={[{ href: "/", label: "时光回忆" }, { label: dayKey ?? "错误" }]}
-            title={fallbackHeading}
-            description="单日剧场加载遇到异常"
-          />
+          <PageHeader title={fallbackHeading} description="单日剧场加载遇到异常" />
         ) : null}
         <Banner
           tone="danger"
@@ -207,13 +216,9 @@ export function DayTheaterView() {
 
   if (!detail) {
     return (
-      <div className="space-y-basalt-layout">
+      <div className="space-y-basalt-space-lg">
         {!compact ? (
-          <PageHeader
-            breadcrumbs={[{ href: "/", label: "时光回忆" }, { label: "单日剧场" }]}
-            title="单日剧场"
-            description="时间轴、地点轨迹、场景章节与每日还原故事"
-          />
+          <PageHeader title="单日剧场" description="时间轴、地点轨迹、场景章节与每日还原故事" />
         ) : null}
         <LayerCard>
           <Empty
@@ -226,47 +231,27 @@ export function DayTheaterView() {
     );
   }
 
-  const { day, scenes, unassignedPhotos, burstClusters, navigation } = detail;
+  const { day, scenes, unassignedPhotos, burstClusters } = detail;
   const activePolicyValue = day.syncPolicy === "inherit" ? "hd_preview" : day.syncPolicy;
   const defaultTzOffset = photos[0]?.captureTzOffset ?? 0;
   const policyDisabled = loading || updatingPolicy || day.dayKey !== resolvedDayKey;
 
   return (
-    <div className="space-y-basalt-layout">
+    <div className="space-y-basalt-space-lg">
       {!compact ? (
         <PageHeader
-          breadcrumbs={[{ href: "/", label: "时光回忆" }, { label: day.dayKey }]}
           title={formatDayHeading(day.dayKey)}
           description={day.placeSummary ?? `${day.photoCount} 张照片 · ${scenes.length} 个场景章节`}
-          actions={
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!navigation.prevDayKey}
-                onClick={() => navigation.prevDayKey && navigate(`/day/${navigation.prevDayKey}`)}
-              >
-                <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
-                前一天
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!navigation.nextDayKey}
-                onClick={() => navigation.nextDayKey && navigate(`/day/${navigation.nextDayKey}`)}
-              >
-                后一天
-                <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
-              </Button>
-            </div>
-          }
+          actions={dayNavActions}
         />
-      ) : null}
+      ) : (
+        <div className="flex items-center justify-end">{dayNavActions}</div>
+      )}
 
       {/* Story + Cloud Sync Policy Controls */}
       <LayerCard className="space-y-basalt-space-md">
         <div className="flex flex-col gap-basalt-space-md lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 space-y-basalt-space-xs">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={syncPolicyTone(day.syncPolicy)} variant="soft">
                 云端策略：{formatSyncPolicyLabel(day.syncPolicy)}
@@ -286,7 +271,7 @@ export function DayTheaterView() {
             {day.placeSummary ? (
               <p className="flex items-center gap-1.5 text-basalt-sm text-basalt-muted-foreground">
                 <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
-                {day.placeSummary}
+                <span>{day.placeSummary}</span>
               </p>
             ) : null}
           </div>
@@ -297,7 +282,7 @@ export function DayTheaterView() {
             </span>
             <SegmentControl
               appearance="surface"
-              legend="当日云端缓存策略"
+              aria-label="当日云端缓存策略"
               disabled={policyDisabled}
               value={activePolicyValue}
               onValueChange={(next) => void updateSyncPolicy(next as SyncPolicy)}
@@ -328,7 +313,7 @@ export function DayTheaterView() {
             ))}
           </div>
           {burstClusters.length > 0 ? (
-            <Button asChild size="sm" variant="secondary">
+            <Button asChild size="sm" variant="secondary" className="shrink-0">
               <Link to={`/curation?day=${day.dayKey}`}>
                 <Sparkles aria-hidden="true" className="mr-1.5 size-3.5" />
                 当日 {burstClusters.length} 组连拍待精选
@@ -339,7 +324,7 @@ export function DayTheaterView() {
       </LayerCard>
 
       {/* Scene Chapters */}
-      <div className="space-y-basalt-layout">
+      <div className="space-y-basalt-space-lg">
         {scenes.map((scene) => {
           const sceneTz = scene.photos[0]?.captureTzOffset ?? defaultTzOffset;
           return (
@@ -368,25 +353,25 @@ export function DayTheaterView() {
                 }
               />
               {scene.storySnippet ? (
-                <p className="text-basalt-base text-basalt-muted-foreground">
+                <p className="text-basalt-sm leading-relaxed text-basalt-muted-foreground">
                   {scene.storySnippet}
                 </p>
               ) : null}
               {scene.decisionTip ? (
-                <p className="flex items-center gap-1.5 text-basalt-sm text-basalt-muted-foreground">
+                <p className="flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
                   <Layers aria-hidden="true" className="size-3.5 shrink-0 text-basalt-primary" />
-                  精选提示：{scene.decisionTip}
+                  <span>精选提示：{scene.decisionTip}</span>
                 </p>
               ) : null}
-              <div className="grid grid-cols-2 gap-basalt-space-md sm:grid-cols-3 lg:grid-cols-4">
-                {scene.photos.map((photo) => (
-                  <PhotoTile
-                    key={photo.localId}
-                    photo={photo}
-                    onSelect={(id) => setSelectedPhotoId(id)}
-                  />
-                ))}
-              </div>
+              <MasonryGrid
+                items={scene.photos}
+                variant="gallery"
+                getKey={(photo) => photo.localId}
+                getWeight={(photo) => photoMasonryWeight(photo)}
+                renderItem={(photo) => (
+                  <DayPhotoCard photo={photo} onSelect={(id) => setSelectedPhotoId(id)} />
+                )}
+              />
             </section>
           );
         })}
@@ -401,15 +386,15 @@ export function DayTheaterView() {
                 </span>
               }
             />
-            <div className="grid grid-cols-2 gap-basalt-space-md sm:grid-cols-3 lg:grid-cols-4">
-              {unassignedPhotos.map((photo) => (
-                <PhotoTile
-                  key={photo.localId}
-                  photo={photo}
-                  onSelect={(id) => setSelectedPhotoId(id)}
-                />
-              ))}
-            </div>
+            <MasonryGrid
+              items={unassignedPhotos}
+              variant="gallery"
+              getKey={(photo) => photo.localId}
+              getWeight={(photo) => photoMasonryWeight(photo)}
+              renderItem={(photo) => (
+                <DayPhotoCard photo={photo} onSelect={(id) => setSelectedPhotoId(id)} />
+              )}
+            />
           </section>
         ) : null}
       </div>
@@ -489,7 +474,7 @@ export function DayTheaterView() {
                   {bridgeOnline && !forceOfflinePreview ? (
                     <SegmentControl
                       appearance="surface"
-                      legend="灯箱清晰度选择"
+                      aria-label="灯箱清晰度选择"
                       value={lightboxSize}
                       onValueChange={(val) => setLightboxSize(val as DesiredMediaSize)}
                       options={[

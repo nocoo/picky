@@ -1,4 +1,4 @@
-import { Badge, Button, Field, Input, LayerCard, Skeleton } from "@nocoo/basalt";
+import { Badge, Button, Field, Input, LayerCard } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { Code } from "@nocoo/basalt/components/code";
 import { Empty } from "@nocoo/basalt/components/empty";
@@ -6,6 +6,7 @@ import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import { Check, Pencil, RefreshCw, ShieldCheck, Users, X } from "@nocoo/basalt/icons";
 import { type FormEvent, useState } from "react";
+import { PeopleSkeletonGrid } from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import { type PersonRecord, formatRelationshipLabel } from "../models/album.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
@@ -90,11 +91,12 @@ function PersonCard({
   // Match strict backend privacy rules: external preview NEVER falls back to private displayName.
   const previewDisplay = displayName.trim() || person.roleHint || `未命名 #${person.id}`;
   const previewExternal = externalAlias.trim() || person.roleHint || `未命名 #${person.id}`;
+  const samples = person.samplePhotos.slice(0, 4);
 
   return (
     <LayerCard className="flex flex-col justify-between gap-basalt-space-md">
-      <div className="space-y-basalt-space-md">
-        <div className="flex items-start gap-basalt-space-md">
+      <div className="space-y-3">
+        <div className="flex items-start gap-3">
           <div className="size-16 shrink-0 overflow-hidden rounded-md border border-basalt-border">
             {person.coverPhoto ? (
               <PhotoFrame photo={person.coverPhoto} desiredSize="thumb" className="size-full" />
@@ -105,13 +107,13 @@ function PersonCard({
             )}
           </div>
 
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="truncate text-basalt-lg font-semibold text-basalt-foreground">
                 {person.effectiveDisplayLabel}
               </h3>
               {!editing ? (
-                <Button size="sm" variant="ghost" onClick={startEdit}>
+                <Button size="sm" variant="ghost" onClick={startEdit} className="shrink-0">
                   <Pencil aria-hidden="true" className="mr-1 size-3.5" />
                   编辑昵称
                 </Button>
@@ -129,7 +131,7 @@ function PersonCard({
               </Badge>
             </div>
             <p className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
-              关联 {person.photoCount} 张照片 · 模板占位符 <Code>{`{{p:${person.id}}}`}</Code>
+              关联 {person.photoCount} 张照片 · 占位符 <Code>{`{{p:${person.id}}}`}</Code>
             </p>
           </div>
         </div>
@@ -200,9 +202,13 @@ function PersonCard({
               </div>
             </LayerCard.Well>
           </form>
-        ) : person.samplePhotos.length > 0 ? (
+        ) : null}
+      </div>
+
+      {!editing ? (
+        samples.length > 0 ? (
           <div className="grid grid-cols-4 gap-1.5">
-            {person.samplePhotos.slice(0, 4).map((photo) => (
+            {samples.map((photo) => (
               <PhotoFrame
                 key={photo.localId}
                 photo={photo}
@@ -211,8 +217,12 @@ function PersonCard({
               />
             ))}
           </div>
-        ) : null}
-      </div>
+        ) : (
+          <div className="flex h-16 items-center justify-center rounded-sm border border-dashed border-basalt-border/60 bg-basalt-muted/20 text-basalt-xs text-basalt-muted-foreground">
+            暂无关联示例照片
+          </div>
+        )
+      ) : null}
     </LayerCard>
   );
 }
@@ -222,7 +232,7 @@ export function PeopleView() {
   const { people, loading, error, savingIds, updatePerson, refresh } = usePeopleDirectory();
 
   return (
-    <div className="space-y-basalt-layout">
+    <div className="space-y-basalt-space-lg">
       {!compact ? (
         <PageHeader
           title="人物与角色映射"
@@ -234,10 +244,18 @@ export function PeopleView() {
             </Button>
           }
         />
-      ) : null}
+      ) : (
+        <div className="flex items-center justify-end">
+          <Button size="sm" variant="secondary" onClick={refresh}>
+            <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
+            刷新
+          </Button>
+        </div>
+      )}
 
       <Banner
         tone="info"
+        size="sm"
         icon={<ShieldCheck aria-hidden="true" className="size-4" />}
         title="双通道动态渲染，改名零重算大模型"
         description="数据库中的故事与描述均使用 {{p:id}} 占位符存储。修改昵称后会即时生效于全部页面，并原子化更新相册与对外脱敏两套 CJK FTS5 索引。"
@@ -252,41 +270,39 @@ export function PeopleView() {
         />
       ) : null}
 
-      <SectionRule
-        title="人物目录"
-        actions={
-          <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
-            共 {people.length} 位角色 / 人物
-          </span>
-        }
-      />
+      <section className="space-y-basalt-space-sm">
+        <SectionRule
+          title="人物目录"
+          actions={
+            <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
+              共 {people.length} 位角色 / 人物
+            </span>
+          }
+        />
 
-      {loading && people.length === 0 ? (
-        <div className="grid grid-cols-1 gap-basalt-space-md lg:grid-cols-2">
-          {Array.from({ length: 3 }).map((_, idx) => (
-            <Skeleton key={idx} className="h-44 rounded-lg" />
-          ))}
-        </div>
-      ) : people.length === 0 ? (
-        <LayerCard>
-          <Empty
-            title="暂无人物记录"
-            description="完成照片同步后，系统会自动汇聚识别到的角色与人物聚类。"
-            icon={<Users aria-hidden="true" className="size-5" />}
-          />
-        </LayerCard>
-      ) : (
-        <div className="grid grid-cols-1 gap-basalt-space-md lg:grid-cols-2">
-          {people.map((person) => (
-            <PersonCard
-              key={person.id}
-              person={person}
-              saving={savingIds.has(person.id)}
-              onSave={updatePerson}
+        {loading && people.length === 0 ? (
+          <PeopleSkeletonGrid count={3} />
+        ) : people.length === 0 ? (
+          <LayerCard>
+            <Empty
+              title="暂无人物记录"
+              description="完成照片同步后，系统会自动汇聚识别到的角色与人物聚类。"
+              icon={<Users aria-hidden="true" className="size-5" />}
             />
-          ))}
-        </div>
-      )}
+          </LayerCard>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {people.map((person) => (
+              <PersonCard
+                key={person.id}
+                person={person}
+                saving={savingIds.has(person.id)}
+                onSave={updatePerson}
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

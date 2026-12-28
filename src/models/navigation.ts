@@ -61,12 +61,61 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
 ];
 
+export interface PageBreadcrumb {
+  readonly href?: string;
+  readonly label: string;
+}
+
+export interface PageChrome {
+  readonly title: string;
+  readonly breadcrumbs: readonly PageBreadcrumb[];
+}
+
 export function findNavItem(pathname: string): NavItem | undefined {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
   const all = NAV_GROUPS.flatMap((g) => g.items);
-  if (pathname === "/") {
+  if (normalized === "/") {
     return all.find((item) => item.href === "/");
   }
   return all.find(
-    (item) => item.href !== "/" && (pathname === item.href || pathname.startsWith(`${item.href}/`)),
+    (item) =>
+      item.href !== "/" && (normalized === item.href || normalized.startsWith(`${item.href}/`)),
   );
+}
+
+export function resolvePageChrome(pathname: string): PageChrome {
+  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
+  if (normalized === "/") {
+    return { title: "时光回忆", breadcrumbs: [] };
+  }
+  if (normalized === "/day") {
+    return {
+      title: "单日剧场",
+      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+    };
+  }
+  if (normalized.startsWith("/day/")) {
+    const rawDayKey = normalized.slice("/day/".length).split("/")[0] ?? "";
+    let decodedDayKey: string;
+    try {
+      decodedDayKey = decodeURIComponent(rawDayKey);
+    } catch {
+      decodedDayKey = rawDayKey;
+    }
+    return {
+      title: decodedDayKey || "单日剧场",
+      breadcrumbs: [
+        { href: "/", label: "时光回忆" },
+        { href: "/day", label: "单日剧场" },
+      ],
+    };
+  }
+  const navItem = findNavItem(normalized);
+  if (navItem) {
+    return {
+      title: navItem.label,
+      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+    };
+  }
+  return { title: "时光回忆", breadcrumbs: [] };
 }

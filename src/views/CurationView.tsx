@@ -1,13 +1,4 @@
-import {
-  Badge,
-  Button,
-  Kbd,
-  LayerCard,
-  SegmentControl,
-  Skeleton,
-  StatCard,
-  StatGrid,
-} from "@nocoo/basalt";
+import { Badge, Button, Kbd, LayerCard, SegmentControl, StatCard, StatGrid } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { Empty } from "@nocoo/basalt/components/empty";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
@@ -30,6 +21,15 @@ import {
 } from "@nocoo/basalt/icons";
 import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import {
+  MasonryGrid,
+  MasonryPhotoCard,
+  photoMasonryWeight,
+} from "../components/MasonryPhotoCard.tsx";
+import {
+  CurationDarkroomSkeleton,
+  MasonryPhotoSkeletonGrid,
+} from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import { formatBytes, formatCategoryLabel, formatTimeOfDay } from "../models/album.ts";
 import {
@@ -97,129 +97,135 @@ function TopicPhotoGrid({
 
   return (
     <div className="space-y-basalt-space-md">
-      <div className="grid grid-cols-1 gap-basalt-space-md sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        {photos.map((photo) => (
-          <LayerCard key={photo.localId} padding="none" className="flex flex-col overflow-hidden">
-            <div className="relative aspect-[4/3] w-full">
-              <PhotoFrame photo={photo} desiredSize="thumb" className="size-full" showSourceBadge />
-              <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap gap-1">
-                {photo.isProtected ? (
-                  <Badge tone="info" variant="soft">
-                    <ShieldCheck aria-hidden="true" className="mr-0.5 size-3" />
-                    受保护
-                  </Badge>
-                ) : null}
-                {photo.decision === "stage_delete" ? (
-                  <Badge tone="warning" variant="soft">
-                    已待删
-                  </Badge>
-                ) : photo.decision === "keep" ? (
-                  <Badge tone="success" variant="soft">
-                    已保留
-                  </Badge>
-                ) : null}
+      <MasonryGrid
+        items={photos}
+        variant="action"
+        getKey={(photo) => photo.localId}
+        getWeight={(photo) => photoMasonryWeight(photo, 0.65)}
+        renderItem={(photo) => {
+          const badges = (
+            <>
+              {photo.isProtected ? (
+                <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                  <ShieldCheck aria-hidden="true" className="mr-0.5 size-3" />
+                  受保护
+                </Badge>
+              ) : null}
+              {photo.decision === "stage_delete" ? (
+                <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+                  已待删
+                </Badge>
+              ) : photo.decision === "keep" ? (
+                <Badge tone="success" variant="soft" className="backdrop-blur-xs">
+                  已保留
+                </Badge>
+              ) : null}
+            </>
+          );
+
+          const subMeta = (
+            <>
+              {photo.blurProb !== null ? (
+                <span>模糊 {(photo.blurProb * 100).toFixed(0)}%</span>
+              ) : null}
+              {photo.qualScore !== null ? <span>评分 {photo.qualScore.toFixed(1)}</span> : null}
+              {photo.origBytes ? <span>{formatBytes(photo.origBytes)}</span> : null}
+            </>
+          );
+
+          const footer = readOnly ? (
+            <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
+              <span className="truncate">
+                {photo.isFavorite
+                  ? "红心收藏自动保护"
+                  : photo.effectiveCategory === "document"
+                    ? "重要票据文档保护"
+                    : photo.adjustmentsState !== 0
+                      ? "已编辑照片保护"
+                      : "系统只读保护"}
+              </span>
+              {photo.isFavorite ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={submitting}
+                  onClick={() => onToggleFavorite(photo.localId, false, photo.decisionVersion ?? 1)}
+                  className="shrink-0 whitespace-nowrap"
+                >
+                  取消收藏
+                </Button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <Button
+                size="sm"
+                variant={photo.decision === "keep" ? "secondary" : "ghost"}
+                disabled={submitting}
+                className="shrink-0 whitespace-nowrap"
+                onClick={() =>
+                  onDecide(
+                    photo.localId,
+                    photo.decision,
+                    photo.decidedBy,
+                    photo.decisionVersion ?? 1,
+                    "keep",
+                  )
+                }
+              >
+                <Check aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
+                保留
+              </Button>
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="收藏保护该照片"
+                  disabled={submitting}
+                  onClick={() => onToggleFavorite(photo.localId, true, photo.decisionVersion ?? 1)}
+                >
+                  <Heart aria-hidden="true" className="size-3.5" />
+                </Button>
+                <Button
+                  size="sm"
+                  variant={photo.decision === "stage_delete" ? "destructive" : "secondary"}
+                  disabled={submitting}
+                  className="shrink-0 whitespace-nowrap"
+                  onClick={() =>
+                    onDecide(
+                      photo.localId,
+                      photo.decision,
+                      photo.decidedBy,
+                      photo.decisionVersion ?? 1,
+                      "stage_delete",
+                    )
+                  }
+                >
+                  <Trash2 aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
+                  待删
+                </Button>
               </div>
             </div>
+          );
 
-            <div className="flex flex-1 flex-col justify-between gap-2 p-basalt-space-sm">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-basalt-xs text-basalt-muted-foreground">
-                  <Link to={`/day/${photo.dayKey}`} className="font-mono hover:underline">
-                    {photo.dayKey} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
-                  </Link>
-                  <span>{formatCategoryLabel(photo.effectiveCategory)}</span>
-                </div>
-                <p className="line-clamp-2 text-basalt-sm text-basalt-foreground">
-                  {photo.captionZh ?? photo.filename}
-                </p>
-                <div className="flex flex-wrap gap-1.5 text-basalt-xs tabular-nums text-basalt-muted-foreground">
-                  {photo.blurProb !== null ? (
-                    <span>模糊 {(photo.blurProb * 100).toFixed(0)}%</span>
-                  ) : null}
-                  {photo.qualScore !== null ? <span>评分 {photo.qualScore.toFixed(1)}</span> : null}
-                  {photo.origBytes ? <span>{formatBytes(photo.origBytes)}</span> : null}
-                </div>
-              </div>
-
-              {readOnly ? (
-                <div className="flex items-center justify-between pt-1 text-basalt-xs text-basalt-muted-foreground">
-                  <span>
-                    {photo.isFavorite
-                      ? "红心收藏自动保护"
-                      : photo.effectiveCategory === "document"
-                        ? "重要票据文档保护"
-                        : photo.adjustmentsState !== 0
-                          ? "已编辑照片保护"
-                          : "系统只读保护"}
-                  </span>
-                  {photo.isFavorite ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={submitting}
-                      onClick={() =>
-                        onToggleFavorite(photo.localId, false, photo.decisionVersion ?? 1)
-                      }
-                    >
-                      取消收藏
-                    </Button>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-1.5 pt-1">
-                  <Button
-                    size="sm"
-                    variant={photo.decision === "keep" ? "secondary" : "ghost"}
-                    disabled={submitting}
-                    onClick={() =>
-                      onDecide(
-                        photo.localId,
-                        photo.decision,
-                        photo.decidedBy,
-                        photo.decisionVersion ?? 1,
-                        "keep",
-                      )
-                    }
-                  >
-                    <Check aria-hidden="true" className="mr-1 size-3.5" />
-                    保留
-                  </Button>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label="收藏保护该照片"
-                      disabled={submitting}
-                      onClick={() =>
-                        onToggleFavorite(photo.localId, true, photo.decisionVersion ?? 1)
-                      }
-                    >
-                      <Heart aria-hidden="true" className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant={photo.decision === "stage_delete" ? "destructive" : "secondary"}
-                      disabled={submitting}
-                      onClick={() =>
-                        onDecide(
-                          photo.localId,
-                          photo.decision,
-                          photo.decidedBy,
-                          photo.decisionVersion ?? 1,
-                          "stage_delete",
-                        )
-                      }
-                    >
-                      <Trash2 aria-hidden="true" className="mr-1 size-3.5" />
-                      待删
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </LayerCard>
-        ))}
-      </div>
+          return (
+            <MasonryPhotoCard
+              photo={photo}
+              href={`/day/${photo.dayKey}`}
+              topLeftBadges={badges}
+              metaLeft={
+                <Link to={`/day/${photo.dayKey}`} className="font-mono hover:underline">
+                  {photo.dayKey} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
+                </Link>
+              }
+              metaRight={<span>{formatCategoryLabel(photo.effectiveCategory)}</span>}
+              caption={photo.captionZh ?? photo.filename}
+              subMeta={subMeta}
+              footer={footer}
+            />
+          );
+        }}
+      />
       {hasMore && onLoadMore ? (
         <div className="flex justify-center">
           <Button size="sm" variant="secondary" loading={loadingMore} onClick={onLoadMore}>
@@ -613,7 +619,7 @@ export function CurationView() {
   );
 
   return (
-    <div className="space-y-basalt-layout">
+    <div className="space-y-basalt-space-lg">
       {!compact ? (
         <PageHeader
           title="精选整理"
@@ -663,7 +669,7 @@ export function CurationView() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentControl
           appearance="surface"
-          legend="选择精选整理分区"
+          aria-label="选择精选整理分区"
           value={activeTab}
           onValueChange={(val) => setActiveTab(val as CurationTab)}
           options={tabOptions}
@@ -680,20 +686,22 @@ export function CurationView() {
       ) : null}
 
       {loading && !queue ? (
-        <div className="space-y-basalt-space-md">
-          <Skeleton className="h-[460px] w-full rounded-lg" />
-          <div className="grid grid-cols-4 gap-basalt-space-sm">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-24 rounded-md" />
-            ))}
-          </div>
-        </div>
+        activeTab === "clusters" ? (
+          <CurationDarkroomSkeleton />
+        ) : (
+          <MasonryPhotoSkeletonGrid
+            count={8}
+            variant="action"
+            withFooter
+            footerMode={activeTab === "protectedDocs" ? "readonly" : "actions"}
+          />
+        )
       ) : activeTab === "clusters" ? (
         activeCluster && focusedMember && displayedMember ? (
           <div className="space-y-basalt-space-md">
             {/* Cluster Context Header */}
             <LayerCard padding="sm" className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge tone="info" variant="soft">
                   {formatClusterKindLabel(activeCluster.kind)}
                 </Badge>
@@ -703,7 +711,7 @@ export function CurationView() {
                 >
                   {activeCluster.dayKey}
                 </Link>
-                <span className="text-basalt-base font-medium text-basalt-foreground">
+                <span className="truncate text-basalt-base font-medium text-basalt-foreground">
                   {activeCluster.sceneTitle ?? activeCluster.dayStoryTitle ?? "连拍场景"}
                 </span>
                 {activeCluster.placeLabel ? (
@@ -717,7 +725,7 @@ export function CurationView() {
                 </Badge>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -757,7 +765,7 @@ export function CurationView() {
             <LayerCard padding="none" className="overflow-hidden">
               <div
                 ref={stageRef}
-                className="relative flex h-[420px] items-center justify-center overflow-hidden bg-basalt-muted/60 dark:bg-basalt-background md:h-[520px]"
+                className="relative flex h-[380px] items-center justify-center overflow-hidden bg-basalt-muted/60 dark:bg-basalt-background md:h-[460px]"
               >
                 <div
                   aria-hidden={effectiveBlinkActive}
@@ -853,7 +861,7 @@ export function CurationView() {
                 </div>
 
                 {/* Top-right Loupe & Blink Diff Controls */}
-                <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+                <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5">
                   <Button
                     size="sm"
                     variant={loupeEnabled ? "default" : "secondary"}
@@ -899,7 +907,7 @@ export function CurationView() {
 
               {/* Filmstrip Multi-Keep Selector */}
               <div className="space-y-basalt-space-sm border-t border-basalt-border p-basalt-space-md">
-                <div className="grid grid-cols-2 gap-basalt-space-sm sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6">
                   {members.map((member, idx) => {
                     const isKept = member.isProtected || keepIds.has(member.photoId);
                     const isFocused = idx === safeFocusedIndex;
@@ -921,7 +929,7 @@ export function CurationView() {
                             setFocusedIndex(idx);
                             setBlinkActive(false);
                           }}
-                          className="relative block aspect-[4/3] w-full focus-visible:outline-2 focus-visible:outline-basalt-ring disabled:opacity-60"
+                          className="relative block aspect-[4/3] w-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring disabled:opacity-60"
                         >
                           <PhotoFrame
                             photo={member.photo}
@@ -963,7 +971,7 @@ export function CurationView() {
                 </div>
 
                 {/* Action & Shortcut Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-basalt-border/50 pt-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       size="sm"

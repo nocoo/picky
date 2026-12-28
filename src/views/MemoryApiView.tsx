@@ -1,9 +1,10 @@
-import { Badge, Button, Field, Input, LayerCard, SegmentControl, Skeleton } from "@nocoo/basalt";
+import { Badge, Button, Field, Input, LayerCard, SegmentControl } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { Code, CodeBlock } from "@nocoo/basalt/components/code";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import { Play, ShieldCheck } from "@nocoo/basalt/icons";
+import { JsonResponseSkeleton } from "../components/PageSkeletons.tsx";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import {
   type AliasMode,
@@ -55,7 +56,7 @@ export function MemoryApiView() {
   } = useMemoryApiExplorer();
 
   return (
-    <div className="space-y-basalt-layout">
+    <div className="space-y-basalt-space-lg">
       {!compact ? (
         <PageHeader
           title="记忆 API"
@@ -65,6 +66,7 @@ export function MemoryApiView() {
 
       <Banner
         tone="info"
+        size="sm"
         icon={<ShieldCheck aria-hidden="true" className="size-4" />}
         title="严格只读、独立脱敏检索 & 零密钥泄露"
         description={
@@ -78,17 +80,17 @@ export function MemoryApiView() {
       />
 
       <LayerCard className="space-y-basalt-space-md">
-        <div className="flex flex-col gap-basalt-space-md lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <SegmentControl
             appearance="surface"
-            legend="选择 Day-Memory API 端点"
+            aria-label="选择 Day-Memory API 端点"
             value={endpoint}
             onValueChange={(val) => setEndpoint(val as MemoryApiEndpoint)}
             options={ENDPOINT_OPTIONS}
           />
           <SegmentControl
             appearance="surface"
-            legend="人物渲染模式"
+            aria-label="人物渲染模式"
             value={aliasMode}
             onValueChange={(val) => setAliasMode(val as AliasMode)}
             options={ALIAS_MODE_OPTIONS}
@@ -106,7 +108,7 @@ export function MemoryApiView() {
                     placeholder="2026-12-26"
                   />
                 </Field>
-                <Button onClick={executePreview} loading={loading}>
+                <Button onClick={executePreview} loading={loading} className="shrink-0">
                   <Play aria-hidden="true" className="mr-1.5 size-3.5" />
                   实时调试
                 </Button>
@@ -137,7 +139,7 @@ export function MemoryApiView() {
               <Field label="结束日期 to（闭区间最多 90 个自然日）" className="flex-1">
                 <Input value={toDate} onChange={(e) => setToDate(e.target.value)} />
               </Field>
-              <Button onClick={executePreview} loading={loading}>
+              <Button onClick={executePreview} loading={loading} className="shrink-0">
                 <Play aria-hidden="true" className="mr-1.5 size-3.5" />
                 实时调试
               </Button>
@@ -153,7 +155,7 @@ export function MemoryApiView() {
                   placeholder="12-26"
                 />
               </Field>
-              <Button onClick={executePreview} loading={loading}>
+              <Button onClick={executePreview} loading={loading} className="shrink-0">
                 <Play aria-hidden="true" className="mr-1.5 size-3.5" />
                 实时调试
               </Button>
@@ -183,7 +185,7 @@ export function MemoryApiView() {
                   placeholder="北京"
                 />
               </Field>
-              <Button onClick={executePreview} loading={loading}>
+              <Button onClick={executePreview} loading={loading} className="shrink-0">
                 <Play aria-hidden="true" className="mr-1.5 size-3.5" />
                 实时调试
               </Button>
@@ -192,32 +194,36 @@ export function MemoryApiView() {
         </LayerCard.Well>
       </LayerCard>
 
-      <section className="space-y-basalt-space-sm">
-        <SectionRule title="外部调用示例 (cURL)" />
-        <CodeBlock title={`GET /api/v1/memories/${relativeEndpointPath}`}>{curlCommand}</CodeBlock>
-      </section>
-
-      <section className="space-y-basalt-space-sm">
-        <SectionRule
-          title="实时返回结果"
-          actions={
-            statusMs !== null ? (
-              <Badge tone="success" variant="soft">
-                200 OK · {statusMs} ms
-              </Badge>
-            ) : null
-          }
-        />
-        {error ? (
-          <Banner tone="danger" title="请求返回错误" description={error} />
-        ) : loading || !responseJson ? (
-          <Skeleton className="h-72 w-full rounded-lg" />
-        ) : (
-          <CodeBlock title="application/json" lineNumbers>
-            {responseJson}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
+        <section className="min-w-0 space-y-basalt-space-sm xl:col-span-5">
+          <SectionRule title="外部调用示例 (cURL)" />
+          <CodeBlock title={`GET /api/v1/memories/${relativeEndpointPath}`}>
+            {curlCommand}
           </CodeBlock>
-        )}
-      </section>
+        </section>
+
+        <section className="min-w-0 space-y-basalt-space-sm xl:col-span-7">
+          <SectionRule
+            title="实时返回结果"
+            actions={
+              statusMs !== null ? (
+                <Badge tone="success" variant="soft">
+                  200 OK · {statusMs} ms
+                </Badge>
+              ) : null
+            }
+          />
+          {error ? (
+            <Banner tone="danger" title="请求返回错误" description={error} />
+          ) : loading || !responseJson ? (
+            <JsonResponseSkeleton />
+          ) : (
+            <CodeBlock title="application/json" lineNumbers>
+              {responseJson}
+            </CodeBlock>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

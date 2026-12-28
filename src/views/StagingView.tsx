@@ -11,7 +11,6 @@ import {
   Button,
   LayerCard,
   SegmentControl,
-  Skeleton,
   StatCard,
   StatGrid,
 } from "@nocoo/basalt";
@@ -32,7 +31,12 @@ import {
 } from "@nocoo/basalt/icons";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import { PhotoFrame } from "../components/PhotoFrame.tsx";
+import {
+  MasonryGrid,
+  MasonryPhotoCard,
+  photoMasonryWeight,
+} from "../components/MasonryPhotoCard.tsx";
+import { StagingPhotosSkeleton } from "../components/PageSkeletons.tsx";
 import {
   formatBytes,
   formatCategoryLabel,
@@ -132,7 +136,7 @@ export function StagingView() {
   };
 
   return (
-    <div className="space-y-basalt-layout">
+    <div className="space-y-basalt-space-lg">
       {!compact ? (
         <PageHeader
           title="待删队列"
@@ -155,6 +159,7 @@ export function StagingView() {
 
       <Banner
         tone="info"
+        size="sm"
         icon={<ShieldCheck aria-hidden="true" className="size-4" />}
         title="Fail-Closed 安全删除保障（保留 30 天可恢复期）"
         description="删除操作严格走官方 PhotoKit 单次批量确认，不会永久粉碎文件，照片会移入系统「最近删除」保留 30 天；收藏、已编辑及文档票据资产在云端与 Mac Bridge 双端均被硬性拦截。"
@@ -219,6 +224,7 @@ export function StagingView() {
       {protectedStagedCount > 0 ? (
         <Banner
           tone="info"
+          size="sm"
           title={`有 ${protectedStagedCount} 张待删照片已触发自动保护`}
           description="这些照片在同步后被标记为收藏、已编辑或文档，已自动排除在删除执行批次外，可随时移出待删清单。"
         />
@@ -227,6 +233,7 @@ export function StagingView() {
       {unownedStagedCount > 0 ? (
         <Banner
           tone="warning"
+          size="sm"
           title={`有 ${unownedStagedCount} 张待删照片缺少来源图库归属记录`}
           description="为防止跨图库误删，缺少来源图库标识的照片暂不可创建删除任务；请在原 Mac 连接 Bridge 重新同步一次即可绑定归属。"
         />
@@ -277,8 +284,8 @@ export function StagingView() {
       ) : null}
 
       {/* Primary Execution Card */}
-      <LayerCard className="flex flex-col gap-basalt-space-md md:flex-row md:items-center md:justify-between">
-        <div className="space-y-2">
+      <LayerCard className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 flex-1 space-y-2">
           <h2 className="text-basalt-lg font-semibold text-basalt-foreground">
             {canExecuteSelectedLibraryLocally
               ? "Mac Bridge 已在线：可一键安全移入系统「最近删除」"
@@ -289,7 +296,7 @@ export function StagingView() {
           {libraryBuckets.length > 1 && activeLibraryId ? (
             <SegmentControl
               appearance="surface"
-              legend="按来源 Apple Photos 图库选择提交批次"
+              aria-label="按来源 Apple Photos 图库选择提交批次"
               value={activeLibraryId}
               onValueChange={setSelectedLibraryId}
               options={libraryOptions}
@@ -304,7 +311,7 @@ export function StagingView() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="secondary"
@@ -383,7 +390,7 @@ export function StagingView() {
               </span>
             }
           />
-          <div className="space-y-basalt-space-sm">
+          <div className="space-y-2">
             {(data?.deleteJobs ?? []).map((job) => {
               const badge = formatDeleteJobStatus(job.status);
               return (
@@ -392,7 +399,7 @@ export function StagingView() {
                   padding="sm"
                   className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-basalt-sm font-semibold">任务 #{job.id}</span>
                       <Badge tone={badge.tone} variant="soft">
@@ -414,7 +421,7 @@ export function StagingView() {
                   </div>
 
                   {job.status === "queued" ? (
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -443,7 +450,7 @@ export function StagingView() {
                       ) : null}
                     </div>
                   ) : job.status === "running" ? (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {job.phase === "claimed" &&
                       resumableJobIds.has(job.id) &&
                       canExecuteJobLocally(job) ? (
@@ -507,18 +514,14 @@ export function StagingView() {
         <SectionRule
           title="待删暂存照片清单"
           actions={
-            <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
+            <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
               共 {data?.stagedPhotos.length ?? 0} 张
             </span>
           }
         />
 
         {loading && !data ? (
-          <div className="grid grid-cols-2 gap-basalt-space-md md:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Skeleton key={i} className="h-44 rounded-lg" />
-            ))}
-          </div>
+          <StagingPhotosSkeleton />
         ) : groupedByDay.length === 0 ? (
           <LayerCard>
             <Empty
@@ -533,10 +536,10 @@ export function StagingView() {
             />
           </LayerCard>
         ) : (
-          <div className="space-y-basalt-layout">
+          <div className="space-y-basalt-space-lg">
             {groupedByDay.map(([dayKey, photos]) => (
               <div key={dayKey} className="space-y-basalt-space-sm">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <Link
                     to={`/day/${dayKey}`}
                     className="text-basalt-base font-semibold text-basalt-foreground hover:text-basalt-primary hover:underline"
@@ -547,72 +550,70 @@ export function StagingView() {
                     {photos.length} 张待删
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-basalt-space-md sm:grid-cols-3 lg:grid-cols-4">
-                  {photos.map((photo) => {
+                <MasonryGrid
+                  items={photos}
+                  variant="action"
+                  getKey={(photo) => photo.localId}
+                  getWeight={(photo) => photoMasonryWeight(photo, 0.65)}
+                  renderItem={(photo) => {
                     const isLocked = photo.deleteJobId !== null;
                     const isProtected = photo.isProtected === true;
                     const isMissing = photo.assetStatus !== "active";
+                    const badges =
+                      isLocked || isProtected || isMissing ? (
+                        <>
+                          {isLocked ? (
+                            <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+                              任务 #{photo.deleteJobId} 锁定中
+                            </Badge>
+                          ) : null}
+                          {isProtected ? (
+                            <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                              已受保护 · 跳过删除
+                            </Badge>
+                          ) : null}
+                          {isMissing ? (
+                            <Badge tone="neutral" variant="soft" className="backdrop-blur-xs">
+                              资产缺失 · 不可执行
+                            </Badge>
+                          ) : null}
+                        </>
+                      ) : null;
+
                     return (
-                      <LayerCard
-                        key={photo.localId}
-                        padding="none"
-                        className="flex flex-col overflow-hidden"
-                      >
-                        <div className="relative aspect-[4/3] w-full">
-                          <PhotoFrame
-                            photo={photo}
-                            desiredSize="thumb"
-                            className="size-full"
-                            showSourceBadge
-                          />
-                          <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap gap-1">
-                            {isLocked ? (
-                              <Badge tone="warning" variant="soft">
-                                任务 #{photo.deleteJobId} 锁定中
-                              </Badge>
-                            ) : null}
-                            {isProtected ? (
-                              <Badge tone="info" variant="soft">
-                                已受保护 · 跳过删除
-                              </Badge>
-                            ) : null}
-                            {isMissing ? (
-                              <Badge tone="neutral" variant="soft">
-                                资产缺失 · 不可执行
-                              </Badge>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex flex-1 flex-col justify-between gap-2 p-basalt-space-sm">
-                          <div className="space-y-0.5">
-                            <div className="flex items-center justify-between text-basalt-xs text-basalt-muted-foreground">
-                              <span className="font-mono tabular-nums">
-                                {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
-                              </span>
-                              <span>{formatCategoryLabel(photo.effectiveCategory)}</span>
-                            </div>
-                            <p className="line-clamp-1 text-basalt-sm text-basalt-foreground">
-                              {photo.captionZh ?? photo.filename}
-                            </p>
-                            <p className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
-                              {photo.filename} · {formatBytes(photo.origBytes)}
-                            </p>
-                          </div>
+                      <MasonryPhotoCard
+                        photo={photo}
+                        href={`/day/${photo.dayKey}`}
+                        topLeftBadges={badges}
+                        metaLeft={
+                          <span className="font-mono tabular-nums">
+                            {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
+                          </span>
+                        }
+                        metaRight={<span>{formatCategoryLabel(photo.effectiveCategory)}</span>}
+                        caption={photo.captionZh ?? photo.filename}
+                        subMeta={
+                          <span>
+                            {photo.filename} · {formatBytes(photo.origBytes)}
+                          </span>
+                        }
+                        footer={
                           <Button
                             size="sm"
                             variant="secondary"
+                            className="w-full justify-center whitespace-nowrap"
                             disabled={isLocked || isMissing || busyAction !== null}
                             loading={busyAction === `restore:${photo.localId}`}
                             onClick={() => void restorePhoto(photo)}
                           >
-                            <RotateCcw aria-hidden="true" className="mr-1 size-3.5" />
+                            <RotateCcw aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
                             {isLocked ? "请先取消任务" : isMissing ? "资产不可用" : "恢复保留"}
                           </Button>
-                        </div>
-                      </LayerCard>
+                        }
+                      />
                     );
-                  })}
-                </div>
+                  }}
+                />
               </div>
             ))}
           </div>

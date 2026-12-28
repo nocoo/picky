@@ -5,6 +5,7 @@ import {
   LinkProvider,
   Sidebar,
   SidebarBrand,
+  SidebarCard,
   SidebarDrawer,
   SidebarFooter,
   SidebarGroup,
@@ -24,6 +25,7 @@ import {
 } from "@nocoo/basalt";
 import { AppHeader, AppHeaderMenuButton } from "@nocoo/basalt/components/app-header";
 import { AppMain, AppShell, AppSkipLink } from "@nocoo/basalt/components/app-shell";
+import { AvatarInitials } from "@nocoo/basalt/components/avatar";
 import { Banner } from "@nocoo/basalt/components/banner";
 import {
   Calendar,
@@ -32,6 +34,7 @@ import {
   CloudOff,
   Code2,
   Laptop,
+  RefreshCw,
   Sparkles,
   Trash2,
   Users,
@@ -40,7 +43,12 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { version } from "../package.json";
-import { NAV_GROUPS, type NavIconName, findNavItem } from "./models/navigation.ts";
+import {
+  NAV_GROUPS,
+  type NavIconName,
+  findNavItem,
+  resolvePageChrome,
+} from "./models/navigation.ts";
 import { BridgeSessionProvider, useBridgeSession } from "./viewmodels/BridgeSessionContext.tsx";
 import { ViewportProvider } from "./viewmodels/ViewportContext.tsx";
 import { CurationView } from "./views/CurationView.tsx";
@@ -58,21 +66,23 @@ export interface LiveStatus {
   media: { connected: boolean };
 }
 
+const CF_ACCESS_LOGOUT_URL = "/cdn-cgi/access/logout";
+
 function renderNavIcon(icon: NavIconName): ReactNode {
   const cls = "size-basalt-icon-lg shrink-0";
   switch (icon) {
     case "clock":
-      return <Clock aria-hidden="true" className={cls} />;
+      return <Clock aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "calendar":
-      return <Calendar aria-hidden="true" className={cls} />;
+      return <Calendar aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "users":
-      return <Users aria-hidden="true" className={cls} />;
+      return <Users aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "sparkles":
-      return <Sparkles aria-hidden="true" className={cls} />;
+      return <Sparkles aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "trash":
-      return <Trash2 aria-hidden="true" className={cls} />;
+      return <Trash2 aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "code":
-      return <Code2 aria-hidden="true" className={cls} />;
+      return <Code2 aria-hidden="true" className={cls} strokeWidth={1.5} />;
   }
 }
 
@@ -85,7 +95,7 @@ function AppLink({
   children?: ReactNode;
   [key: string]: unknown;
 }) {
-  if (/^(https?:|mailto:|tel:)/.test(href)) {
+  if (/^(https?:|mailto:|tel:|\/cdn-cgi\/)/.test(href)) {
     return (
       <a href={href} {...rest}>
         {children}
@@ -132,17 +142,175 @@ function useIsCompactViewport(): boolean {
   return compact;
 }
 
+function SidebarMonitoringCard({
+  live,
+  liveError,
+  envName,
+}: {
+  live: LiveStatus | null;
+  liveError: string | null;
+  envName: string | undefined;
+}) {
+  const {
+    bridgeOnline,
+    bridgeProbing,
+    bridgeHealth,
+    forceOfflinePreview,
+    setForceOfflinePreview,
+    refreshBridgeStatus,
+  } = useBridgeSession();
+
+  const cloudDegraded = Boolean((live && live.status !== "ok") || liveError);
+  const cloudReady = Boolean(live && live.status === "ok" && !liveError);
+
+  const bridgeDotClass = forceOfflinePreview
+    ? "bg-basalt-warning-solid"
+    : bridgeOnline
+      ? "bg-basalt-success-solid"
+      : "bg-basalt-muted-foreground";
+
+  const bridgeStatusText = forceOfflinePreview
+    ? "离线降级预览"
+    : bridgeOnline
+      ? "Mac Bridge 在线"
+      : "云端 R2 模式";
+
+  const bridgeDetail = forceOfflinePreview
+    ? "已切换强制云端 R2 降级渲染"
+    : bridgeOnline && bridgeHealth
+      ? `${bridgeHealth.assetCount.toLocaleString()} 张已授权 · v${bridgeHealth.version}`
+      : "未连本机 · 自动云端预览";
+
+  const cloudDotClass = cloudDegraded
+    ? "bg-basalt-danger-solid"
+    : cloudReady
+      ? "bg-basalt-success-solid"
+      : "bg-basalt-muted-foreground";
+
+  const cloudStatusText = cloudDegraded
+    ? "D1 · R2 告警"
+    : cloudReady
+      ? "D1 · R2 正常"
+      : "云端探测中";
+
+  const collapsedDot = cloudDegraded
+    ? "danger"
+    : forceOfflinePreview
+      ? "warning"
+      : bridgeOnline
+        ? "success"
+        : "neutral";
+
+  const collapsedIcon = forceOfflinePreview ? (
+    <CloudOff aria-hidden="true" strokeWidth={1.5} />
+  ) : bridgeOnline ? (
+    <Laptop aria-hidden="true" strokeWidth={1.5} />
+  ) : (
+    <Cloud aria-hidden="true" strokeWidth={1.5} />
+  );
+
+  const collapsedTooltip = `${bridgeStatusText} · ${cloudStatusText}${envName === "local" ? " · DEV" : ""}`;
+
+  return (
+    <SidebarCard
+      collapsedIcon={collapsedIcon}
+      dot={collapsedDot}
+      tooltip={collapsedTooltip}
+      className="space-y-2"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${bridgeDotClass}`} />
+          <span className="truncate text-basalt-xs font-semibold text-basalt-foreground">
+            {bridgeStatusText}
+          </span>
+        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={bridgeProbing}
+              onClick={() => void refreshBridgeStatus()}
+              aria-label="探测本机 Mac Bridge 连接状态"
+              className="size-6 shrink-0 text-basalt-muted-foreground hover:text-basalt-foreground"
+            >
+              <RefreshCw
+                aria-hidden="true"
+                className={bridgeProbing ? "size-3.5 animate-spin" : "size-3.5"}
+              />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">
+            {bridgeOnline && bridgeHealth
+              ? `已连接 ${bridgeHealth.deviceId} · 重新探测 Bridge`
+              : "重新探测本机 Mac Bridge"}
+          </TooltipContent>
+        </Tooltip>
+      </div>
+
+      <p className="truncate text-basalt-xs tabular-nums text-basalt-muted-foreground">
+        {bridgeDetail}
+      </p>
+
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-basalt-border/50 pt-2">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${cloudDotClass}`} />
+          <span
+            className={`whitespace-nowrap text-basalt-xs ${
+              cloudDegraded ? "font-medium text-basalt-danger" : "text-basalt-muted-foreground"
+            }`}
+          >
+            {cloudStatusText}
+          </span>
+        </div>
+        {envName === "local" ? (
+          <Badge tone="warning" variant="soft" className="shrink-0 whitespace-nowrap">
+            DEV · LIVE DATA
+          </Badge>
+        ) : null}
+      </div>
+
+      <Button
+        size="sm"
+        variant={forceOfflinePreview ? "secondary" : "outline"}
+        onClick={() => setForceOfflinePreview(!forceOfflinePreview)}
+        aria-pressed={forceOfflinePreview}
+        className="w-full justify-center"
+      >
+        {forceOfflinePreview ? (
+          <>
+            <Laptop aria-hidden="true" className="mr-1.5 size-3.5" />
+            恢复 Bridge 直出
+          </>
+        ) : (
+          <>
+            <CloudOff aria-hidden="true" className="mr-1.5 size-3.5" />
+            模拟离线
+          </>
+        )}
+      </Button>
+    </SidebarCard>
+  );
+}
+
 function SidebarContent({
   activeHref,
   isDrawer,
   userName,
   userEmail,
+  live,
+  liveError,
+  envName,
   onNavigate,
 }: {
   activeHref: string;
   isDrawer: boolean;
   userName: string;
   userEmail: string;
+  live: LiveStatus | null;
+  liveError: string | null;
+  envName: string | undefined;
   onNavigate?: () => void;
 }) {
   return (
@@ -159,7 +327,9 @@ function SidebarContent({
           }
           name="Picky"
           version={`v${version}`}
-          action={<SidebarToggle mode={isDrawer ? "dismiss" : "toggle"} />}
+          action={
+            isDrawer ? <SidebarToggle mode="dismiss" onDismiss={onNavigate} /> : <SidebarToggle />
+          }
         />
       </SidebarHeader>
       <SidebarNav aria-label="Picky 主导航">
@@ -179,88 +349,35 @@ function SidebarContent({
         ))}
       </SidebarNav>
       <SidebarFooter>
-        <SidebarUser name={userName} subtitle={userEmail} />
+        <SidebarMonitoringCard live={live} liveError={liveError} envName={envName} />
+        <SidebarUser
+          name={userName}
+          email={userEmail}
+          avatar={<AvatarInitials name={userName} colorKey={userEmail || userName} decorative />}
+          signOutHref={CF_ACCESS_LOGOUT_URL}
+          signOutLabel="退出登录"
+        />
       </SidebarFooter>
     </>
-  );
-}
-
-function BridgeStatusControls() {
-  const {
-    bridgeOnline,
-    bridgeProbing,
-    bridgeHealth,
-    forceOfflinePreview,
-    setForceOfflinePreview,
-    refreshBridgeStatus,
-  } = useBridgeSession();
-
-  const statusTone = forceOfflinePreview ? "warning" : bridgeOnline ? "success" : "neutral";
-  const statusText = forceOfflinePreview
-    ? "离线降级预览"
-    : bridgeOnline
-      ? "Mac Bridge 在线"
-      : "云端 R2 模式";
-  const tooltipDetail = forceOfflinePreview
-    ? "当前已开启模拟离线：全部图片强制走云端 R2 或仅本机占位卡片。"
-    : bridgeOnline && bridgeHealth
-      ? `已连接 ${bridgeHealth.deviceId} · Apple Photos ${bridgeHealth.assetCount.toLocaleString()} 张已授权，点击重新探测。`
-      : "未检测到本机 Mac Bridge，自动使用云端 R2 预览；点击重新探测。";
-
-  return (
-    <div className="flex items-center gap-1.5">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            size="sm"
-            variant="ghost"
-            loading={bridgeProbing}
-            onClick={() => void refreshBridgeStatus()}
-            aria-label="探测本机 Mac Bridge 连接状态"
-            className="px-2"
-          >
-            {forceOfflinePreview ? (
-              <CloudOff aria-hidden="true" className="mr-1.5 size-3.5 text-basalt-warning" />
-            ) : bridgeOnline ? (
-              <Laptop aria-hidden="true" className="mr-1.5 size-3.5 text-basalt-success" />
-            ) : (
-              <Cloud aria-hidden="true" className="mr-1.5 size-3.5 text-basalt-muted-foreground" />
-            )}
-            <Badge tone={statusTone} variant="soft">
-              {statusText}
-            </Badge>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{tooltipDetail}</TooltipContent>
-      </Tooltip>
-
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            size="sm"
-            variant={forceOfflinePreview ? "secondary" : "ghost"}
-            onClick={() => setForceOfflinePreview(!forceOfflinePreview)}
-            aria-pressed={forceOfflinePreview}
-            className="hidden sm:inline-flex"
-          >
-            {forceOfflinePreview ? "恢复 Bridge 直出" : "模拟离线"}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>切换强制云端 R2 降级渲染，验证无 Mac 在线时的浏览体验</TooltipContent>
-      </Tooltip>
-    </div>
   );
 }
 
 export function AppFrame() {
   const location = useLocation();
   const current = findNavItem(location.pathname) ?? NAV_GROUPS[0].items[0];
+  const chrome = resolvePageChrome(location.pathname);
   const compact = useIsCompactViewport();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [live, setLive] = useState<LiveStatus | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
   const { session } = useBridgeSession();
+
+  useEffect(() => {
+    if (location.pathname) {
+      setDrawerOpen(false);
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -292,18 +409,22 @@ export function AppFrame() {
           <AppSkipLink href="#main-content">跳到主内容</AppSkipLink>
           {compact ? (
             <SidebarDrawer
+              id="picky-navigation"
               open={drawerOpen}
               onOpenChange={setDrawerOpen}
               returnFocusRef={menuButtonRef}
               title="Picky 主导航"
               description="选择功能分区"
             >
-              <Sidebar>
+              <Sidebar resizable={false}>
                 <SidebarContent
                   activeHref={current.href}
                   isDrawer
                   userName={userName}
                   userEmail={userEmail}
+                  live={live}
+                  liveError={liveError}
+                  envName={envName}
                   onNavigate={() => setDrawerOpen(false)}
                 />
               </Sidebar>
@@ -315,39 +436,35 @@ export function AppFrame() {
                 isDrawer={false}
                 userName={userName}
                 userEmail={userEmail}
+                live={live}
+                liveError={liveError}
+                envName={envName}
               />
             </Sidebar>
           )}
           <AppMain id="main-content" tabIndex={-1}>
             <AppHeader
-              title={current.label}
+              breadcrumbs={chrome.breadcrumbs.length > 0 ? [...chrome.breadcrumbs] : undefined}
+              breadcrumbsLabel="页面路径"
+              title={chrome.title}
               titleAs={compact ? "h1" : "span"}
               density={compact ? "compact" : "default"}
               leading={
                 compact ? (
                   <AppHeaderMenuButton
                     ref={menuButtonRef}
-                    aria-label="打开导航菜单"
+                    label="打开导航菜单"
+                    aria-controls="picky-navigation"
                     onClick={() => setDrawerOpen(true)}
                   />
                 ) : undefined
               }
-              actions={
-                <div className="flex items-center gap-basalt-space-sm">
-                  <BridgeStatusControls />
-                  {envName === "local" ? (
-                    <Badge tone="warning" variant="soft" className="hidden lg:inline-flex">
-                      DEV · LIVE DATA
-                    </Badge>
-                  ) : null}
-                  <ThemeToggle aria-label="切换明暗主题" />
-                </div>
-              }
+              actions={<ThemeToggle aria-label="切换明暗主题" />}
             />
             <div className="flex min-h-0 min-w-0 flex-1 flex-col md:px-basalt-layout-sm md:pb-basalt-layout-sm">
               <ContentIsland
                 mobileSurface="edge-to-edge"
-                className="p-basalt-space-lg md:p-basalt-layout"
+                className="p-basalt-space-md md:p-basalt-layout-sm lg:px-basalt-layout"
               >
                 {(live && live.status !== "ok") || liveError ? (
                   <div className="mb-basalt-space-md">
