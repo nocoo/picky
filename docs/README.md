@@ -21,7 +21,8 @@
 | [03](./03-hybrid-ai-classification-and-storytelling.md) | 混合 AI 分类、多层模型基准与每日还原叙事引擎 | `v0.2-verified` | Apple Vision + `gemini-decision-2` v1→v3 65 次实测消融、本机 Magpie（Luna / Terra / Neon）全库标注与整日场景故事基准、四层模型漏斗与面向 Day-Memory API 的结构化事实契约 |
 | [04](./04-web-album-and-triage-workflow.md) | 云端相册界面、人生回顾流、做题筛选与本机桥平滑降级 | `v0.2-draft` | `@nocoo/basalt` React 19 Web 工作台、时光总览 / 历史上的今天 / 单日场景剧场与轨迹地图 / Lightroom 级做题工作台、按天云端图同步开关与离线本机桥降级体验 |
 | [05](./05-cloud-d1-r2-and-memory-api.md) | 云端 D1/R2 数据模型、分级同步、共库规范与 Day-Memory API | `v0.2-draft` | Cloudflare D1 权威 Schema（含 FTS5、云端同步档位与跨端待删队列）、R2 轻预览成本测算、本机桥安全鉴权协议、Dev/Prod 共库与测试隔离规范、Day-Memory REST API 契约 |
-| [06](./06-roadmap-and-open-questions.md) | 分阶段演进路线图与待拍板议题 | `v0.2-draft` | 按功能层级落地的 Phase 0–Phase 4 迭代路线，以及后续进入工程实现前待拍板的剩余细节 |
+| [06](./06-roadmap-and-open-questions.md) | 分阶段演进路线、一期边界锁定与后续备选池 | `v0.3-locked` | 严控一期范围的 Phase 0–Phase 4 落地路线、待拍板工程开关与明确延后的二期备选功能池 |
+| [07](./07-system-architecture-and-auth.md) | 系统工程架构、Dev 开发流与跨端通信认证设计 | `v1.0-ready` | Monorepo 目录树、本机 `PickyBridge` + Caddy（`7072/37072`）、云端 Single Worker/D1/R2、`cf` 1.2 `dev: { remote: true }` 共库与测试隔离、四条跨端通信与认证协议 |
 
 ---
 

@@ -149,13 +149,19 @@ CREATE INDEX idx_ai_category ON photo_ai_analysis(effective_category);
 ```sql
 CREATE TABLE people (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
-    name               TEXT,                    -- NULL 表示待命名簇
+    role_hint          TEXT,                    -- 模型/聚类识别语义角色（如 child / mother / grandparent）
+    display_name       TEXT,                    -- 界面与故事展示的真实昵称（NULL 表示待命名簇）
+    external_alias     TEXT,                    -- 对外分享或 API 可选脱敏代称（为空时回退 display_name）
     relationship       TEXT,                    -- 如 家人 / 朋友
     cover_face_id      INTEGER,
     photo_count        INTEGER NOT NULL DEFAULT 0,
     source             TEXT NOT NULL DEFAULT 'local_cluster',
     created_at         REAL NOT NULL
 );
+
+-- 角色→昵称动态映射规则：
+-- AI 生成故事与描述时使用 {{p:<person_id>}} 占位符落库，前端与 Day-Memory API 按 people.display_name
+-- （或 external_alias）实时渲染；随时修改任意人物昵称即可零 Token 重跑瞬间刷新全库历史故事。
 
 CREATE TABLE photo_faces (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -290,6 +296,15 @@ CREATE TABLE shared_album_photos (
     PRIMARY KEY (album_id, photo_id)
 );
 
+-- 本机桥设备登记表（托管 bridge_secret 密文，用于登录后零手动配对）
+CREATE TABLE bridge_devices (
+    device_id          TEXT PRIMARY KEY,        -- Mac 设备标识
+    bridge_url         TEXT NOT NULL,           -- https://picky-bridge.dev.hexly.ai
+    secret_ciphertext  TEXT NOT NULL,           -- 由 Worker Secret 加密的 256-bit bridge_secret
+    last_seen_at       REAL NOT NULL,
+    rotated_at         REAL NOT NULL
+);
+
 -- D1 原生 FTS5 全文回忆检索引擎
 CREATE VIRTUAL TABLE memory_fts USING fts5(
     photo_id UNINDEXED,
@@ -311,11 +326,11 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(
 为了兼顾** HTTPS 无混合内容警告**与**防任意网页窥探本地相册**，`PickyBridge` 采用以下严格边界：
 
 1. **本地受信任 HTTPS 域名**：
-   - `PickyBridge` 仅监听 `127.0.0.1:<7xxx>`（绝不绑定 `0.0.0.0`），通过本机 `system0-machine-caddy` 登记为 `https://picky-bridge.dev.hexly.ai`（`localOnly: true` + `mkcert` 本机受信证书）；
+   - `PickyBridge` 仅监听 `127.0.0.1:37072`（遵循 `system0-machine-caddy` `Internal = 7072 + 30000` 规范，绝不绑定 `0.0.0.0`），通过 Caddy 登记为 `https://picky-bridge.dev.hexly.ai`（`localOnly: true` + `mkcert` 本机受信证书）；
    - 浏览器访问云端 `https://picky.hexly.ai` 或本地开发 `https://picky.dev.hexly.ai` 时均可干净直连，零 Mixed-Content 报错。
-2. **双因子本地防越权**：
+2. **三道防线防越权（完整时序见 [07](./07-system-architecture-and-auth.md)）**：
    - **严格 `Origin` 白名单**：仅放行 `https://picky.hexly.ai` 与 `https://picky.dev.hexly.ai`，响应 `Access-Control-Allow-Private-Network: true`；
-   - **设备配对令牌**：`PickyBridge` 首次启动生成 256-bit 随机 `bridge_token`（存入本机私有配置），与前端完成一次配对后，全部图片流与删除接口均校验令牌（`<img>` 媒体请求使用短效 HMAC 签名查询参数，绝不裸奔）。
+   - **云端托管自动配对 + 5 分钟 HMAC 签名**：`PickyBridge` 首次启动生成 256-bit `bridge_secret` 并经认证接口注册进 D1 `bridge_devices`；浏览器过 CF Access 登录后由 `/api/session` 自动签发 24h `bridgeSessionToken`，`<img>` 媒体请求附带 5 分钟 HMAC-SHA256 签名，零手动输码且第三方网页 100% 拿不到密钥。
 3. **本机桥核心本地端点**：
    - `GET /health`：毫秒探活（返回在线状态、已授权照片总数、待推送增量数）；
    - `GET /asset/:localId/image?size=512|1024|2048|original&network=0|1&sig=...`：按需实时转码输出 WebP/JPEG 或原片下载流；
