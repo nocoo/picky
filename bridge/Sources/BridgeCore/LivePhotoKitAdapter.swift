@@ -1,0 +1,288 @@
+import AppKit
+import Foundation
+import ImageIO
+import Photos
+import UniformTypeIdentifiers
+
+private actor TranscodeConcurrencyGate {
+    private let limit: Int
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) {
+        self.limit = max(1, limit)
+    }
+
+    func acquire() async {
+        if active < limit {
+            active += 1
+            return
+        }
+        await withCheckedContinuation { cont in
+            waiters.append(cont)
+        }
+    }
+
+    func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            active = max(0, active - 1)
+        }
+    }
+}
+
+public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
+    private let originalTranscodeGate = TranscodeConcurrencyGate(limit: 2)
+
+    public init() {}
+
+    public func authorizationStatus() -> PhotoAuthStatus {
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized: return .authorized
+        case .limited: return .limited
+        case .denied, .restricted: return .denied
+        case .notDetermined: return .notDetermined
+        @unknown default: return .denied
+        }
+    }
+
+    public func requestAccessIfNeeded() async -> PhotoAuthStatus {
+        let current = authorizationStatus()
+        if current == .authorized || current == .limited {
+            return current
+        }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        switch status {
+        case .authorized: return .authorized
+        case .limited: return .limited
+        default: return .denied
+        }
+    }
+
+    public func totalAssetCount() -> Int {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
+            return 0
+        }
+        let opts = PHFetchOptions()
+        opts.includeAllBurstAssets = true
+        opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        return PHAsset.fetchAssets(with: opts).count
+    }
+
+    public func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord] {
+        guard !ids.isEmpty else { return [] }
+        let opts = PHFetchOptions()
+        opts.includeAllBurstAssets = true
+        let result = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: opts)
+        var records: [PhotoAssetRecord] = []
+        result.enumerateObjects { asset, _, _ in
+            records.append(Self.toRecord(asset))
+        }
+        return records
+    }
+
+    public func fetchRecentAssets(days: Int) -> [PhotoAssetRecord] {
+        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
+        let opts = PHFetchOptions()
+        opts.includeAllBurstAssets = true
+        opts.predicate = NSPredicate(
+            format: "mediaType == %d AND creationDate >= %@",
+            PHAssetMediaType.image.rawValue,
+            cutoff as NSDate
+        )
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let result = PHAsset.fetchAssets(with: opts)
+        var records: [PhotoAssetRecord] = []
+        result.enumerateObjects { asset, _, _ in
+            records.append(Self.toRecord(asset))
+        }
+        return records
+    }
+
+    public func renderImage(
+        localId: String,
+        size: BridgeImageSize,
+        allowNetwork: Bool
+    ) async throws -> RenderedMedia {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
+            throw BridgeMediaError.permissionDenied
+        }
+        let opts = PHFetchOptions()
+        opts.includeAllBurstAssets = true
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: opts).firstObject else {
+            throw BridgeMediaError.notFound
+        }
+
+        if size == .original {
+            return try await fetchOriginalResource(asset: asset, allowNetwork: allowNetwork)
+        }
+
+        let maxEdge = size.maxEdgePixels ?? 1024
+        let targetSize = CGSize(width: maxEdge, height: maxEdge)
+        let reqOpts = PHImageRequestOptions()
+        reqOpts.isNetworkAccessAllowed = allowNetwork
+        reqOpts.deliveryMode = .highQualityFormat
+        reqOpts.resizeMode = .fast
+        reqOpts.version = .current
+        reqOpts.isSynchronous = false
+
+        let cgImage: CGImage = try await withCheckedThrowingContinuation { cont in
+            var resumed = false
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: targetSize,
+                contentMode: .aspectFit,
+                options: reqOpts
+            ) { image, info in
+                guard !resumed else { return }
+                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                if isDegraded { return }
+                resumed = true
+                if let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                    cont.resume(returning: cg)
+                } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true && !allowNetwork {
+                    cont.resume(throwing: BridgeMediaError.inCloudRequiresNetwork)
+                } else {
+                    cont.resume(throwing: BridgeMediaError.transcodeFailed)
+                }
+            }
+        }
+
+        guard let jpegData = ImageTranscoder.encodeJPEG(cgImage: cgImage, quality: size == .px512 ? 0.76 : 0.85) else {
+            throw BridgeMediaError.transcodeFailed
+        }
+        return RenderedMedia(data: jpegData, contentType: "image/jpeg")
+    }
+
+    public func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult {
+        var uniqueRequested: [String] = []
+        var seen: Set<String> = []
+        for id in localIds where seen.insert(id).inserted {
+            uniqueRequested.append(id)
+        }
+        guard !uniqueRequested.isEmpty else {
+            return DeleteExecutionResult(deletedIds: [], skippedIds: [])
+        }
+        let opts = PHFetchOptions()
+        opts.includeAllBurstAssets = true
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: uniqueRequested, options: opts)
+
+        var records: [PhotoAssetRecord] = []
+        var assetsById: [String: PHAsset] = [:]
+        fetched.enumerateObjects { asset, _, _ in
+            records.append(Self.toRecord(asset))
+            if assetsById[asset.localIdentifier] == nil {
+                assetsById[asset.localIdentifier] = asset
+            }
+        }
+
+        let guarded = DeleteSafetyGuard.filterDeletable(
+            requestedIds: uniqueRequested,
+            fetchedAssets: records,
+            protectedIds: protectedIds
+        )
+        let safeAssets = guarded.deletableIds.compactMap { assetsById[$0] }
+        guard !safeAssets.isEmpty else {
+            return DeleteExecutionResult(deletedIds: [], skippedIds: guarded.skippedIds)
+        }
+
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest.deleteAssets(safeAssets as NSArray)
+        }
+        return DeleteExecutionResult(
+            deletedIds: safeAssets.map(\.localIdentifier),
+            skippedIds: guarded.skippedIds
+        )
+    }
+
+    public static func classifyResourceError(_ error: NSError, allowNetwork: Bool) -> BridgeMediaError {
+        var current: NSError? = error
+        while let err = current {
+            if err.domain == PHPhotosErrorDomain {
+                if !allowNetwork, err.code == PHPhotosError.networkAccessRequired.rawValue {
+                    return .inCloudRequiresNetwork
+                }
+                if err.code == PHPhotosError.accessUserDenied.rawValue || err.code == PHPhotosError.accessRestricted.rawValue {
+                    return .permissionDenied
+                }
+            }
+            current = err.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return .transcodeFailed
+    }
+
+    private func fetchOriginalResource(asset: PHAsset, allowNetwork: Bool) async throws -> RenderedMedia {
+        await originalTranscodeGate.acquire()
+        defer {
+            Task { await originalTranscodeGate.release() }
+        }
+
+        let resources = PHAssetResource.assetResources(for: asset)
+        let preferred = resources.first(where: { $0.type == .fullSizePhoto })
+            ?? resources.first(where: { $0.type == .photo })
+        guard let resource = preferred else {
+            throw BridgeMediaError.notFound
+        }
+        let reqOpts = PHAssetResourceRequestOptions()
+        reqOpts.isNetworkAccessAllowed = allowNetwork
+
+        let rawData: Data = try await withCheckedThrowingContinuation { cont in
+            let buffer = NSMutableData()
+            PHAssetResourceManager.default().requestData(for: resource, options: reqOpts) { chunk in
+                buffer.append(chunk)
+            } completionHandler: { error in
+                if let error {
+                    cont.resume(throwing: Self.classifyResourceError(error as NSError, allowNetwork: allowNetwork))
+                    return
+                }
+                cont.resume(returning: buffer as Data)
+            }
+        }
+
+        let uti = resource.uniformTypeIdentifier
+        if uti == UTType.png.identifier {
+            return RenderedMedia(data: rawData, contentType: "image/png")
+        }
+        let transcoded: Data? = autoreleasepool {
+            ImageTranscoder.transcodeToUprightJPEG(rawData: rawData, maxEdgePixels: nil, quality: 0.92)
+        }
+        guard let jpeg = transcoded else {
+            if uti == UTType.jpeg.identifier {
+                return RenderedMedia(data: rawData, contentType: "image/jpeg")
+            }
+            return RenderedMedia(data: rawData, contentType: "application/octet-stream")
+        }
+        return RenderedMedia(data: jpeg, contentType: "image/jpeg")
+    }
+
+    private static func toRecord(_ asset: PHAsset) -> PhotoAssetRecord {
+        let resources = PHAssetResource.assetResources(for: asset)
+        let filename: String
+        if let first = resources.first {
+            if #available(macOS 27.0, *) {
+                filename = first.filename ?? asset.localIdentifier
+            } else {
+                filename = first.originalFilename
+            }
+        } else {
+            filename = asset.localIdentifier
+        }
+        let isUserAdjusted = asset.adjustmentsState == .userAdjusted
+        return PhotoAssetRecord(
+            localId: asset.localIdentifier,
+            filename: filename,
+            creationTs: asset.creationDate?.timeIntervalSince1970 ?? 0,
+            pixelWidth: asset.pixelWidth,
+            pixelHeight: asset.pixelHeight,
+            isFavorite: asset.isFavorite,
+            isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
+            isLivePhoto: asset.mediaSubtypes.contains(.photoLive),
+            isUserAdjusted: isUserAdjusted,
+            canDelete: asset.canPerform(.delete),
+            lat: asset.location?.coordinate.latitude,
+            lng: asset.location?.coordinate.longitude
+        )
+    }
+}

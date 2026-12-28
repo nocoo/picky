@@ -326,7 +326,7 @@ CREATE VIRTUAL TABLE memory_fts USING fts5(
 为了兼顾** HTTPS 无混合内容警告**与**防任意网页窥探本地相册**，`PickyBridge` 采用以下严格边界：
 
 1. **本地受信任 HTTPS 域名**：
-   - `PickyBridge` 仅监听 `127.0.0.1:37072`（遵循 `system0-machine-caddy` `Internal = 7072 + 30000` 规范，绝不绑定 `0.0.0.0`），通过 Caddy 登记为 `https://picky-bridge.dev.hexly.ai`（`localOnly: true` + `mkcert` 本机受信证书）；
+   - `PickyBridge` 仅监听 `127.0.0.1:7073`（登记于 `system0-machine-caddy`，绝不绑定 `0.0.0.0`），通过 Caddy 暴露为 `https://picky-bridge.dev.hexly.ai`（`localOnly: true` + `mkcert` 本机受信证书）；
    - 浏览器访问云端 `https://picky.hexly.ai` 或本地开发 `https://picky.dev.hexly.ai` 时均可干净直连，零 Mixed-Content 报错。
 2. **三道防线防越权（完整时序见 [07](./07-system-architecture-and-auth.md)）**：
    - **严格 `Origin` 白名单**：仅放行 `https://picky.hexly.ai` 与 `https://picky.dev.hexly.ai`，响应 `Access-Control-Allow-Private-Network: true`；

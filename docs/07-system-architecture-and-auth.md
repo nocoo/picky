@@ -26,7 +26,7 @@ picky/
 ├── bridge/                      # Mac 本机极薄原生层（纯 SwiftPM + Swift 6 · arm64 only · 零 Xcode）
 │   ├── Package.swift            # PickyBridge（菜单栏 App）+ picky-sync（批处理 CLI）
 │   ├── Sources/BridgeCore/      # PhotoKitAdapter / VisionEngine / MediaTranscoder / AIOrchestrator
-│   ├── Sources/BridgeServer/    # 127.0.0.1:37072 本地 HTTP 服务（Origin + HMAC + Bearer 校验）
+│   ├── Sources/BridgeServer/    # 127.0.0.1:7073 本地 HTTP 服务（Origin + HMAC + Bearer 校验）
 │   └── Scripts/sign-bundle.sh   # 固定 Apple Development SHA-1 + Hardened Runtime + Photos Entitlement
 ├── cloudflare.config.ts         # cf 1.2.0 三模式配置：local(remote:true) / test(remote:false) / production
 ├── vite.config.ts               # @cloudflare/vite-plugin 2.2 + 端口 7072
@@ -42,14 +42,14 @@ picky/
 
 | 本地组件 | 位置与监听 | 核心职责 | 持久化内容 |
 | --- | --- | --- | --- |
-| **`PickyBridge.app`** | 菜单栏常驻；仅监听 `127.0.0.1:37072` | 1. PhotoKit 增量读取与 `deleteAssets` 单次执行<br>2. Apple Vision ANE 特征/美学/人脸提取（~39 ms/张）<br>3. `ImageIO` 实时将 HEIC/RAW 转 WebP/JPEG 流<br>4. 暴露受控本地 HTTP 端点给浏览器直出高清/原图 | `~/Library/Application Support/PickyBridge/state.json`（`0600`，仅存 `PHPersistentChangeToken` 与 `bridge_secret`）<br>`~/Library/Caches/PickyBridge/`（可随时清空的临时缩略图缓存） |
+| **`PickyBridge.app`** | 菜单栏常驻；仅监听 `127.0.0.1:7073` | 1. PhotoKit 增量读取与 `deleteAssets` 单次执行<br>2. Apple Vision ANE 特征/美学/人脸提取（~39 ms/张）<br>3. `ImageIO` 实时将 HEIC/RAW 转 WebP/JPEG 流<br>4. 暴露受控本地 HTTP 端点给浏览器直出高清/原图 | `~/Library/Application Support/PickyBridge/state.json`（`0600`，仅存 `PHPersistentChangeToken` 与 `bridge_secret`）<br>`~/Library/Caches/PickyBridge/`（可随时清空的临时缩略图缓存） |
 | **`picky-sync`（内置/CLI）** | 与 Bridge 共用 `BridgeCore` | 按需或定时增量扫描新照片 → 调 Google `gemini-decision-2` + 本机 Magpie（`127.0.0.1:3425/v1`）→ 按天策略转码 512px/1600px WebP 上传云端 R2 并写入 D1 | 零本地真相库（高体积 `FeaturePrint` 仅在扫描窗口内存计算，不长驻落盘） |
-| **本机 Caddy（`system0-machine-caddy`）** | `443` HTTPS（`mkcert` 受信证书，`localOnly: true`） | 1. `https://picky.dev.hexly.ai` → `127.0.0.1:7072`（本地开发 Web+Worker）<br>2. `https://picky-bridge.dev.hexly.ai` → `127.0.0.1:37072`（本地 Swift 桥） | 统一由 `system` 仓库 `registry.json` 托管（接在 `7071 larky` 后使用 `7072` / 派生 `37072`） |
+| **本机 Caddy（`system0-machine-caddy`）** | `443` HTTPS（`mkcert` 受信证书，`localOnly: true`） | 1. `https://picky.dev.hexly.ai` → `127.0.0.1:7072`（本地开发 Web+Worker）<br>2. `https://picky-bridge.dev.hexly.ai` → `127.0.0.1:7073`（本地 Swift 桥） | 统一由 `system` 仓库 `registry.json` 托管（`7072` / `7073`） |
 | **本机 Magpie** | `http://127.0.0.1:3425/v1` | 提供 `auto/gpt-6-luna`（全库标注）、`auto/gpt-6.1-terra`（默认日故事）、`auto/gemini-4-neon`（精品精写） | 复用 `~/.config/magpie/providers.json` |
 
 ### 为什么本机桥一定要走 Caddy HTTPS（`picky-bridge.dev.hexly.ai`）？
 
-- 线上生产站是 `https://picky.hexly.ai`。现代浏览器（Safari / Chrome）在 HTTPS 页面内请求 `http://127.0.0.1:37072` 会触发 Mixed-Content 拦截或 Private Network Access 弹窗；
+- 线上生产站是 `https://picky.hexly.ai`。现代浏览器（Safari / Chrome）在 HTTPS 页面内请求 `http://127.0.0.1:7073` 会触发 Mixed-Content 拦截或 Private Network Access 弹窗；
 - 借助本机已信任的 `mkcert` 证书与 `*.dev.hexly.ai` 泛解析 `127.0.0.1`，浏览器访问 `https://picky-bridge.dev.hexly.ai` **零证书警告、零混合内容报错、且仅在当前这台 Mac 上可解析可达**（`localOnly: true` 拒绝一切非回环来源）。
 
 ---
@@ -154,7 +154,7 @@ export default defineConfig((ctx) => {
 
 ```mermaid
 sequenceDiagram
-    participant Bridge as Mac PickyBridge (127.0.0.1:37072)
+    participant Bridge as Mac PickyBridge (127.0.0.1:7073)
     participant Cloud as Cloudflare Worker + D1
     participant Browser as 浏览器 (picky.hexly.ai / dev)
 
@@ -167,17 +167,19 @@ sequenceDiagram
     Browser->>Cloud: GET /api/session (CF Access Gmail JWT)
     Cloud-->>Browser: user + bridgeSessionToken (由 bridge_secret 派生，24h 有效)
 
-    Note over Browser,Bridge: 3. 浏览器探测并直连本机桥（严格 Origin + Token/HMAC）
+    Note over Browser,Bridge: 3. 浏览器探测、批量签发并直连本机桥（严格 Origin + Token/HMAC）
     Browser->>Bridge: GET https://picky-bridge.dev.hexly.ai/health (400ms 超时)
     Bridge-->>Browser: 200 OK (在线 + 校验 Origin 白名单 + PNA 头)
-    Browser->>Bridge: GET /assets/:id/image?size=2048&exp=...&sig=HMAC(...)
-    Bridge-->>Browser: 200 WebP/JPEG 流 (毫秒本机出图)
+    Browser->>Bridge: POST /media/sign (Bearer bridgeSessionToken)
+    Bridge-->>Browser: 200 signed paths (5 分钟短效 HMAC)
+    Browser->>Bridge: GET /assets/:id/image?size=2048&network=0&exp=...&sig=...
+    Bridge-->>Browser: 200 JPEG/PNG 流 (毫秒本机出图)
 ```
 
-- **防线 1（网络层）**：`PickyBridge` 仅绑定 `127.0.0.1:37072`，Caddy 配置 `localOnly: true`，局域网其他设备完全不可见；
+- **防线 1（网络层）**：`PickyBridge` 仅绑定 `127.0.0.1:7073`，Caddy 配置 `localOnly: true`，局域网其他设备完全不可见；
 - **防线 2（浏览器层）**：`PickyBridge` 严格校验 `Origin ∈ {"https://picky.hexly.ai", "https://picky.dev.hexly.ai"}`，并返回 `Access-Control-Allow-Private-Network: true`，拒绝其他任意网页的跨域探测；
 - **防线 3（密码学层）**：
-  - 所有 JSON / 写操作（`/sync/trigger`、`/delete-jobs/:id/execute`）必须携带 `Authorization: Bearer <bridgeSessionToken>`；
+  - 所有 JSON / 写操作（`/media/sign`、`/assets/recent`、`/delete-jobs/execute`）必须携带 `Authorization: Bearer <bridgeSessionToken>`；
   - 所有 `<img>` 媒体请求携带短效（5 分钟）HMAC-SHA256 签名 `?exp=<ts>&sig=<hmac>`（防静态链接外泄或跨站嵌入）；
   - 离开 Mac 后，`/health` 400ms 超时自动静默降级为云端 R2 预览模式，零报错弹窗。
 

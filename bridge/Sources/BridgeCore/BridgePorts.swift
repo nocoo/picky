@@ -1,0 +1,194 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+public enum PhotoAuthStatus: String, Sendable, Codable {
+    case authorized
+    case limited
+    case denied
+    case notDetermined
+}
+
+public enum BridgeImageSize: String, Sendable, CaseIterable {
+    case px512 = "512"
+    case px1024 = "1024"
+    case px2048 = "2048"
+    case original = "original"
+
+    public var maxEdgePixels: CGFloat? {
+        switch self {
+        case .px512: return 512
+        case .px1024: return 1024
+        case .px2048: return 2048
+        case .original: return nil
+        }
+    }
+}
+
+public struct PhotoAssetRecord: Codable, Sendable, Equatable {
+    public let localId: String
+    public let filename: String
+    public let creationTs: Double
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let isFavorite: Bool
+    public let isScreenshot: Bool
+    public let isLivePhoto: Bool
+    public let isUserAdjusted: Bool
+    public let canDelete: Bool
+    public let lat: Double?
+    public let lng: Double?
+
+    public init(
+        localId: String,
+        filename: String,
+        creationTs: Double,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        isFavorite: Bool,
+        isScreenshot: Bool,
+        isLivePhoto: Bool,
+        isUserAdjusted: Bool,
+        canDelete: Bool,
+        lat: Double?,
+        lng: Double?
+    ) {
+        self.localId = localId
+        self.filename = filename
+        self.creationTs = creationTs
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.isFavorite = isFavorite
+        self.isScreenshot = isScreenshot
+        self.isLivePhoto = isLivePhoto
+        self.isUserAdjusted = isUserAdjusted
+        self.canDelete = canDelete
+        self.lat = lat
+        self.lng = lng
+    }
+}
+
+public struct RenderedMedia: Sendable {
+    public let data: Data
+    public let contentType: String
+
+    public init(data: Data, contentType: String) {
+        self.data = data
+        self.contentType = contentType
+    }
+}
+
+public struct DeleteExecutionResult: Sendable, Equatable {
+    public let deletedIds: [String]
+    public let skippedIds: [String]
+
+    public init(deletedIds: [String], skippedIds: [String]) {
+        self.deletedIds = deletedIds
+        self.skippedIds = skippedIds
+    }
+}
+
+public enum BridgeMediaError: Error, Sendable {
+    case notFound
+    case inCloudRequiresNetwork
+    case transcodeFailed
+    case permissionDenied
+}
+
+public protocol PhotoLibraryPort: Sendable {
+    func authorizationStatus() -> PhotoAuthStatus
+    func totalAssetCount() -> Int
+    func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord]
+    func fetchRecentAssets(days: Int) -> [PhotoAssetRecord]
+    func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia
+    func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult
+}
+
+public struct DeleteGuardResult: Sendable, Equatable {
+    public let deletableIds: [String]
+    public let skippedIds: [String]
+}
+
+public enum DeleteSafetyGuard {
+    public static func filterDeletable(
+        requestedIds: [String],
+        fetchedAssets: [PhotoAssetRecord],
+        protectedIds: Set<String>
+    ) -> DeleteGuardResult {
+        var byId: [String: PhotoAssetRecord] = [:]
+        var conflictedIds: Set<String> = []
+        for asset in fetchedAssets {
+            if let existing = byId[asset.localId], existing != asset {
+                conflictedIds.insert(asset.localId)
+            } else {
+                byId[asset.localId] = asset
+            }
+        }
+
+        var seenRequested: Set<String> = []
+        var deletable: [String] = []
+        var skipped: [String] = []
+
+        for id in requestedIds {
+            guard seenRequested.insert(id).inserted else { continue }
+            if protectedIds.contains(id) || conflictedIds.contains(id) {
+                skipped.append(id)
+                continue
+            }
+            guard let asset = byId[id] else {
+                skipped.append(id)
+                continue
+            }
+            if !asset.canDelete || asset.isFavorite || asset.isUserAdjusted {
+                skipped.append(id)
+                continue
+            }
+            deletable.append(id)
+        }
+        return DeleteGuardResult(deletableIds: deletable, skippedIds: skipped)
+    }
+}
+
+public enum ImageTranscoder {
+    /// Decodes HEIC/RAW/JPEG/PNG data with EXIF orientation transforms applied into upright sRGB JPEG bytes.
+    public static func transcodeToUprightJPEG(
+        rawData: Data,
+        maxEdgePixels: Int? = nil,
+        quality: CGFloat = 0.88
+    ) -> Data? {
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, nil) else {
+            return nil
+        }
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let rawW = (props?[kCGImagePropertyPixelWidth] as? Int) ?? 0
+        let rawH = (props?[kCGImagePropertyPixelHeight] as? Int) ?? 0
+        let naturalMax = max(rawW, rawH)
+        let targetMax = maxEdgePixels ?? (naturalMax > 0 ? naturalMax : 4096)
+
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: targetMax,
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let orientedCG = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOpts as CFDictionary) else {
+            return nil
+        }
+        return encodeJPEG(cgImage: orientedCG, quality: quality)
+    }
+
+    public static func encodeJPEG(cgImage: CGImage, quality: CGFloat) -> Data? {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        let props: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: quality,
+            kCGImagePropertyOrientation: 1,
+        ]
+        CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+}
