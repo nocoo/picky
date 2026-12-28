@@ -23,9 +23,9 @@ interface MasonrySpec {
 }
 
 const MASONRY_SPECS: Record<MasonryVariant, MasonrySpec> = {
-  gallery: { minCardWidth: 225, minCols: 2, maxCols: 5, gapPx: 12 },
-  action: { minCardWidth: 235, minCols: 1, maxCols: 4, gapPx: 12 },
-  days: { minCardWidth: 310, minCols: 1, maxCols: 3, gapPx: 16 },
+  gallery: { minCardWidth: 150, minCols: 2, maxCols: 6, gapPx: 10 },
+  action: { minCardWidth: 150, minCols: 1, maxCols: 6, gapPx: 10 },
+  days: { minCardWidth: 215, minCols: 1, maxCols: 5, gapPx: 12 },
 };
 
 export function resolveContainerColumnCount(
@@ -34,7 +34,7 @@ export function resolveContainerColumnCount(
 ): number {
   const spec = MASONRY_SPECS[variant];
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return Math.min(spec.maxCols, variant === "days" ? 3 : 4);
+    return Math.min(spec.maxCols, variant === "days" ? 4 : 6);
   }
   const fit = Math.floor((containerWidth + spec.gapPx) / (spec.minCardWidth + spec.gapPx));
   return Math.max(spec.minCols, Math.min(spec.maxCols, fit));
@@ -347,7 +347,7 @@ export function MasonryPhotoCard({
         showSourceBadge={showSourceBadge}
       />
       {topLeftBadges ? (
-        <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap items-center gap-1">
+        <div className="pointer-events-none absolute top-1.5 left-1.5 flex flex-wrap items-center gap-1">
           {topLeftBadges}
         </div>
       ) : null}
@@ -355,16 +355,16 @@ export function MasonryPhotoCard({
   );
 
   const bodyBlock = (
-    <div className="space-y-1 p-2.5">
-      <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
+    <div className="space-y-1 p-2">
+      <div className="flex items-center justify-between gap-1.5 text-basalt-xs text-basalt-muted-foreground">
         <div className="min-w-0 truncate">{metaLeft}</div>
         {metaRight ? <div className="shrink-0 whitespace-nowrap">{metaRight}</div> : null}
       </div>
       {caption ? (
-        <p className="line-clamp-2 text-basalt-sm leading-snug text-basalt-foreground">{caption}</p>
+        <p className="line-clamp-2 text-basalt-xs leading-snug text-basalt-foreground">{caption}</p>
       ) : null}
       {subMeta ? (
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-basalt-xs tabular-nums text-basalt-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-basalt-xs tabular-nums text-basalt-muted-foreground">
           {subMeta}
         </div>
       ) : null}
@@ -415,7 +415,7 @@ export function MasonryPhotoCard({
           )}
           {bodyBlock}
           {footer ? (
-            <div className="border-t border-basalt-border/50 px-2.5 py-2">{footer}</div>
+            <div className="border-t border-basalt-border/50 px-2 py-1.5">{footer}</div>
           ) : null}
         </>
       )}

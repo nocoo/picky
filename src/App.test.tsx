@@ -266,11 +266,15 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     expect(computeMasonryAspectRatio(4000, 1000)).toBe(1.65);
     expect(computeMasonryAspectRatio(0, 0)).toBeCloseTo(4 / 3, 2);
 
-    // Narrow 560px content area (e.g. 1024px window with 400px resized sidebar) drops action cards to 2 cols (274px each)
-    expect(resolveContainerColumnCount("action", 560)).toBe(2);
-    expect(resolveContainerColumnCount("action", 1140)).toBe(4);
+    // 6-column HiDPI-crisp density on desktop (980px/1140px -> 6 cols), 3 cols at 560px narrow, 2 cols on 358px mobile, 1 col on ultra-narrow 280px
+    expect(resolveContainerColumnCount("action", 280)).toBe(1);
+    expect(resolveContainerColumnCount("action", 358)).toBe(2);
+    expect(resolveContainerColumnCount("action", 560)).toBe(3);
+    expect(resolveContainerColumnCount("action", 980)).toBe(6);
+    expect(resolveContainerColumnCount("action", 1140)).toBe(6);
     expect(resolveContainerColumnCount("gallery", 358)).toBe(2);
-    expect(resolveContainerColumnCount("days", 1140)).toBe(3);
+    expect(resolveContainerColumnCount("gallery", 1140)).toBe(6);
+    expect(resolveContainerColumnCount("days", 1140)).toBe(5);
 
     const items = [
       { id: "p1", w: 2.0 },
@@ -302,7 +306,10 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
       p3: 100,
       p4: 100,
       p5: 100,
+      p6: 100,
+      p7: 100,
     };
+    const sevenItems = [...items, { id: "p6", w: 1.0 }, { id: "p7", w: 1.0 }];
     const observers = new Set<{ cb: ResizeObserverCallback; targets: Set<Element> }>();
     let observeCalls = 0;
     let unobserveCalls = 0;
@@ -386,59 +393,61 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
         />
       );
 
-      // 1. Mount empty -> populate at 560px => MUST attach container observer & lay out 2 cols (274px)
+      // 1. Mount empty -> populate 7 items at 560px => MUST attach container observer & lay out 3 cols (180px each, gap 10px)
       const view = render(renderGrid([]));
       expect(view.container.querySelector("[data-masonry-key]")).toBeNull();
 
-      view.rerender(renderGrid(items));
+      view.rerender(renderGrid(sevenItems));
       const root560 = view.container.firstElementChild as HTMLElement;
       expect(root560.style.position).toBe("relative");
       const cellP1 = view.container.querySelector('[data-masonry-key="p1"]') as HTMLElement;
-      const cellP3 = view.container.querySelector('[data-masonry-key="p3"]') as HTMLElement;
-      expect(cellP1.style.width).toBe("274px");
-      expect(cellP3.style.transform).toMatch(/^translate3d\(286px,\s*112px,\s*0(px)?\)$/);
+      const cellP4 = view.container.querySelector('[data-masonry-key="p4"]') as HTMLElement;
+      expect(cellP1.style.width).toBe("180px");
+      // p1 (col 0, h=200), p2 (col 1, h=100), p3 (col 2, h=100) -> p4 lands in col 1 (x=190, y=110)
+      expect(cellP4.style.transform).toMatch(/^translate3d\(190px,\s*110px,\s*0(px)?\)$/);
 
       // Strict chronological single-layer DOM order inside absolute masonry
       expect(
         Array.from(view.container.querySelectorAll("button")).map((b) => b.textContent),
-      ).toEqual(["p1", "p2", "p3", "p4", "p5"]);
+      ).toEqual(["p1", "p2", "p3", "p4", "p5", "p6", "p7"]);
 
       // 2. Stable callback refs: unrelated rerender MUST NOT trigger observe/unobserve churn!
       const obsBefore = observeCalls;
       const unobsBefore = unobserveCalls;
-      view.rerender(renderGrid(items, "grid-rerendered"));
+      view.rerender(renderGrid(sevenItems, "grid-rerendered"));
       expect(observeCalls).toBe(obsBefore);
       expect(unobserveCalls).toBe(unobsBefore);
 
-      // 3. Focus a button and resize 560px -> 1100px -> 560px: same button node + focus retained!
-      const btnP3 = view.getByRole("button", { name: "p3" });
-      btnP3.focus();
-      expect(document.activeElement).toBe(btnP3);
+      // 3. Focus a button and resize 560px -> 1190px (6 cols: (1190-50)/6=190) -> 560px (3 cols): same button node + focus retained!
+      const btnP4 = view.getByRole("button", { name: "p4" });
+      btnP4.focus();
+      expect(document.activeElement).toBe(btnP4);
 
-      currentContainerWidth = 1100;
+      currentContainerWidth = 1190;
       triggerObservers((el) => el === root560);
-      expect(cellP1.style.width).toBe("266px"); // 4 cols: (1100 - 36) / 4 = 266
-      expect(view.getByRole("button", { name: "p3" })).toBe(btnP3);
-      expect(document.activeElement).toBe(btnP3);
+      expect(cellP1.style.width).toBe("190px"); // 6 cols: (1190 - 50) / 6 = 190
+      expect(view.getByRole("button", { name: "p4" })).toBe(btnP4);
+      expect(document.activeElement).toBe(btnP4);
 
       currentContainerWidth = 560;
       triggerObservers((el) => el === root560);
-      expect(cellP1.style.width).toBe("274px");
-      expect(document.activeElement).toBe(btnP3);
+      expect(cellP1.style.width).toBe("180px");
+      expect(document.activeElement).toBe(btnP4);
 
       // 4. Item height change shifts subsequent cards & updates container totalHeight
       const heightBefore = Number.parseFloat(root560.style.height);
-      itemHeights.p2 = 180;
+      itemHeights.p2 = 220;
       triggerObservers((el) => (el as HTMLElement).dataset?.masonryKey === "p2");
-      expect(cellP3.style.transform).toMatch(/^translate3d\(286px,\s*192px,\s*0(px)?\)$/);
+      // Now col 2 (h=100) is shortest so p4 moves to col 2 (x=380, y=110) and container grows
+      expect(cellP4.style.transform).toMatch(/^translate3d\(380px,\s*110px,\s*0(px)?\)$/);
       expect(Number.parseFloat(root560.style.height)).toBeGreaterThan(heightBefore);
 
-      // 5. Non-empty -> empty -> resize to 1100px -> non-empty re-binds container observer cleanly
+      // 5. Non-empty -> empty -> resize to 1190px -> non-empty re-binds container observer cleanly
       view.rerender(renderGrid([]));
-      currentContainerWidth = 1100;
-      view.rerender(renderGrid(items));
+      currentContainerWidth = 1190;
+      view.rerender(renderGrid(sevenItems));
       const repopulatedP1 = view.container.querySelector('[data-masonry-key="p1"]') as HTMLElement;
-      expect(repopulatedP1.style.width).toBe("266px");
+      expect(repopulatedP1.style.width).toBe("190px");
       view.unmount();
     } finally {
       globalThis.ResizeObserver = OriginalResizeObserver;

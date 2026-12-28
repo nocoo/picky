@@ -81,7 +81,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
       >
         <PhotoFrame
           photo={hero}
-          desiredSize="thumb"
+          desiredSize="preview"
           className="size-full"
           imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
         />
@@ -188,10 +188,10 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
         </div>
       </Link>
 
-      <div className="space-y-2 p-3.5">
-        <div className="flex items-start justify-between gap-2">
+      <div className="space-y-1.5 p-2.5">
+        <div className="flex items-start justify-between gap-1.5">
           <Link to={`/day/${day.dayKey}`} className="min-w-0 flex-1">
-            <h3 className="line-clamp-1 text-basalt-base font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
+            <h3 className="line-clamp-1 text-basalt-sm font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
               {day.storyTitle ?? `${day.dayKey} 的生活记录`}
             </h3>
           </Link>
@@ -201,26 +201,26 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
         </div>
 
         {day.placeSummary ? (
-          <div className="flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
-            <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+          <div className="flex items-center gap-1 text-basalt-xs text-basalt-muted-foreground">
+            <MapPin aria-hidden="true" className="size-3 shrink-0" />
             <span className="truncate">{day.placeSummary}</span>
           </div>
         ) : null}
 
         {day.storyBody ? (
-          <p className="line-clamp-3 text-basalt-sm leading-relaxed text-basalt-muted-foreground">
+          <p className="line-clamp-2 text-basalt-xs leading-relaxed text-basalt-muted-foreground">
             {day.storyBody}
           </p>
         ) : null}
 
         {day.keyActivities.length > 0 || day.moodTags.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1 pt-0.5">
-            {day.keyActivities.slice(0, 3).map((act) => (
+            {day.keyActivities.slice(0, 2).map((act) => (
               <Badge key={act} tone="neutral" variant="soft">
                 {act}
               </Badge>
             ))}
-            {day.moodTags.slice(0, 2).map((mood) => (
+            {day.moodTags.slice(0, 1).map((mood) => (
               <Badge key={mood} tone="info" variant="soft">
                 {mood}
               </Badge>
@@ -229,11 +229,11 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
         ) : null}
       </div>
 
-      <div className="flex items-center justify-between gap-2 border-t border-basalt-border/50 px-3.5 py-2">
-        <span className="truncate text-basalt-xs text-basalt-muted-foreground">
-          {formatDayHeading(day.dayKey)}
+      <div className="flex items-center justify-between gap-1.5 border-t border-basalt-border/50 px-2.5 py-1.5">
+        <span className="truncate text-basalt-xs tabular-nums text-basalt-muted-foreground">
+          {day.photoCount} 张照片
         </span>
-        <Button asChild size="sm" variant="ghost" className="shrink-0">
+        <Button asChild size="sm" variant="ghost" className="shrink-0 whitespace-nowrap px-2">
           <Link to={`/day/${day.dayKey}`}>
             进入单日剧场
             <ChevronRight aria-hidden="true" className="ml-0.5 size-3.5" />
@@ -493,7 +493,7 @@ export function MemoriesView() {
                   padding="none"
                   className="group overflow-hidden transition-colors hover:border-basalt-ring/50"
                 >
-                  <div className="grid grid-cols-1 md:grid-cols-[300px_1fr]">
+                  <div className="grid grid-cols-1 md:grid-cols-[240px_1fr]">
                     <Link
                       to={`/day/${otdCards.items[0].dayKey}`}
                       className="relative block overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
@@ -636,9 +636,9 @@ export function MemoriesView() {
             />
             {loading && days.length === 0 ? (
               viewMode === "photos" ? (
-                <MasonryPhotoSkeletonGrid count={10} />
+                <MasonryPhotoSkeletonGrid count={12} />
               ) : (
-                <MasonryDaySkeletonGrid count={6} />
+                <MasonryDaySkeletonGrid count={10} />
               )
             ) : days.length === 0 ? (
               <LayerCard>
@@ -669,7 +669,8 @@ export function MemoriesView() {
                         href={`/day/${day.dayKey}`}
                         metaLeft={
                           <span className="font-mono tabular-nums">
-                            {day.dayKey} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
+                            {day.monthDay}{" "}
+                            {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
                           </span>
                         }
                         metaRight={<span>{formatCategoryLabel(photo.effectiveCategory)}</span>}

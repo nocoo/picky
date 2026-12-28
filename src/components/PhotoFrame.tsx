@@ -199,7 +199,7 @@ export function PhotoFrame({
         />
       )}
       {showSourceBadge ? (
-        <div className="pointer-events-none absolute right-2 bottom-2">
+        <div className="pointer-events-none absolute right-1.5 bottom-1.5">
           <Badge tone={badge.tone} variant="soft" className="backdrop-blur-xs">
             {badge.label}
           </Badge>

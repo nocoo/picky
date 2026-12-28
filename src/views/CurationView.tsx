@@ -134,15 +134,15 @@ function TopicPhotoGrid({
           );
 
           const footer = readOnly ? (
-            <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
+            <div className="flex items-center justify-between gap-1.5 text-basalt-xs text-basalt-muted-foreground">
               <span className="truncate">
                 {photo.isFavorite
-                  ? "红心收藏自动保护"
+                  ? "红心收藏保护"
                   : photo.effectiveCategory === "document"
-                    ? "重要票据文档保护"
+                    ? "文档票据保护"
                     : photo.adjustmentsState !== 0
-                      ? "已编辑照片保护"
-                      : "系统只读保护"}
+                      ? "已编辑保护"
+                      : "只读保护"}
               </span>
               {photo.isFavorite ? (
                 <Button
@@ -150,19 +150,19 @@ function TopicPhotoGrid({
                   variant="ghost"
                   disabled={submitting}
                   onClick={() => onToggleFavorite(photo.localId, false, photo.decisionVersion ?? 1)}
-                  className="shrink-0 whitespace-nowrap"
+                  className="shrink-0 whitespace-nowrap px-2"
                 >
                   取消收藏
                 </Button>
               ) : null}
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1">
               <Button
                 size="sm"
                 variant={photo.decision === "keep" ? "secondary" : "ghost"}
                 disabled={submitting}
-                className="shrink-0 whitespace-nowrap"
+                className="shrink-0 whitespace-nowrap px-2"
                 onClick={() =>
                   onDecide(
                     photo.localId,
@@ -173,38 +173,34 @@ function TopicPhotoGrid({
                   )
                 }
               >
-                <Check aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
                 保留
               </Button>
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="收藏保护该照片"
-                  disabled={submitting}
-                  onClick={() => onToggleFavorite(photo.localId, true, photo.decisionVersion ?? 1)}
-                >
-                  <Heart aria-hidden="true" className="size-3.5" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant={photo.decision === "stage_delete" ? "destructive" : "secondary"}
-                  disabled={submitting}
-                  className="shrink-0 whitespace-nowrap"
-                  onClick={() =>
-                    onDecide(
-                      photo.localId,
-                      photo.decision,
-                      photo.decidedBy,
-                      photo.decisionVersion ?? 1,
-                      "stage_delete",
-                    )
-                  }
-                >
-                  <Trash2 aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
-                  待删
-                </Button>
-              </div>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="收藏保护该照片"
+                disabled={submitting}
+                onClick={() => onToggleFavorite(photo.localId, true, photo.decisionVersion ?? 1)}
+              >
+                <Heart aria-hidden="true" className="size-3.5" />
+              </Button>
+              <Button
+                size="sm"
+                variant={photo.decision === "stage_delete" ? "destructive" : "secondary"}
+                disabled={submitting}
+                className="shrink-0 whitespace-nowrap px-2"
+                onClick={() =>
+                  onDecide(
+                    photo.localId,
+                    photo.decision,
+                    photo.decidedBy,
+                    photo.decisionVersion ?? 1,
+                    "stage_delete",
+                  )
+                }
+              >
+                待删
+              </Button>
             </div>
           );
 
@@ -215,7 +211,7 @@ function TopicPhotoGrid({
               topLeftBadges={badges}
               metaLeft={
                 <Link to={`/day/${photo.dayKey}`} className="font-mono hover:underline">
-                  {photo.dayKey} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
+                  {photo.monthDay} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
                 </Link>
               }
               metaRight={<span>{formatCategoryLabel(photo.effectiveCategory)}</span>}
@@ -690,7 +686,7 @@ export function CurationView() {
           <CurationDarkroomSkeleton />
         ) : (
           <MasonryPhotoSkeletonGrid
-            count={8}
+            count={12}
             variant="action"
             withFooter
             footerMode={activeTab === "protectedDocs" ? "readonly" : "actions"}
@@ -907,7 +903,7 @@ export function CurationView() {
 
               {/* Filmstrip Multi-Keep Selector */}
               <div className="space-y-basalt-space-sm border-t border-basalt-border p-basalt-space-md">
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
                   {members.map((member, idx) => {
                     const isKept = member.isProtected || keepIds.has(member.photoId);
                     const isFocused = idx === safeFocusedIndex;

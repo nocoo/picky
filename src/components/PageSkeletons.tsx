@@ -21,7 +21,7 @@ const JSON_LINE_WIDTHS = [
 export type SkeletonFooterMode = "actions" | "single" | "readonly";
 
 export function MasonryPhotoSkeletonGrid({
-  count = 8,
+  count = 12,
   withFooter = false,
   footerMode = "actions",
   variant,
@@ -54,27 +54,28 @@ export function MasonryPhotoSkeletonGrid({
             className="rounded-none"
             style={{ aspectRatio: String(item.ratio) }}
           />
-          <div className="space-y-2 p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <Skeleton width={56} height={12} />
-              <Skeleton width={40} height={12} />
+          <div className="space-y-1.5 p-2">
+            <div className="flex items-center justify-between gap-1.5">
+              <Skeleton width={48} height={12} />
+              <Skeleton width={32} height={12} />
             </div>
-            <Skeleton width="84%" height={14} />
-            <Skeleton width="64%" height={14} />
+            <Skeleton width="84%" height={12} />
+            <Skeleton width="62%" height={12} />
           </div>
           {withFooter ? (
-            <div className="border-t border-basalt-border/50 px-2.5 py-2">
+            <div className="border-t border-basalt-border/50 px-2 py-1.5">
               {footerMode === "single" ? (
                 <Skeleton variant="block" width="100%" height={28} className="rounded-md" />
               ) : footerMode === "readonly" ? (
-                <div className="flex items-center justify-between gap-2 py-1">
+                <div className="flex items-center justify-between gap-1.5 py-1">
                   <Skeleton width="62%" height={12} />
-                  <Skeleton width={48} height={20} className="rounded-md" />
+                  <Skeleton width={44} height={20} className="rounded-md" />
                 </div>
               ) : (
-                <div className="flex items-center justify-between gap-2">
-                  <Skeleton variant="block" width={64} height={28} className="rounded-md" />
-                  <Skeleton variant="block" width={88} height={28} className="rounded-md" />
+                <div className="flex items-center justify-between gap-1">
+                  <Skeleton variant="block" width={44} height={28} className="rounded-md" />
+                  <Skeleton variant="block" width={28} height={28} className="rounded-md" />
+                  <Skeleton variant="block" width={44} height={28} className="rounded-md" />
                 </div>
               )}
             </div>
@@ -114,12 +115,12 @@ export function StagingPhotosSkeleton() {
         <Skeleton width={160} height={18} />
         <Skeleton width={56} height={14} />
       </div>
-      <MasonryPhotoSkeletonGrid count={8} variant="action" withFooter footerMode="single" />
+      <MasonryPhotoSkeletonGrid count={12} variant="action" withFooter footerMode="single" />
     </div>
   );
 }
 
-export function MasonryDaySkeletonGrid({ count = 6 }: { count?: number }) {
+export function MasonryDaySkeletonGrid({ count = 10 }: { count?: number }) {
   const items = Array.from({ length: count }, (_, idx) => ({
     id: `day-skel-${idx}`,
     ratio: DAY_SKELETON_RATIOS[idx % DAY_SKELETON_RATIOS.length] ?? 1.4,
@@ -142,25 +143,24 @@ export function MasonryDaySkeletonGrid({ count = 6 }: { count?: number }) {
             className="rounded-none"
             style={{ aspectRatio: String(item.ratio) }}
           />
-          <div className="space-y-2.5 p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <Skeleton width="66%" height={18} />
-              <Skeleton width={64} height={20} className="shrink-0 rounded-full" />
+          <div className="space-y-2 p-2.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <Skeleton width="66%" height={16} />
+              <Skeleton width={52} height={18} className="shrink-0 rounded-full" />
             </div>
-            <Skeleton width="48%" height={14} />
+            <Skeleton width="52%" height={12} />
             <div className="space-y-1.5 pt-0.5">
-              <Skeleton width="100%" height={14} />
-              <Skeleton width="84%" height={14} />
+              <Skeleton width="100%" height={12} />
+              <Skeleton width="84%" height={12} />
             </div>
-            <div className="flex items-center gap-1.5 pt-0.5">
-              <Skeleton width={56} height={20} className="rounded-full" />
-              <Skeleton width={64} height={20} className="rounded-full" />
-              <Skeleton width={48} height={20} className="rounded-full" />
+            <div className="flex items-center gap-1 pt-0.5">
+              <Skeleton width={48} height={18} className="rounded-full" />
+              <Skeleton width={52} height={18} className="rounded-full" />
             </div>
           </div>
-          <div className="flex items-center justify-between border-t border-basalt-border/50 px-3.5 py-2.5">
-            <Skeleton width={112} height={14} />
-            <Skeleton variant="block" width={96} height={28} className="rounded-md" />
+          <div className="flex items-center justify-between border-t border-basalt-border/50 px-2.5 py-2">
+            <Skeleton width={44} height={12} />
+            <Skeleton variant="block" width={88} height={26} className="rounded-md" />
           </div>
         </LayerCard>
       )}
@@ -207,16 +207,16 @@ export function DayTheaterSkeleton() {
           <Skeleton width={96} height={14} />
         </div>
         <Skeleton width="66%" height={14} />
-        <MasonryPhotoSkeletonGrid count={4} />
+        <MasonryPhotoSkeletonGrid count={6} />
       </div>
     </div>
   );
 }
 
-export function PeopleSkeletonGrid({ count = 3 }: { count?: number }) {
+export function PeopleSkeletonGrid({ count = 4 }: { count?: number }) {
   return (
     <div
-      className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+      className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
       aria-busy="true"
       aria-label="正在加载人物列表"
     >
@@ -277,8 +277,8 @@ export function CurationDarkroomSkeleton() {
           <Skeleton variant="block" width="100%" height="100%" className="rounded-none" />
         </div>
         <div className="space-y-basalt-space-sm border-t border-basalt-border p-basalt-space-md">
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6">
-            {Array.from({ length: 5 }).map((_, idx) => (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
+            {Array.from({ length: 6 }).map((_, idx) => (
               <div key={idx} className="overflow-hidden rounded-md border border-basalt-border">
                 <Skeleton
                   variant="block"

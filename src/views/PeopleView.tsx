@@ -281,7 +281,7 @@ export function PeopleView() {
         />
 
         {loading && people.length === 0 ? (
-          <PeopleSkeletonGrid count={3} />
+          <PeopleSkeletonGrid count={4} />
         ) : people.length === 0 ? (
           <LayerCard>
             <Empty
@@ -291,7 +291,7 @@ export function PeopleView() {
             />
           </LayerCard>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {people.map((person) => (
               <PersonCard
                 key={person.id}
