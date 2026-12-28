@@ -1,6 +1,6 @@
-# 03 · 混合 AI 分类、连拍优选与日故事生成引擎
+# 03 · 混合 AI 分类、多层模型基准与每日还原叙事引擎
 
-> 状态：`v0.1-verified`（2026-12-28，Stage 1 / Stage 2 已基于近 30 天 79 张真实照片完成 65 次实测消融；语义描述、人物聚类与日故事模块为 v4 目标设计）
+> 状态：`v0.2-verified`（2026-12-28，Stage 1 / Stage 2 已基于近 30 天 79 张真实照片完成 65 次实测消融，Magpie 多模型标注与整日故事已完成真机基准；全部产出结果统一写入云端 D1 并供 Web 相册与 Day-Memory API 消费）
 
 ---
 
@@ -97,7 +97,7 @@ flowchart LR
 | **`auto/gpt-6.1-terra`**（`reasoning_effort: "low"`） | 本机 Magpie (`raven-local`) | **6.7s** | `1,539 in` + `393 out` | \$39.01（约 ¥281） | 描述更凝练、克制无幻觉（准确区分“浅蓝色托盘”“小趾两根金属针”），更适合按天精讲故事而非 6.6 万张逐张批扫 |
 | **`auto/gemini-4-neon`**（`reasoning_effort: "low"`） | 本机 Magpie (`raven-local`) | **16.9s** | `6,816 in` (~1,120/图) + `1,139 out` | \$417.84（约 ¥3,008） | 细节最丰富（能叫出虾仁/青菜/红薯、第五脚趾交叉钢针），但 Magpie 通道按 1,120 tok/图计费且含思考 Token，**严禁用于全库批量标注** |
 | **云端 `gemini-3.5-flash-lite` Batch API** | 直连 Google Batch | 24h 异步交付 | ~320 in + 50 out / 图 | \$7.4（约 ¥53） | 无需挂本机，但实测价格反不如本机 Magpie 的 `auto/gpt-6-luna` 实时直出便宜 |
-| **本机 MLX 小 VLM（如 `Qwen3-VL-4B-MLX-4bit` / `Gemma 4 E4B-MLX`）** | 独立本机 HTTP | M5 Max 约 3–6 张/秒（全库 3–6h） | 本地推理 | **¥0**（纯电费） | 100% 离线隐私不出机；通过独立本地服务按需调用，不打包进 `Picky.app` |
+| **本机 MLX 小 VLM（如 `Qwen3-VL-4B-MLX-4bit` / `Gemma 4 E4B-MLX`）** | 独立本机 HTTP | M5 Max 约 3–6 张/秒（全库 3–6h） | 本地推理 | **¥0**（纯电费） | 100% 离线隐私不出机；通过独立本地服务按需调用，不打包进 `PickyBridge.app` |
 | **语义搜图向量（可选增强）** | 本地 SigLIP 2 / 云端 `gemini-embedding-2` Batch | 本地 ~5 分钟 / 云端异步 | — | 本地 **¥0** / 云端 **\$4.0（约 ¥29）** | 配合描述文本，实现混合全文 + 自然语言搜图 |
 
 > **本机 Magpie 排坑实录（2026-12-28 实测）**：
@@ -107,14 +107,14 @@ flowchart LR
 
 ### 4.2 人物身份识别（“照片里是谁”）
 
-通用 VLM 只能输出“年轻女性与男童”，无法直接识别家人姓名。提供两条清晰路线（均可在本地持久化到 SQLite `people` / `photo_faces`）：
+通用 VLM 只能输出“年轻女性与男童”，无法直接识别家人姓名。提供两条清晰路线（识别结果均统一写入云端 D1 `people` / `photo_faces`）：
 
 1. **路线 A · 免 FDA 纯本地人脸向量聚类（推荐默认）**：
    - Apple Vision `VNDetectFaceRectanglesRequest` 切出人脸框 → 本地超轻量 **InsightFace / ArcFace** 提取 512 维人脸向量（M5 Max 全库 66,795 张约 **3 分钟、¥0**）；
    - 本地密度聚类（HDBSCAN / 余弦连通分量）自动归出高频人物簇；
    - 用户只需在界面上给 Top 10–20 个高频人物填一次名字（如「宝宝」「妈妈」「奶奶」），全库照片瞬间自动获得人物姓名标签，并可反向注入后续的故事生成上下文。
 2. **路线 B · 可选 FDA 只读导入苹果人物库**：
-   - 若用户不愿重新命名，可在设置中手动开启「从系统照片导入人物姓名」（需授予一次 Full Disk Access），只读查询 `Photos.sqlite` 的 `ZPERSON` + `ZDETECTEDFACE` 并一次性同步进 Picky 自己的 SQLite。
+   - 若用户不愿重新命名，可在设置中手动开启「从系统照片导入人物姓名」（需授予一次 Full Disk Access），由本机桥只读查询 `Photos.sqlite` 的 `ZPERSON` + `ZDETECTEDFACE` 并一次性同步进云端 D1。
 
 ### 4.3 按天 / 场景切分与「每日故事」生成（Storytelling）
 
@@ -133,7 +133,7 @@ flowchart LR
      - **`auto/gpt-6-luna`（`reasoning_effort: "none"`）**：**4.2s / 天**，单日成本 **¥0.0055（半分钱/天，一年约 ¥2）**；叙事流畅、分场景准确，偶有把表情瑕疵（`P09`）笼统写成“较模糊”的小误差；
      - **`auto/gpt-6.1-terra`（`reasoning_effort: "low"`）★ 推荐默认日故事模型**：**6.7s / 天**，单日成本 **¥0.053（5 分钱/天，一年约 ¥19）**；克制零幻觉（未供人名时不瞎猜称谓）、精准区分 `P14` 模糊 vs `P09` 表情瑕疵 vs `P03` 闭眼、明确建议 `P17/P18` 视角互补双留；
      - **`auto/gemini-4-neon`（`reasoning_effort: "low"`）★ 精品回忆可选**：**29.4s / 天**，单日成本 **¥0.68 / 天**；文采最温暖生动、画面细节抓得最细（浅蓝色羽绒服、翻菜单、嘴角食物），适合重要旅行日/年度相册手动触发精写。
-   - **输出契约**：统一输出 `day_title` + `day_story`（2–3 句平实温暖导览，严禁编造画面外事实）+ 分场景 `scenes[]`（含 `time_range`、`photo_ids`、`summary`、`decision_tip`），写入 SQLite `days` / `scenes` 表后永久复用。
+   - **输出契约（同时服务前端单日剧场与对外 Day-Memory API）**：统一输出结构化 JSON——包含 `day_title`、`day_story`（2–3 句平实温暖导览，严禁编造画面外事实）、`key_activities[]`、`mood_tags[]`、`highlight_photo_ids[]` 以及分场景 `scenes[]`（含 `time_range`、`place_label`、`photo_ids`、`summary`、`decision_tip`），写入云端 **D1 `days` / `scenes` 表**后永久复用，并直接作为 **「历史上的今天」** 与 **`GET /api/v1/memories/day/:day`** 的核心记忆载荷（详见 `05` 文档）。
 
 ### 4.4 多层模型协同策略（初筛 + 精调/精写）
 

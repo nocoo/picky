@@ -1,48 +1,53 @@
-# 06 · 分阶段演进路线与待拍板议题
+# 06 · 分阶段演进路线图与待拍板议题
 
-> 状态：`v0.1-draft`（2026-12-28，遵循“先稳算法与回忆体验，再做原生 macOS 客户端”的节奏）
+> 状态：`v0.2-draft`（2026-12-28，按“L1 底座 → L2 回忆核心与 API → L3 筛选做题应用 → L4 全库深度索引与受控分享”次序推进）
 
 ---
 
 ## 1. 分阶段演进路线图
 
-### Phase 0 · 算法稳定与原型校准（当前阶段）
-- **目标**：在动手写原生 macOS 界面之前，把核心分类、聚类、多张保留推荐、画面描述、人物聚类以及「按天/场景切分 + 每日故事」的准确率调到满意。
-- **验证方式**：基于本机近 30 天真实数据集 + 静态交互 HTML 工作台（当前 `debug/picky-v3-report.html`），按人工标注反馈迭代至 `v4` 并锁定 Prompt 与阈值。
-- **剩余实测项**：
-  1. 接入 Stage 2 `redundant_ci` 信号 + HTML 界面的「相似组自由勾选保留多张」交互验证；
-  2. 在近 30 天 79 张真实照片上对比测试 **画面描述**（本地 MLX 小 VLM vs 云端 `gemini-3.5-flash-lite`）与 **每日/场景故事生成** 效果；
-  3. 验证 **时间 + GPS 逆地理编码** 的日内场景自动分段效果。
+### Phase 0 · 算法稳定与原型校验（已完成主力验证，收尾校准）
+- **已完成**：
+  - 全库 66,795 张 / 653.19 GB 真机精确普查、共享图库权限验证、83% 优化储存与原图访问边界确认；
+  - `gemini-decision-2` v1 → v3（65 次实测）质检聚类规则稳定，静态交互原型 HTML 验证通过；
+  - 本机 Magpie 三模型（`gpt-6-luna` / `gpt-6.1-terra` / `gemini-4-neon`）完成批量画面标注与整日分场景故事基准测试。
+- **剩余收尾**：
+  - 锁定 Stage 2 新增 `redundant_ci` 多张保留提示词与阈值（可用剩余 35 次实验额度验证）；
+  - 确认「每日还原故事」最终 JSON 字段结构，确保与个人其他生活数据源字段对齐。
 
-### Phase 1 · 原生工程底座与数据引擎（无 GUI 阶段）
-- **目标**：搭建纯 SwiftPM（Swift 6 / `arm64` / 零 Xcode）工程结构（`PickyCore` / `PickyPlatform` / `PickyCLI`），打通完整数据闭环与单元测试：
-  - `PhotoKitAdapter`（个人 + iCloud 共享图库、512/1024px 本地缩略图、`PHPersistentChangeToken` 增量同步、单次批量 `deleteAssets`）；
-  - `AppleVisionAdapter`（FeaturePrint Rev 2 / Aesthetics / FaceCaptureQuality / OCR / 人脸切框）；
-  - `PickySQLiteStore`（系统 `libsqlite3` + WAL + FTS5 + `geo_cache`）；
-  - `Decision2Client` + 可插拔 `CaptionProvider` / `NarrativeProvider`；
-  - `picky` 伴生 CLI（支持命令行扫描、增量分析、导出 HTML 与回归评测）。
+### Phase 1 · L1 混合底座骨架打通（`PickyBridge` + 云端 Workers / D1 / R2 / CF Access）
+- **目标**：先跑通最小端到端闭环（以近 30 天真实照片切入），验证线上线下协作体验：
+  - **云端（Cloudflare）**：搭建 Bun + Vite + React 19 + `@nocoo/basalt` + Workers + D1 + R2 项目骨架（复用 `wooly` 同源 `cf` CLI、Access JWT 守卫与 Miniflare 测试隔离架构）；配置 Dev 与 Prod 共库链路及 Caddy 本地域名；
+  - **本机桥（`PickyBridge.app`）**：纯 SwiftPM + Swift 6（~700 LOC），实现 PhotoKit 增量读取、`VNCalculateImageAestheticsScoresRequest` + `FeaturePrint`、WebP/JPEG 转码流、`Origin` + 配对 Token 安全边界、以及按天策略上传 512px/1600px 预览到 R2；
+  - **AI 编排流水线**：把 Vision + Decision 2 + Magpie（Luna/Terra）串成一键增量分析任务，把结果落入云端 D1。
 
-### Phase 2 · Lightroom 级原生 macOS 界面与做题工作台（MVP 发布）
-- **目标**：复用 `quill` 视觉语言与控件库（`PickyTheme` / `PickyControls` / 120Hz 弹簧动效 / macOS 26+ Liquid Glass），交付完整可用的 `Picky.app`：
-  - 时光回忆总览（按天日历流 + 故事卡片 + 整理进度）；
-  - 单日沉浸剧场（时间 + GPS 场景章节 + 地图锚点 + AI 故事导览）；
-  - 做题式决策工作台（单张左滑右滑快捷键、相似组自由留 0/1/2/多张、1:1 人脸同步放大与 Blink 闪烁对比、`⌘Z` 撤回）；
-  - 待删暂存箱与单次 PhotoKit 安全提交台。
+### Phase 2 · L2 云端智能相册、人生回顾与 Day-Memory API（核心 MVP）
+- **目标**：交付真正每天都会打开用的个人云相册与人生记忆库：
+  - 时光流与日历总览（自带「历史上的今天」首屏模块）；
+  - 单日沉浸剧场（时间轴 + GPS 110m 逆地理停留点与足迹地图 + AI 每日还原故事 + 按天云端同步档位切换 + 按需 `Neon` 精写）；
+  - `MediaSourceRouter` 完整落地（在家直连本机桥秒看高清/原图，外出自动平滑降级云端 R2 预览或文字占位）；
+  - **Day-Memory REST API v1** 上线（`/day/:day`、`/range`、`/on-this-day`、`/search`），供外部多源日常回顾系统接入。
 
-### Phase 3 · 6.6 万张全库深度回忆索引与智能检索
-- **目标**：把 Picky 从“日常增量整理器”扩展为“个人终身影像回忆库”：
-  - 低优先级后台全库冷扫与断点续跑（插电/空闲自动推进）；
-  - 人物身份识别（本地人脸聚类命名或可选导入苹果人物姓名）；
-  - 混合全文 + 语义自然语言搜图（“宝宝去年冬天穿蓝黄外套在雪地里”）；
-  - 年度/月度回忆摘要与空间释放统计面板。
+### Phase 3 · L3 Lightroom 级智能筛选工作台与跨端安全删图
+- **目标**：在回忆上下文之上交付高爽感的照片整理应用：
+  - 做题工作台（单张左滑右滑快捷键、相似连拍组自由多留 `0 / 1 / 2 / 多张 / 全留`、基于人脸框的 1:1 同步放大与 Blink 闪烁对比、`⌘Z` 撤回）；
+  - 专题清理桶（菜品打卡、系统截屏、过期文档按月速清）；
+  - 跨端待删队列（云端 D1 `delete_jobs` + 本机 `PickyBridge` 单次 `PHAssetChangeRequest.deleteAssets` 安全提交进「最近删除」）。
+
+### Phase 4 · 全库 6.6 万张深度回忆索引、人物相册与受控分享
+- **目标**：把近 24 年全部历史影像激活为终身个人档案：
+  - 低优先级后台全库冷扫（66,795 张 512px WebP 缩略图约 3 GB 入 R2 免费额度 + `gpt-6-luna` 全库中文描述约 ¥33）；
+  - 本地人脸向量聚类（Vision 切脸 + InsightFace/ArcFace 免 FDA）与 Top 人物命名，反哺故事称谓与人物成长轴；
+  - 足迹世界地图 + 自动旅行聚类；
+  - **精选云端分享相册**：一键把选定回忆（仅压缩高清图）发布为受 Cloudflare Access 邮箱白名单保护的独立相册链接，随时可撤回；按需追加 MCP Server 薄壳。
 
 ---
 
-## 2. 当前待拍板议题（在进入 Phase 1 前逐步确认）
+## 2. 进入 Phase 1 前待拍板的 4 个小决策
 
-| # | 议题 | 候选方案 | 当前倾向 |
+| # | 议题 | 候选方案 | 当前建议 |
 | --- | --- | --- | --- |
-| **1** | **6.6 万张全库「画面中文描述」与「日故事」引擎** | A. **Magpie 黄金分工（已实测）**：全库批量描述用 `auto/gpt-6-luna`（6.6 万张约 **¥33**，4.7s/6 图），按天分场景讲故事用 `auto/gpt-6.1-terra`（**¥0.05/天**，6.7s/天，零幻觉），精品日可选 `auto/gemini-4-neon`<br>B. 本机 MLX 小 VLM（`Qwen3-VL-4B` / `Gemma 4 E4B`，¥0，全库挂机 3–6h，100% 离线） | **实测强推 A**（比 Batch 更便宜且实时，质检继续直连 `gemini-decision-2`），保留 B 作为纯离线开关 |
-| **2** | **人物身份识别路线** | A. 免 FDA 本地人脸向量聚类（Vision 切脸 + InsightFace/ArcFace，填一次 Top 20 姓名）<br>B. 授一次 FDA 只读导入 Apple Photos 已认好的 `ZPERSON` 人物姓名表 | 默认做 A（零 FDA、Schema 稳健），B 作为可选一键导入工具 |
-| **3** | **GPS 逆地理编码来源** | A. Apple 原生 `CLGeocoder` / `MKReverseGeocodingRequest` + SQLite 110m 网格永久缓存<br>B. 离线城市/区县数据包兜底 + Apple 逆地理补全 POI | 选 A（零额外数据体积，配合 `geo_cache` 限流无压力） |
-| **4** | **「每日故事」生成风格与触发时机** | 仅在用户点击进入某天或后台扫完当天后按需生成；风格可选「平实纪实（客观时间/地点/人物）」或「温暖手账」 | 默认「平实纪实、绝不脑补照片外事实」，支持设置页切换口吻 |
+| **1** | **域名与端口登记** | 线上生产域名 `picky.hexly.ai`，本地开发 `picky.dev.hexly.ai` + 本机桥 `picky-bridge.dev.hexly.ai`（登记入 `system0-machine-caddy` `7000` 段个人端口） | 沿用个人项目统一规范，开始 Phase 1 时一并登记 |
+| **2** | **全库默认云端图片同步基线** | A. 全库默认 `thumb_only`（512px WebP，6.6 万张仅 ~3 GB 免费额度内）+ 最近 1 年/收藏默认 `hd_preview`（1600px），任意单日可随时手动升降档<br>B. 默认 `none`（仅元数据与故事上云），只对用户点选的日期传缩略图/压缩高清 | **推荐 A**：全库 3 GB 零月费即可在手机上随时翻看 24 年「历史上的今天」，隐私敏感日单独一键设 `none` 即可 |
+| **3** | **Day-Memory API 的外部消费者契约** | 除基础字段（`story`、`places`、`people`、`scenes`、`highlights`）外，是否预留外部系统反向写回的“当日外部事件摘要”（或保持 Picky 纯只读供数，由上游中台做融合） | **建议 Picky 保持纯粹只读供数**（单向清晰，不做反向耦合），由你的上游多源每日回顾系统统一聚合照片 + 日程 + 消费等数据 |
+| **4** | **人物身份识别初始冷启动** | A. 免 FDA 纯本地人脸向量聚类（Vision 切脸 + InsightFace，给 Top 20 填一次名字）<br>B. 授一次 FDA 只读导入 Apple Photos 现有 `ZPERSON` 姓名表 | 默认做 A（免 FDA、零苹果 Schema 变更风险），若 6.6 万张历史人物懒得重命名再补一个一次性导入脚本 B |
