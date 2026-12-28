@@ -96,6 +96,156 @@ export async function mintBridgeSessionToken(
   return `${payload}.${sig}`;
 }
 
+export interface BridgeDeleteGrantClaims {
+  deviceId: string;
+  jobId: number;
+  executionToken: string;
+  localIds: readonly string[];
+  protectedIds: readonly string[];
+  exp: number;
+}
+
+function compareUtf8Lex(a: string, b: string): number {
+  const bytesA = encoder.encode(a);
+  const bytesB = encoder.encode(b);
+  const len = Math.min(bytesA.length, bytesB.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (bytesA[i] ?? 0) - (bytesB[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return bytesA.length - bytesB.length;
+}
+
+async function sha256Base64Url(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(text));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+export async function computeDeleteOutcomeDigest(params: {
+  status: "completed" | "failed";
+  deletedIds: readonly string[];
+  skippedIds: readonly string[];
+}): Promise<string> {
+  const sortedDeleted = [...params.deletedIds].sort(compareUtf8Lex).join("\n");
+  const sortedSkipped = [...params.skippedIds].sort(compareUtf8Lex).join("\n");
+  const [deletedHash, skippedHash] = await Promise.all([
+    sha256Base64Url(sortedDeleted),
+    sha256Base64Url(sortedSkipped),
+  ]);
+  return sha256Base64Url(`delete-outcome-v1|${params.status}|${deletedHash}|${skippedHash}`);
+}
+
+export async function signBridgeDeleteGrant(
+  claims: BridgeDeleteGrantClaims,
+  bridgeSecret: string,
+): Promise<string> {
+  const sortedLocal = [...claims.localIds].sort(compareUtf8Lex).join("\n");
+  const sortedProtected = [...claims.protectedIds].sort(compareUtf8Lex).join("\n");
+  const [localHash, protectedHash] = await Promise.all([
+    sha256Base64Url(sortedLocal),
+    sha256Base64Url(sortedProtected),
+  ]);
+  const canonical = `delete-grant-v3|${claims.deviceId}|${claims.jobId}|${claims.executionToken}|${localHash}|${protectedHash}|${claims.exp}`;
+  return hmacSha256(canonical, bridgeSecret);
+}
+
+export interface BridgeCompletionProofClaims {
+  deviceId: string;
+  jobId: number;
+  executionToken: string;
+  executionNonce: string;
+  status: "completed" | "failed";
+  executedAtMs: number;
+  deletedIds: readonly string[];
+  skippedIds: readonly string[];
+}
+
+export async function signBridgeCompletionProof(
+  claims: BridgeCompletionProofClaims,
+  bridgeSecret: string,
+): Promise<string> {
+  const sortedDeleted = [...claims.deletedIds].sort(compareUtf8Lex).join("\n");
+  const sortedSkipped = [...claims.skippedIds].sort(compareUtf8Lex).join("\n");
+  const [deletedHash, skippedHash] = await Promise.all([
+    sha256Base64Url(sortedDeleted),
+    sha256Base64Url(sortedSkipped),
+  ]);
+  const canonical = `completion-proof-v3|${claims.deviceId}|${claims.jobId}|${claims.executionToken}|${claims.executionNonce}|${claims.status}|${claims.executedAtMs}|${deletedHash}|${skippedHash}`;
+  return hmacSha256(canonical, bridgeSecret);
+}
+
+export async function verifyBridgeCompletionProof(
+  claims: BridgeCompletionProofClaims,
+  signature: string,
+  bridgeSecret: string,
+): Promise<boolean> {
+  if (
+    !claims.deviceId ||
+    claims.jobId <= 0 ||
+    !claims.executionToken ||
+    !claims.executionNonce ||
+    !Number.isSafeInteger(claims.executedAtMs) ||
+    claims.executedAtMs <= 0 ||
+    !signature
+  ) {
+    return false;
+  }
+  const expected = await signBridgeCompletionProof(claims, bridgeSecret);
+  return constantTimeEqual(signature, expected);
+}
+
+export interface BridgeReconcileProofClaims {
+  deviceId: string;
+  jobId: number;
+  executionNonce: string;
+  reconcileToken: string;
+  libraryId: string;
+  checkedAtMs: number;
+  confirmedDeletedIds: readonly string[];
+  remainingIds: readonly string[];
+  verifiedSentinelIds?: readonly string[];
+  exp: number;
+}
+
+export async function signBridgeReconcileProof(
+  claims: BridgeReconcileProofClaims,
+  bridgeSecret: string,
+): Promise<string> {
+  const sortedDeleted = [...claims.confirmedDeletedIds].sort(compareUtf8Lex).join("\n");
+  const sortedRemaining = [...claims.remainingIds].sort(compareUtf8Lex).join("\n");
+  const sortedSentinels = [...(claims.verifiedSentinelIds ?? [])].sort(compareUtf8Lex).join("\n");
+  const [deletedHash, remainingHash, sentinelHash] = await Promise.all([
+    sha256Base64Url(sortedDeleted),
+    sha256Base64Url(sortedRemaining),
+    sha256Base64Url(sortedSentinels),
+  ]);
+  const canonical = `reconcile-proof-v3|${claims.deviceId}|${claims.jobId}|${claims.executionNonce}|${claims.reconcileToken}|${claims.libraryId}|${claims.checkedAtMs}|${claims.exp}|${deletedHash}|${remainingHash}|${sentinelHash}`;
+  return hmacSha256(canonical, bridgeSecret);
+}
+
+export async function verifyBridgeReconcileProof(
+  claims: BridgeReconcileProofClaims,
+  signature: string,
+  bridgeSecret: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): Promise<boolean> {
+  if (
+    !claims.deviceId ||
+    claims.jobId <= 0 ||
+    !claims.executionNonce ||
+    !claims.reconcileToken ||
+    !claims.libraryId ||
+    !Number.isSafeInteger(claims.checkedAtMs) ||
+    claims.checkedAtMs <= 0 ||
+    !signature ||
+    claims.exp <= nowSec
+  ) {
+    return false;
+  }
+  const expected = await signBridgeReconcileProof(claims, bridgeSecret);
+  return constantTimeEqual(signature, expected);
+}
+
 export async function verifyBridgeSessionToken(
   token: string,
   bridgeSecret: string,

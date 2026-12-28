@@ -10,7 +10,23 @@ import {
   handlePatchPerson,
   handleSearchAlbum,
 } from "./routes/album.ts";
+import {
+  handleGetCurationQueue,
+  handleSubmitTriageDecisions,
+  handleTogglePhotoFavorite,
+} from "./routes/curation.ts";
 import { handleUpdateDaySyncPolicy } from "./routes/days-policy.ts";
+import {
+  handleBridgeConsumeDeleteGrant,
+  handleBridgePendingDeleteJobs,
+  handleCancelDeleteJob,
+  handleClaimDeleteJob,
+  handleCompleteDeleteJob,
+  handleCreateDeleteJob,
+  handleCreateReconcileChallenge,
+  handleGetStaging,
+  handleReconcileDeleteJob,
+} from "./routes/delete-jobs.ts";
 import { drainDirtyMemoryFts } from "./fts-index.ts";
 import { handleBridgeGetSyncPolicies, handleBridgeIngest } from "./routes/ingest.ts";
 import { handleBridgeMediaUpload, handleGetMedia } from "./routes/media.ts";
@@ -24,8 +40,17 @@ const MEMORIES_V1_PREFIX = "/api/v1/memories/";
 const MEMORIES_PREVIEW_PREFIX = "/api/memories-preview/";
 const DAY_POLICY_RE = /^\/api\/days\/([^/]+)\/sync-policy$/;
 const DAY_DETAIL_RE = /^\/api\/days\/([^/]+)$/;
+const PHOTO_FAVORITE_RE = /^\/api\/photos\/([^/]+)\/favorite$/;
 const PHOTO_DETAIL_RE = /^\/api\/photos\/([^/]+)$/;
 const PERSON_DETAIL_RE = /^\/api\/people\/([^/]+)$/;
+const USER_DELETE_JOB_CLAIM_RE = /^\/api\/delete-jobs\/([^/]+)\/claim$/;
+const USER_DELETE_JOB_CANCEL_RE = /^\/api\/delete-jobs\/([^/]+)\/cancel$/;
+const USER_DELETE_JOB_COMPLETE_RE = /^\/api\/delete-jobs\/([^/]+)\/complete$/;
+const USER_DELETE_JOB_RECONCILE_CHALLENGE_RE = /^\/api\/delete-jobs\/([^/]+)\/reconcile-challenge$/;
+const USER_DELETE_JOB_RECONCILE_RE = /^\/api\/delete-jobs\/([^/]+)\/reconcile$/;
+const BRIDGE_DELETE_JOB_CLAIM_RE = /^\/api\/bridge\/delete-jobs\/([^/]+)\/claim$/;
+const BRIDGE_DELETE_JOB_CONSUME_GRANT_RE = /^\/api\/bridge\/delete-jobs\/([^/]+)\/consume-grant$/;
+const BRIDGE_DELETE_JOB_COMPLETE_RE = /^\/api\/bridge\/delete-jobs\/([^/]+)\/complete$/;
 
 function safeDecodeSegment(raw: string): string | null {
   try {
@@ -130,6 +155,31 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
         done: fts.remaining === 0,
       });
     }
+    if (pathname === "/api/bridge/delete-jobs/pending") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleBridgePendingDeleteJobs(env);
+    }
+    const bridgeClaimMatch = BRIDGE_DELETE_JOB_CLAIM_RE.exec(pathname);
+    if (bridgeClaimMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(bridgeClaimMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleClaimDeleteJob(request, env, id, "bridge_poll");
+    }
+    const bridgeConsumeMatch = BRIDGE_DELETE_JOB_CONSUME_GRANT_RE.exec(pathname);
+    if (bridgeConsumeMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(bridgeConsumeMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleBridgeConsumeDeleteGrant(request, env, id);
+    }
+    const bridgeCompleteMatch = BRIDGE_DELETE_JOB_COMPLETE_RE.exec(pathname);
+    if (bridgeCompleteMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(bridgeCompleteMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleCompleteDeleteJob(request, env, id, "bridge_poll", ctx);
+    }
     if (pathname.startsWith(BRIDGE_MEDIA_PREFIX)) {
       if (method !== "PUT") return methodNotAllowed(method, pathname, "PUT");
       return handleBridgeMediaUpload(request, env, pathname.slice(BRIDGE_MEDIA_PREFIX.length));
@@ -178,12 +228,70 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
       if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
       return handleListPeople(env);
     }
+    if (pathname === "/api/curation/queue") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleGetCurationQueue(request, env);
+    }
+    if (pathname === "/api/triage/decisions") {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      return handleSubmitTriageDecisions(request, env);
+    }
+    if (pathname === "/api/staging") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleGetStaging(request, env);
+    }
+    if (pathname === "/api/delete-jobs") {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      return handleCreateDeleteJob(request, auth, env);
+    }
+    const claimJobMatch = USER_DELETE_JOB_CLAIM_RE.exec(pathname);
+    if (claimJobMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(claimJobMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleClaimDeleteJob(request, env, id, "user_direct");
+    }
+    const cancelJobMatch = USER_DELETE_JOB_CANCEL_RE.exec(pathname);
+    if (cancelJobMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(cancelJobMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleCancelDeleteJob(env, id);
+    }
+    const completeJobMatch = USER_DELETE_JOB_COMPLETE_RE.exec(pathname);
+    if (completeJobMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(completeJobMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleCompleteDeleteJob(request, env, id, "user_direct", ctx);
+    }
+    const reconcileChallengeMatch = USER_DELETE_JOB_RECONCILE_CHALLENGE_RE.exec(pathname);
+    if (reconcileChallengeMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(reconcileChallengeMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleCreateReconcileChallenge(env, id);
+    }
+    const reconcileJobMatch = USER_DELETE_JOB_RECONCILE_RE.exec(pathname);
+    if (reconcileJobMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const id = safeDecodeSegment(reconcileJobMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
+      return handleReconcileDeleteJob(request, env, id, ctx);
+    }
     const personMatch = PERSON_DETAIL_RE.exec(pathname);
     if (personMatch?.[1]) {
       if (method !== "PATCH") return methodNotAllowed(method, pathname, "PATCH");
       const id = safeDecodeSegment(personMatch[1]);
       if (id === null) return errorJson("BAD_REQUEST", "Malformed person ID", 400);
       return handlePatchPerson(request, env, id, ctx);
+    }
+    const photoFavoriteMatch = PHOTO_FAVORITE_RE.exec(pathname);
+    if (photoFavoriteMatch?.[1]) {
+      if (method !== "PATCH") return methodNotAllowed(method, pathname, "PATCH");
+      const id = safeDecodeSegment(photoFavoriteMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed photo ID", 400);
+      return handleTogglePhotoFavorite(request, env, id);
     }
     const photoMatch = PHOTO_DETAIL_RE.exec(pathname);
     if (photoMatch?.[1]) {

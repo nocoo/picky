@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct HTTPRequestData: Sendable {
@@ -42,6 +43,7 @@ public struct HTTPResponseData: Sendable {
         var headers = extraHeaders
         headers["Content-Type"] = "application/json; charset=utf-8"
         headers["Cache-Control"] = "no-store"
+        headers["X-Picky-Bridge"] = "1"
         return HTTPResponseData(status: status, headers: headers, body: data)
     }
 
@@ -50,25 +52,316 @@ public struct HTTPResponseData: Sendable {
     }
 }
 
+public enum GrantConsumeResult: Sendable, Equatable {
+    case approved(executionNonce: String)
+    case rejected(code: String, message: String, status: Int)
+    case unreachable(message: String)
+}
+
+public protocol DeleteGrantVerifier: Sendable {
+    func consumeGrant(
+        jobId: Int,
+        deviceId: String,
+        libraryId: String,
+        executionToken: String,
+        localIds: [String],
+        protectedIds: [String]
+    ) async -> GrantConsumeResult
+}
+
+/// P0-3: Strict fail-closed validator for online consume-grant HTTP responses so Cloudflare Access
+/// login redirects, HTML 200 pages, or mismatched JSON payloads can NEVER approve PhotoKit deletion.
+public enum CloudConsumeResponseValidator {
+    public static func validate(
+        statusCode: Int,
+        contentType: String?,
+        body: Data,
+        expectedJobId: Int,
+        expectedDeviceId: String,
+        expectedExecutionToken: String,
+        expectedApprovedCount: Int
+    ) -> GrantConsumeResult {
+        if (300..<400).contains(statusCode) {
+            return .unreachable(message: "Refused unexpected HTTP \(statusCode) redirect from cloud consume-grant")
+        }
+        let isJson = (contentType ?? "").lowercased().contains("application/json")
+        guard isJson,
+              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        else {
+            return .unreachable(message: "Unexpected non-JSON HTTP \(statusCode) response from cloud consume-grant")
+        }
+        if statusCode == 200 {
+            guard (json["approved"] as? Bool) == true,
+                  (json["protocolVersion"] as? Int) == BridgeRouter.deleteProtocolVersion,
+                  (json["jobId"] as? Int) == expectedJobId,
+                  (json["deviceId"] as? String) == expectedDeviceId,
+                  (json["executionToken"] as? String) == expectedExecutionToken,
+                  (json["phase"] as? String) == "executing",
+                  (json["approvedCount"] as? Int) == expectedApprovedCount,
+                  let nonce = json["executionNonce"] as? String,
+                  !nonce.isEmpty
+            else {
+                return .unreachable(message: "Cloud consume-grant 200 payload failed strict schema/binding verification")
+            }
+            return .approved(executionNonce: nonce)
+        }
+        if let err = json["error"] as? [String: Any],
+           let code = err["code"] as? String
+        {
+            let msg = (err["message"] as? String) ?? "Cloud rejected delete grant (\(code))"
+            return .rejected(code: code, message: msg, status: statusCode)
+        }
+        return .unreachable(message: "Unexpected HTTP \(statusCode) error response from cloud consume-grant")
+    }
+}
+
+private enum DeleteLedgerEntry: Codable, Sendable, Equatable {
+    case inProgress
+    case interrupted
+    case completed(jobId: Int, executionNonce: String, executedAtMs: Int64, deletedIds: [String], skippedIds: [String])
+    case failed(jobId: Int, executionNonce: String?, executedAtMs: Int64, message: String)
+}
+
+private struct PersistedLedgerFile: Codable {
+    var schemaVersion: Int
+    var order: [String]
+    var entries: [String: DeleteLedgerEntry]
+}
+
+private final class DeleteExecutionLedger: @unchecked Sendable {
+    private static let currentSchemaVersion = 2
+    private let lock = NSLock()
+    private let fileURL: URL?
+    private let lockFd: Int32
+    let hasExclusiveLock: Bool
+    private var entries: [String: DeleteLedgerEntry] = [:]
+    private var order: [String] = []
+    private let maxEntries = 200
+
+    init(fileURL: URL? = nil) {
+        self.fileURL = fileURL
+        if let fileURL {
+            let dir = fileURL.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let lockPath = dir.appendingPathComponent(".\(fileURL.lastPathComponent).lock").path
+            let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+            if fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                self.lockFd = fd
+                self.hasExclusiveLock = true
+                if let data = try? Data(contentsOf: fileURL) {
+                    let loaded = Self.loadEntriesWithUpgrade(from: data, fileURL: fileURL)
+                    self.order = loaded.order
+                    self.entries = loaded.entries
+                    if loaded.needsPersist {
+                        self.persistLocked()
+                    }
+                }
+            } else {
+                // P0-1: Another live Bridge process holds the exclusive ledger lock! Fail closed:
+                // NEVER touch delete-ledger.json and refuse both execute and reconcile-proof.
+                if fd >= 0 {
+                    close(fd)
+                }
+                self.lockFd = -1
+                self.hasExclusiveLock = false
+            }
+        } else {
+            self.lockFd = -1
+            self.hasExclusiveLock = true
+        }
+    }
+
+    /// P2-3: Versioned per-entry decoding so upgrading from pre-v3 ledger formats (missing
+    /// `schemaVersion`, missing `executedAt`, or second-only `executedAt` without `executedAtMs`)
+    /// NEVER drops the entire ledger file. Legacy entries without trustworthy millisecond execution
+    /// timestamps and prior `.inProgress` entries are safely downgraded to `.interrupted` so they
+    /// recover through controlled Bridge reconcile while all valid v2 entries remain intact.
+    private static func loadEntriesWithUpgrade(
+        from data: Data,
+        fileURL: URL
+    ) -> (order: [String], entries: [String: DeleteLedgerEntry], needsPersist: Bool) {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            // Preserve unreadable corrupted file for diagnostics instead of silently overwriting.
+            let backupURL = fileURL.deletingLastPathComponent()
+                .appendingPathComponent("\(fileURL.lastPathComponent).corrupt.\(Int64(Date().timeIntervalSince1970)).bak")
+            _ = try? FileManager.default.copyItem(at: fileURL, to: backupURL)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+            return ([], [:], false)
+        }
+
+        let schemaVersion = root["schemaVersion"] as? Int ?? 1
+        var loadedOrder = root["order"] as? [String] ?? []
+        let rawEntries = root["entries"] as? [String: Any] ?? [:]
+        var recovered: [String: DeleteLedgerEntry] = [:]
+        var needsPersist = schemaVersion != currentSchemaVersion
+        let decoder = JSONDecoder()
+
+        for (token, rawEntry) in rawEntries {
+            guard JSONSerialization.isValidJSONObject(rawEntry),
+                  let entryData = try? JSONSerialization.data(withJSONObject: rawEntry)
+            else {
+                recovered[token] = .interrupted
+                needsPersist = true
+                continue
+            }
+
+            if let decoded = try? decoder.decode(DeleteLedgerEntry.self, from: entryData) {
+                if case .inProgress = decoded {
+                    // Safe to convert stale .inProgress -> .interrupted ONLY because we hold the
+                    // OS-kernel process-lifetime exclusive flock (any prior Bridge process exited).
+                    recovered[token] = .interrupted
+                    needsPersist = true
+                } else {
+                    recovered[token] = decoded
+                }
+                continue
+            }
+
+            // Tolerant upgrade of legacy pre-v3 completed/failed/inProgress/interrupted entries:
+            // route legacy records lacking executedAtMs into controlled `.interrupted` reconciliation
+            // while keeping every valid v2 record in the same file untouched.
+            if let dict = rawEntry as? [String: Any],
+               dict["inProgress"] != nil || dict["interrupted"] != nil || dict["completed"] != nil || dict["failed"] != nil
+            {
+                recovered[token] = .interrupted
+                needsPersist = true
+            } else {
+                recovered[token] = .interrupted
+                needsPersist = true
+            }
+        }
+
+        let recoveredKeys = Set(recovered.keys)
+        loadedOrder = loadedOrder.filter { recoveredKeys.contains($0) }
+        let orderedSet = Set(loadedOrder)
+        for token in recovered.keys.sorted() where !orderedSet.contains(token) {
+            loadedOrder.append(token)
+            needsPersist = true
+        }
+        return (loadedOrder, recovered, needsPersist)
+    }
+
+    deinit {
+        if lockFd >= 0 {
+            flock(lockFd, LOCK_UN)
+            close(lockFd)
+        }
+    }
+
+    private func persistLocked() {
+        guard hasExclusiveLock, let fileURL else { return }
+        let payload = PersistedLedgerFile(
+            schemaVersion: Self.currentSchemaVersion,
+            order: order,
+            entries: entries
+        )
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        let dir = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appendingPathComponent(".\(fileURL.lastPathComponent).\(UUID().uuidString).tmp")
+        if FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) {
+            _ = try? FileManager.default.replaceItemAt(fileURL, withItemAt: tmp)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        }
+    }
+
+    func begin(token: String) -> DeleteLedgerEntry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hasExclusiveLock else {
+            return .inProgress
+        }
+        if let existing = entries[token] {
+            return existing
+        }
+        entries[token] = .inProgress
+        order.append(token)
+        if order.count > maxEntries, let oldest = order.first {
+            order.removeFirst()
+            if case .inProgress = entries[oldest] {
+                order.append(oldest)
+            } else {
+                entries.removeValue(forKey: oldest)
+            }
+        }
+        persistLocked()
+        return nil
+    }
+
+    func finish(token: String, entry: DeleteLedgerEntry) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hasExclusiveLock else { return }
+        entries[token] = entry
+        persistLocked()
+    }
+
+    func get(token: String) -> DeleteLedgerEntry? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hasExclusiveLock else {
+            return .inProgress
+        }
+        return entries[token]
+    }
+
+    func hasAnyInProgress() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hasExclusiveLock else {
+            return true
+        }
+        for entry in entries.values {
+            if case .inProgress = entry {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 public final class BridgeRouter: Sendable {
-    public static let version = "0.1.0"
+    public static let version = "0.4.0"
+    public static let deleteProtocolVersion = 3
     public static let mediaUrlTTLSec: Int64 = 300
+    public static let reconcileProofTTLSec: Int64 = 30
 
     private let deviceId: String
     private let bridgeSecret: String
     private let photoLibrary: PhotoLibraryPort
-    private let clock: @Sendable () -> Int64
+    private let grantVerifier: DeleteGrantVerifier?
+    private let clockMs: @Sendable () -> Int64
+    private let deleteLedger: DeleteExecutionLedger
+
+    private func clock() -> Int64 {
+        clockMs() / 1000
+    }
+
+    public var hasExclusiveLedgerLock: Bool {
+        deleteLedger.hasExclusiveLock
+    }
 
     public init(
         deviceId: String,
         bridgeSecret: String,
         photoLibrary: PhotoLibraryPort,
-        clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }
+        grantVerifier: DeleteGrantVerifier? = nil,
+        ledgerURL: URL? = nil,
+        clockMs: (@Sendable () -> Int64)? = nil,
+        clock: (@Sendable () -> Int64)? = nil
     ) {
         self.deviceId = deviceId
         self.bridgeSecret = bridgeSecret
         self.photoLibrary = photoLibrary
-        self.clock = clock
+        self.grantVerifier = grantVerifier
+        if let clockMs {
+            self.clockMs = clockMs
+        } else if let clock {
+            self.clockMs = { clock() * 1000 }
+        } else {
+            self.clockMs = { Int64(ceil(Date().timeIntervalSince1970 * 1000.0)) }
+        }
+        self.deleteLedger = DeleteExecutionLedger(fileURL: ledgerURL)
     }
 
     public func handle(_ request: HTTPRequestData) async -> HTTPResponseData {
@@ -97,11 +390,15 @@ public final class BridgeRouter: Sendable {
                 return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
             }
             let authStatus = photoLibrary.authorizationStatus()
+            let libId: Any = photoLibrary.libraryIdentifier() ?? NSNull()
             return HTTPResponseData.json(
                 [
                     "online": true,
                     "version": Self.version,
+                    "deleteProtocolVersion": Self.deleteProtocolVersion,
                     "deviceId": deviceId,
+                    "libraryId": libId,
+                    "canConsumeGrant": grantVerifier != nil,
                     "photosAuthorized": authStatus == .authorized || authStatus == .limited,
                     "authorizationStatus": authStatus.rawValue,
                     "assetCount": photoLibrary.totalAssetCount(),
@@ -164,6 +461,44 @@ public final class BridgeRouter: Sendable {
             return await handleDeleteExecute(request, corsHeaders: corsHeaders)
         }
 
+        if request.path.hasPrefix("/delete-jobs/status/") {
+            guard request.method == "GET" else {
+                var h = corsHeaders
+                h["Allow"] = "GET"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            let rawToken = String(request.path.dropFirst("/delete-jobs/status/".count))
+            let token = rawToken.removingPercentEncoding ?? rawToken
+            return handleDeleteStatus(token: token, corsHeaders: corsHeaders)
+        }
+
+        if request.path == "/delete-jobs/reconcile-proof" {
+            guard request.method == "POST" else {
+                var h = corsHeaders
+                h["Allow"] = "POST"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            return handleReconcileProof(request, corsHeaders: corsHeaders)
+        }
+
+        if request.path == "/assets/exists" {
+            guard request.method == "POST" else {
+                var h = corsHeaders
+                h["Allow"] = "POST"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            return handleAssetsExists(request, corsHeaders: corsHeaders)
+        }
+
         return HTTPResponseData.error(code: "NOT_FOUND", message: "No route for \(request.path)", status: 404, extraHeaders: corsHeaders)
     }
 
@@ -174,6 +509,7 @@ public final class BridgeRouter: Sendable {
         return [
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Private-Network": "true",
+            "Access-Control-Expose-Headers": "X-Picky-Bridge",
             "Vary": "Origin",
         ]
     }
@@ -283,22 +619,225 @@ public final class BridgeRouter: Sendable {
     }
 
     private struct DeleteExecutePayload: Decodable {
+        let grantVersion: Int?
+        let deviceId: String
+        let jobId: Int
+        let executionToken: String
+        let grantExp: Int64
+        let grantSig: String
         let localIds: [String]
         let protectedIds: [String]
     }
 
     private func handleDeleteExecute(_ request: HTTPRequestData, corsHeaders: [String: String]) async -> HTTPResponseData {
-        guard let payload = try? JSONDecoder().decode(DeleteExecutePayload.self, from: request.body) else {
+        guard let payload = try? JSONDecoder().decode(DeleteExecutePayload.self, from: request.body),
+              payload.grantVersion == Self.deleteProtocolVersion,
+              payload.jobId > 0,
+              !payload.deviceId.isEmpty,
+              !payload.executionToken.isEmpty,
+              payload.localIds.count <= 500
+        else {
             return HTTPResponseData.error(
                 code: "BAD_REQUEST",
-                message: "Payload must include localIds and explicit protectedIds array",
+                message: "Payload must include grantVersion=3, deviceId, jobId, executionToken, signed grant, localIds (<=500), and protectedIds",
                 status: 400,
                 extraHeaders: corsHeaders
             )
         }
+
+        guard payload.deviceId == self.deviceId else {
+            return HTTPResponseData.error(
+                code: "DEVICE_MISMATCH",
+                message: "Delete execution grant is bound to a different Mac Bridge device",
+                status: 403,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        let now = clock()
+        if payload.grantExp <= now {
+            return HTTPResponseData.error(
+                code: "GRANT_EXPIRED",
+                message: "Delete execution authorization expired before PhotoKit execution; re-claim to verify protection state",
+                status: 409,
+                extraHeaders: corsHeaders
+            )
+        }
+        guard BridgeAuth.verifyDeleteGrant(
+            deviceId: self.deviceId,
+            jobId: payload.jobId,
+            executionToken: payload.executionToken,
+            localIds: payload.localIds,
+            protectedIds: payload.protectedIds,
+            exp: payload.grantExp,
+            signature: payload.grantSig,
+            secret: bridgeSecret,
+            nowSec: now
+        ) else {
+            return HTTPResponseData.error(
+                code: "INVALID_GRANT",
+                message: "Delete execution grant signature does not match payload",
+                status: 403,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        if let existing = deleteLedger.begin(token: payload.executionToken) {
+            switch existing {
+            case .inProgress:
+                return HTTPResponseData.error(
+                    code: "EXECUTION_IN_PROGRESS",
+                    message: "Delete execution is already in progress on this Mac",
+                    status: 409,
+                    extraHeaders: corsHeaders
+                )
+            case .interrupted:
+                return HTTPResponseData.error(
+                    code: "EXECUTION_INTERRUPTED",
+                    message: "Previous execution was interrupted by Bridge restart; run reconcile before retrying",
+                    status: 409,
+                    extraHeaders: corsHeaders
+                )
+            case .completed(let jobId, let executionNonce, let executedAtMs, let deletedIds, let skippedIds):
+                let proof = BridgeAuth.signCompletionProof(
+                    deviceId: self.deviceId,
+                    jobId: jobId,
+                    executionToken: payload.executionToken,
+                    executionNonce: executionNonce,
+                    status: "completed",
+                    executedAtMs: executedAtMs,
+                    deletedIds: deletedIds,
+                    skippedIds: skippedIds,
+                    secret: bridgeSecret
+                )
+                return HTTPResponseData.json(
+                    [
+                        "status": "completed",
+                        "deviceId": self.deviceId,
+                        "executionNonce": executionNonce,
+                        "executedAtMs": executedAtMs,
+                        "deletedIds": deletedIds,
+                        "skippedIds": skippedIds,
+                        "completionProof": proof,
+                    ],
+                    status: 200,
+                    extraHeaders: corsHeaders
+                )
+            case .failed(let jobId, let executionNonce, let executedAtMs, let message):
+                var body: [String: Any] = [
+                    "error": ["code": "DELETE_FAILED", "message": message],
+                    "deviceId": self.deviceId,
+                    "executedAtMs": executedAtMs,
+                ]
+                if let executionNonce {
+                    body["executionNonce"] = executionNonce
+                    body["completionProof"] = BridgeAuth.signCompletionProof(
+                        deviceId: self.deviceId,
+                        jobId: jobId,
+                        executionToken: payload.executionToken,
+                        executionNonce: executionNonce,
+                        status: "failed",
+                        executedAtMs: executedAtMs,
+                        deletedIds: [],
+                        skippedIds: [],
+                        secret: bridgeSecret
+                    )
+                }
+                return HTTPResponseData.json(body, status: 500, extraHeaders: corsHeaders)
+            }
+        }
+
+        guard photoLibrary.authorizationStatus() == .authorized else {
+            let msg = "Full Apple Photos authorization is required before executing deletions"
+            deleteLedger.finish(token: payload.executionToken, entry: .failed(jobId: payload.jobId, executionNonce: nil, executedAtMs: clockMs(), message: msg))
+            return HTTPResponseData.error(
+                code: "FULL_PHOTOS_ACCESS_REQUIRED",
+                message: msg,
+                status: 403,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        guard let libraryId = photoLibrary.libraryIdentifier(), !libraryId.isEmpty else {
+            let msg = "Unable to resolve persistent Apple Photos library identity"
+            deleteLedger.finish(token: payload.executionToken, entry: .failed(jobId: payload.jobId, executionNonce: nil, executedAtMs: clockMs(), message: msg))
+            return HTTPResponseData.error(
+                code: "LIBRARY_IDENTITY_UNAVAILABLE",
+                message: msg,
+                status: 409,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        // P0-1, P0-2, P0-3: Online grant consumption at Worker right before touching PhotoKit.
+        guard let verifier = grantVerifier else {
+            let msg = "Cloud grant verifier is not configured on this Mac Bridge"
+            deleteLedger.finish(token: payload.executionToken, entry: .failed(jobId: payload.jobId, executionNonce: nil, executedAtMs: clockMs(), message: msg))
+            return HTTPResponseData.error(
+                code: "CLOUD_VERIFIER_UNAVAILABLE",
+                message: msg,
+                status: 503,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        let consumeOutcome = await verifier.consumeGrant(
+            jobId: payload.jobId,
+            deviceId: self.deviceId,
+            libraryId: libraryId,
+            executionToken: payload.executionToken,
+            localIds: payload.localIds,
+            protectedIds: payload.protectedIds
+        )
+        let executionNonce: String
+        switch consumeOutcome {
+        case .approved(let nonce):
+            executionNonce = nonce
+        case .rejected(let code, let message, let status):
+            deleteLedger.finish(token: payload.executionToken, entry: .failed(jobId: payload.jobId, executionNonce: nil, executedAtMs: clockMs(), message: message))
+            return HTTPResponseData.error(
+                code: code,
+                message: message,
+                status: status,
+                extraHeaders: corsHeaders
+            )
+        case .unreachable(let message):
+            deleteLedger.finish(token: payload.executionToken, entry: .failed(jobId: payload.jobId, executionNonce: nil, executedAtMs: clockMs(), message: message))
+            return HTTPResponseData.error(
+                code: "CLOUD_CONSUME_UNREACHABLE",
+                message: message,
+                status: 503,
+                extraHeaders: corsHeaders
+            )
+        }
+
         if payload.localIds.isEmpty {
+            let executedAtMs = clockMs()
+            let proof = BridgeAuth.signCompletionProof(
+                deviceId: self.deviceId,
+                jobId: payload.jobId,
+                executionToken: payload.executionToken,
+                executionNonce: executionNonce,
+                status: "completed",
+                executedAtMs: executedAtMs,
+                deletedIds: [],
+                skippedIds: [],
+                secret: bridgeSecret
+            )
+            deleteLedger.finish(
+                token: payload.executionToken,
+                entry: .completed(jobId: payload.jobId, executionNonce: executionNonce, executedAtMs: executedAtMs, deletedIds: [], skippedIds: [])
+            )
             return HTTPResponseData.json(
-                ["deletedIds": [String](), "skippedIds": [String]()],
+                [
+                    "status": "completed",
+                    "deviceId": self.deviceId,
+                    "executionNonce": executionNonce,
+                    "executedAtMs": executedAtMs,
+                    "deletedIds": [String](),
+                    "skippedIds": [String](),
+                    "completionProof": proof,
+                ],
                 status: 200,
                 extraHeaders: corsHeaders
             )
@@ -308,13 +847,288 @@ public final class BridgeRouter: Sendable {
                 localIds: payload.localIds,
                 protectedIds: Set(payload.protectedIds)
             )
+            // P1-1 + P1-2: Record exact post-PhotoKit completion millisecond timestamp (ceiled) and
+            // bind it cryptographically into completion-proof-v3 & persisted ledger so same-second
+            // pre-delete snapshots can NEVER resurrect freshly deleted photos!
+            let executedAtMs = clockMs()
+            let proof = BridgeAuth.signCompletionProof(
+                deviceId: self.deviceId,
+                jobId: payload.jobId,
+                executionToken: payload.executionToken,
+                executionNonce: executionNonce,
+                status: "completed",
+                executedAtMs: executedAtMs,
+                deletedIds: result.deletedIds,
+                skippedIds: result.skippedIds,
+                secret: bridgeSecret
+            )
+            deleteLedger.finish(
+                token: payload.executionToken,
+                entry: .completed(
+                    jobId: payload.jobId,
+                    executionNonce: executionNonce,
+                    executedAtMs: executedAtMs,
+                    deletedIds: result.deletedIds,
+                    skippedIds: result.skippedIds
+                )
+            )
             return HTTPResponseData.json(
-                ["deletedIds": result.deletedIds, "skippedIds": result.skippedIds],
+                [
+                    "status": "completed",
+                    "deviceId": self.deviceId,
+                    "executionNonce": executionNonce,
+                    "executedAtMs": executedAtMs,
+                    "deletedIds": result.deletedIds,
+                    "skippedIds": result.skippedIds,
+                    "completionProof": proof,
+                ],
                 status: 200,
                 extraHeaders: corsHeaders
             )
         } catch {
-            return HTTPResponseData.error(code: "DELETE_FAILED", message: "PhotoKit delete failed or cancelled", status: 500, extraHeaders: corsHeaders)
+            let msg = "PhotoKit delete failed or cancelled"
+            let executedAtMs = clockMs()
+            let proof = BridgeAuth.signCompletionProof(
+                deviceId: self.deviceId,
+                jobId: payload.jobId,
+                executionToken: payload.executionToken,
+                executionNonce: executionNonce,
+                status: "failed",
+                executedAtMs: executedAtMs,
+                deletedIds: [],
+                skippedIds: [],
+                secret: bridgeSecret
+            )
+            deleteLedger.finish(
+                token: payload.executionToken,
+                entry: .failed(jobId: payload.jobId, executionNonce: executionNonce, executedAtMs: executedAtMs, message: msg)
+            )
+            return HTTPResponseData.json(
+                [
+                    "error": ["code": "DELETE_FAILED", "message": msg],
+                    "deviceId": self.deviceId,
+                    "executionNonce": executionNonce,
+                    "executedAtMs": executedAtMs,
+                    "completionProof": proof,
+                ],
+                status: 500,
+                extraHeaders: corsHeaders
+            )
         }
+    }
+
+    private func handleDeleteStatus(token: String, corsHeaders: [String: String]) -> HTTPResponseData {
+        guard !token.isEmpty else {
+            return HTTPResponseData.error(code: "BAD_REQUEST", message: "Missing execution token", status: 400, extraHeaders: corsHeaders)
+        }
+        guard let entry = deleteLedger.get(token: token) else {
+            return HTTPResponseData.json(["status": "not_found", "deviceId": self.deviceId], status: 200, extraHeaders: corsHeaders)
+        }
+        switch entry {
+        case .inProgress:
+            return HTTPResponseData.json(["status": "in_progress", "deviceId": self.deviceId], status: 200, extraHeaders: corsHeaders)
+        case .interrupted:
+            return HTTPResponseData.json(["status": "interrupted", "deviceId": self.deviceId], status: 200, extraHeaders: corsHeaders)
+        case .completed(let jobId, let executionNonce, let executedAtMs, let deletedIds, let skippedIds):
+            let proof = BridgeAuth.signCompletionProof(
+                deviceId: self.deviceId,
+                jobId: jobId,
+                executionToken: token,
+                executionNonce: executionNonce,
+                status: "completed",
+                executedAtMs: executedAtMs,
+                deletedIds: deletedIds,
+                skippedIds: skippedIds,
+                secret: bridgeSecret
+            )
+            return HTTPResponseData.json(
+                [
+                    "status": "completed",
+                    "deviceId": self.deviceId,
+                    "executionNonce": executionNonce,
+                    "executedAtMs": executedAtMs,
+                    "deletedIds": deletedIds,
+                    "skippedIds": skippedIds,
+                    "completionProof": proof,
+                ],
+                status: 200,
+                extraHeaders: corsHeaders
+            )
+        case .failed(let jobId, let executionNonce, let executedAtMs, let message):
+            var body: [String: Any] = [
+                "status": "failed",
+                "deviceId": self.deviceId,
+                "executedAtMs": executedAtMs,
+                "errorMessage": message,
+            ]
+            if let executionNonce {
+                body["executionNonce"] = executionNonce
+                body["completionProof"] = BridgeAuth.signCompletionProof(
+                    deviceId: self.deviceId,
+                    jobId: jobId,
+                    executionToken: token,
+                    executionNonce: executionNonce,
+                    status: "failed",
+                    executedAtMs: executedAtMs,
+                    deletedIds: [],
+                    skippedIds: [],
+                    secret: bridgeSecret
+                )
+            }
+            return HTTPResponseData.json(body, status: 200, extraHeaders: corsHeaders)
+        }
+    }
+
+    private struct ReconcileProofPayload: Decodable {
+        let jobId: Int
+        let executionNonce: String
+        let reconcileToken: String
+        let localIds: [String]
+        let sentinelIds: [String]?
+    }
+
+    /// P0-1, P1-1, P1-2, P1-3: Produces a short-lived HMAC-signed reconcile-proof-v3 bound to
+    /// `deviceId`, `jobId`, `executionNonce`, server-issued single-use `reconcileToken`, persistent
+    /// `libraryId`, and millisecond `checkedAtMs` ONLY when:
+    /// 1. ZERO delete executions are currently `.inProgress` in this Bridge process.
+    /// 2. Apple Photos authorization is full `.authorized` (never `.limited` or `.denied`).
+    /// 3. Persistent Apple Photos library identity is available.
+    /// 4. If caller supplies library sentinel IDs, at least one sentinel exists in this library.
+    private func handleReconcileProof(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {
+        guard let payload = try? JSONDecoder().decode(ReconcileProofPayload.self, from: request.body),
+              payload.jobId > 0,
+              !payload.executionNonce.isEmpty,
+              !payload.reconcileToken.isEmpty,
+              !payload.localIds.isEmpty,
+              payload.localIds.count <= 500,
+              (payload.sentinelIds?.count ?? 0) <= 10
+        else {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Payload must include jobId, executionNonce, reconcileToken, and non-empty localIds (<=500)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        if deleteLedger.hasAnyInProgress() {
+            return HTTPResponseData.error(
+                code: "EXECUTION_IN_PROGRESS",
+                message: "A PhotoKit delete confirmation is still active on this Mac; finish or cancel it before reconciling",
+                status: 409,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        guard photoLibrary.authorizationStatus() == .authorized else {
+            return HTTPResponseData.error(
+                code: "FULL_PHOTOS_ACCESS_REQUIRED",
+                message: "Full Apple Photos authorization is required to verify asset existence safely",
+                status: 403,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        guard let libraryId = photoLibrary.libraryIdentifier(), !libraryId.isEmpty else {
+            return HTTPResponseData.error(
+                code: "LIBRARY_IDENTITY_UNAVAILABLE",
+                message: "Unable to resolve persistent Apple Photos library identity",
+                status: 409,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        let uniqueSentinels = Array(Set(payload.sentinelIds ?? [])).sorted {
+            $0.utf8.lexicographicallyPrecedes($1.utf8)
+        }
+        let verifiedSentinelIds: [String]
+        if uniqueSentinels.isEmpty {
+            verifiedSentinelIds = []
+        } else {
+            let foundSentinels = Set(photoLibrary.fetchAssets(byLocalIds: uniqueSentinels).map(\.localId))
+            verifiedSentinelIds = uniqueSentinels.filter { foundSentinels.contains($0) }
+            if verifiedSentinelIds.isEmpty {
+                return HTTPResponseData.error(
+                    code: "LIBRARY_MISMATCH",
+                    message: "Active Apple Photos library on this Mac does not contain expected synced library sentinels",
+                    status: 409,
+                    extraHeaders: corsHeaders
+                )
+            }
+        }
+
+        let uniqueIds = Array(Set(payload.localIds)).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let foundSet = Set(photoLibrary.fetchAssets(byLocalIds: uniqueIds).map(\.localId))
+        let remainingIds = uniqueIds.filter { foundSet.contains($0) }
+        let confirmedDeletedIds = uniqueIds.filter { !foundSet.contains($0) }
+
+        let checkedAtMs = clockMs()
+        let exp = (checkedAtMs / 1000) + Self.reconcileProofTTLSec
+        let sig = BridgeAuth.signReconcileProof(
+            deviceId: deviceId,
+            jobId: payload.jobId,
+            executionNonce: payload.executionNonce,
+            reconcileToken: payload.reconcileToken,
+            libraryId: libraryId,
+            checkedAtMs: checkedAtMs,
+            confirmedDeletedIds: confirmedDeletedIds,
+            remainingIds: remainingIds,
+            verifiedSentinelIds: verifiedSentinelIds,
+            exp: exp,
+            secret: bridgeSecret
+        )
+
+        return HTTPResponseData.json(
+            [
+                "deviceId": deviceId,
+                "jobId": payload.jobId,
+                "executionNonce": payload.executionNonce,
+                "reconcileToken": payload.reconcileToken,
+                "libraryId": libraryId,
+                "checkedAtMs": checkedAtMs,
+                "confirmedDeletedIds": confirmedDeletedIds,
+                "remainingIds": remainingIds,
+                "verifiedSentinelIds": verifiedSentinelIds,
+                "exp": exp,
+                "sig": sig,
+            ],
+            status: 200,
+            extraHeaders: corsHeaders
+        )
+    }
+
+    private struct AssetsExistsPayload: Decodable {
+        let localIds: [String]
+    }
+
+    private func handleAssetsExists(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {
+        // P1-1: Refuse existence diff unless Apple Photos has full `.authorized` access.
+        guard photoLibrary.authorizationStatus() == .authorized else {
+            return HTTPResponseData.error(
+                code: "FULL_PHOTOS_ACCESS_REQUIRED",
+                message: "Full Apple Photos authorization is required before checking asset presence",
+                status: 403,
+                extraHeaders: corsHeaders
+            )
+        }
+        guard let payload = try? JSONDecoder().decode(AssetsExistsPayload.self, from: request.body),
+              payload.localIds.count <= 500
+        else {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Payload must include localIds array (<=500)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+        let uniqueIds = Array(Set(payload.localIds)).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        let foundSet = Set(photoLibrary.fetchAssets(byLocalIds: uniqueIds).map(\.localId))
+        let existingIds = uniqueIds.filter { foundSet.contains($0) }
+        let missingIds = uniqueIds.filter { !foundSet.contains($0) }
+        return HTTPResponseData.json(
+            ["existingIds": existingIds, "missingIds": missingIds],
+            status: 200,
+            extraHeaders: corsHeaders
+        )
     }
 }

@@ -33,6 +33,9 @@ const BridgeRegisterSchema = v.object({
     ),
   ),
   bridge_secret: v.pipe(v.string(), v.minLength(32), v.maxLength(512)),
+  library_id: v.optional(
+    v.nullable(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(256))),
+  ),
 });
 
 interface BridgeDeviceRow {
@@ -40,6 +43,7 @@ interface BridgeDeviceRow {
   bridge_url: string;
   secret_ciphertext: string;
   last_seen_at: number;
+  library_id?: string | null;
 }
 
 export async function handleBridgeRegister(request: Request, env: Env): Promise<Response> {
@@ -64,30 +68,50 @@ export async function handleBridgeRegister(request: Request, env: Env): Promise<
 
   const now = Math.floor(Date.now() / 1000);
   const ciphertext = await encryptSecret(parsed.output.bridge_secret, env.BRIDGE_SECRET_ENC_KEY);
+  const libraryId = parsed.output.library_id ?? null;
 
-  await env.DB.prepare(
-    `INSERT INTO bridge_devices (device_id, bridge_url, secret_ciphertext, last_seen_at, rotated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(device_id) DO UPDATE SET
-       bridge_url = excluded.bridge_url,
-       secret_ciphertext = excluded.secret_ciphertext,
-       last_seen_at = excluded.last_seen_at,
-       rotated_at = excluded.rotated_at`,
-  )
-    .bind(parsed.output.device_id, normalizedOrigin, ciphertext, now, now)
-    .run();
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(
+      `INSERT INTO bridge_devices (device_id, bridge_url, secret_ciphertext, last_seen_at, rotated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(device_id) DO UPDATE SET
+         bridge_url = excluded.bridge_url,
+         secret_ciphertext = excluded.secret_ciphertext,
+         last_seen_at = excluded.last_seen_at,
+         rotated_at = excluded.rotated_at`,
+    ).bind(parsed.output.device_id, normalizedOrigin, ciphertext, now, now),
+  ];
+
+  if (libraryId) {
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO bridge_device_libraries (device_id, library_id, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(device_id) DO UPDATE SET
+           library_id = excluded.library_id,
+           updated_at = excluded.updated_at`,
+      ).bind(parsed.output.device_id, libraryId, now),
+    );
+  }
+
+  await env.DB.batch(stmts);
 
   return Response.json({
     registered: true,
     deviceId: parsed.output.device_id,
     bridgeUrl: normalizedOrigin,
+    libraryId,
     rotatedAt: now,
   });
 }
 
 export async function handleGetSession(user: AccessUser, env: Env): Promise<Response> {
   const row = await env.DB.prepare(
-    "SELECT device_id, bridge_url, secret_ciphertext, last_seen_at FROM bridge_devices ORDER BY last_seen_at DESC LIMIT 1",
+    `SELECT d.device_id, d.bridge_url, d.secret_ciphertext, d.last_seen_at, l.library_id
+     FROM bridge_devices d
+     LEFT JOIN bridge_device_libraries l ON l.device_id = d.device_id
+     ORDER BY d.last_seen_at DESC, d.device_id ASC
+     LIMIT 1`,
   ).first<BridgeDeviceRow>();
 
   if (!row) {
@@ -142,6 +166,7 @@ export async function handleGetSession(user: AccessUser, env: Env): Promise<Resp
       available: true,
       deviceId: row.device_id,
       bridgeUrl: row.bridge_url,
+      libraryId: row.library_id ?? null,
       sessionToken,
       expiresAt,
     },

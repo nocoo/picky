@@ -3,11 +3,17 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { BridgeCloudClient } from "./bridge-client.ts";
 import type { RawExp4Bench, RawPhotoItem, RawV3Results, SyncPolicy } from "./dataset-mapper.ts";
+import { resolveRequiredManifestSnapshotAt } from "./dataset-mapper.ts";
 import { executeDatasetSync } from "./sync-runner.ts";
 
 interface BridgeStateFile {
   deviceId: string;
   bridgeSecret: string;
+}
+
+interface DatasetManifestFile {
+  libraryId?: string;
+  snapshotAt?: number;
 }
 
 const DEFAULT_DATASET_DIR = resolve(
@@ -37,6 +43,44 @@ async function main() {
     cfAccessClientSecret: process.env.CF_ACCESS_CLIENT_SECRET,
   });
 
+  // P1-2 + P1-3: Require persistent dataset library identity from manifest.json or explicit
+  // PICKY_LIBRARY_ID instead of blindly adopting whichever Apple Photos library is currently open.
+  const manifestPath = resolve(datasetDir, "manifest.json");
+  const manifest: DatasetManifestFile = existsSync(manifestPath)
+    ? (JSON.parse(readFileSync(manifestPath, "utf8")) as DatasetManifestFile)
+    : {};
+  const datasetLibraryId = process.env.PICKY_LIBRARY_ID?.trim() || manifest.libraryId?.trim() || "";
+  if (!datasetLibraryId) {
+    throw new Error(
+      `Missing persistent dataset library identity: set PICKY_LIBRARY_ID or create ${manifestPath} with {"libraryId":"...","snapshotAt":<unix_seconds>} so historical exports are never misattributed across libraries.`,
+    );
+  }
+  const datasetSnapshotAt = resolveRequiredManifestSnapshotAt({
+    envSnapshotAt: process.env.PICKY_SNAPSHOT_AT,
+    manifestSnapshotAt: manifest.snapshotAt,
+    manifestPath,
+  });
+
+  let liveBridgeLibraryId: string | undefined;
+  try {
+    const healthRes = await fetch(`${bridgePublicUrl.replace(/\/+$/, "")}/health`, {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (healthRes.ok) {
+      const health = (await healthRes.json()) as { libraryId?: unknown };
+      if (typeof health.libraryId === "string" && health.libraryId.length > 0) {
+        liveBridgeLibraryId = health.libraryId;
+      }
+    }
+  } catch {
+    // Bridge offline; proceed with verified manifest libraryId.
+  }
+  if (liveBridgeLibraryId && liveBridgeLibraryId !== datasetLibraryId) {
+    throw new Error(
+      `Refusing sync: dataset libraryId (${datasetLibraryId}) does not match live Mac Bridge Apple Photos library (${liveBridgeLibraryId}).`,
+    );
+  }
+
   let registeredDeviceId: string | undefined;
   if (existsSync(bridgeStatePath)) {
     const state = JSON.parse(readFileSync(bridgeStatePath, "utf8")) as BridgeStateFile;
@@ -45,9 +89,12 @@ async function main() {
         device_id: state.deviceId,
         bridge_url: bridgePublicUrl,
         bridge_secret: state.bridgeSecret,
+        library_id: datasetLibraryId,
       });
       registeredDeviceId = state.deviceId;
-      console.log(`[sync] 已注册本机 PickyBridge: ${state.deviceId} -> ${bridgePublicUrl}`);
+      console.log(
+        `[sync] 已注册本机 PickyBridge: ${state.deviceId} -> ${bridgePublicUrl} (library=${datasetLibraryId})`,
+      );
     }
   }
 
@@ -81,6 +128,8 @@ async function main() {
     localDefaultPolicies,
     defaultPolicy: "hd_preview",
     deviceId: registeredDeviceId,
+    libraryId: datasetLibraryId,
+    snapshotAt: datasetSnapshotAt,
     onProgress: (msg) => console.log(msg),
   });
 

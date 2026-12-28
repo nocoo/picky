@@ -43,11 +43,12 @@ import { version } from "../package.json";
 import { NAV_GROUPS, type NavIconName, findNavItem } from "./models/navigation.ts";
 import { BridgeSessionProvider, useBridgeSession } from "./viewmodels/BridgeSessionContext.tsx";
 import { ViewportProvider } from "./viewmodels/ViewportContext.tsx";
+import { CurationView } from "./views/CurationView.tsx";
 import { DayTheaterView } from "./views/DayTheaterView.tsx";
-import { M5PendingView } from "./views/M5PendingView.tsx";
 import { MemoriesView } from "./views/MemoriesView.tsx";
 import { MemoryApiView } from "./views/MemoryApiView.tsx";
 import { PeopleView } from "./views/PeopleView.tsx";
+import { StagingView } from "./views/StagingView.tsx";
 
 export interface LiveStatus {
   status: string;
@@ -368,8 +369,8 @@ export function AppFrame() {
                   <Route path="/day/:dayKey" element={<DayTheaterView />} />
                   <Route path="/people" element={<PeopleView />} />
                   <Route path="/memories-api" element={<MemoryApiView />} />
-                  <Route path="/curation" element={<M5PendingView section="curation" />} />
-                  <Route path="/staging" element={<M5PendingView section="staging" />} />
+                  <Route path="/curation" element={<CurationView />} />
+                  <Route path="/staging" element={<StagingView />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
               </ContentIsland>

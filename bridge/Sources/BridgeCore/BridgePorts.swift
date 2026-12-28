@@ -98,6 +98,7 @@ public enum BridgeMediaError: Error, Sendable {
 
 public protocol PhotoLibraryPort: Sendable {
     func authorizationStatus() -> PhotoAuthStatus
+    func libraryIdentifier() -> String?
     func totalAssetCount() -> Int
     func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord]
     func fetchRecentAssets(days: Int) -> [PhotoAssetRecord]

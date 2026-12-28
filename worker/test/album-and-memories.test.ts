@@ -52,6 +52,8 @@ function memoryApiGet(path: string, key = "test-memory-api-key"): Request {
 }
 
 const SEED_PAYLOAD = {
+  library_id: "TEST-LIB-M4/L0/040",
+  snapshot_at: 1735341000,
   people: [
     {
       id: 1,

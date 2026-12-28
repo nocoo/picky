@@ -3,7 +3,11 @@ import * as v from "valibot";
 import {
   IngestBatchSchema,
   MAX_ATOMIC_STATEMENTS,
+  MAX_CLUSTER_MEMBERS,
+  MAX_D1_PARAM_BYTES,
+  MAX_SCENE_MEMBERS,
   estimateIngestStatements,
+  estimateMaxIngestParamBytes,
 } from "../worker/src/schemas/ingest-schema.ts";
 
 export interface RawPhotoFace {
@@ -107,7 +111,9 @@ export interface DatasetInput {
   readonly keyNonces?: Readonly<Record<string, string>>;
   readonly facePersonAssignments?: Readonly<Record<string, number>>;
   readonly nowSec?: number;
+  readonly snapshotAt?: number;
   readonly deviceId?: string;
+  readonly libraryId?: string;
 }
 
 export interface MediaUploadSpec {
@@ -132,18 +138,34 @@ const TARGET_STATEMENTS_PER_BATCH = 420;
 const PHOTO_BATCH_SIZE = 40;
 const DAY_BATCH_SIZE = 80;
 const FACE_BATCH_SIZE = 120;
-const SCENE_MEMBERS_CHUNK = 180;
-const CLUSTER_MEMBERS_CHUNK = 250;
+const CLUSTER_MEMBERS_CHUNK = MAX_CLUSTER_MEMBERS;
+/** Leaves generous headroom below MAX_D1_PARAM_BYTES (1.5 MiB) for single-scene & multi-scene JSON payloads. */
+const MAX_SINGLE_SCENE_PARAM_BYTES = 1_350_000;
+const MAX_SCENE_BATCH_PARAM_BYTES = 1_400_000;
+
+function encodedPhotoIdBytes(id: string): number {
+  return Buffer.byteLength(JSON.stringify(id), "utf8") + 1;
+}
 
 function hashLocalId(localId: string): string {
   return createHash("sha256").update(localId).digest("hex").slice(0, 24);
 }
 
-/** Deterministic cluster ID derived from day + sorted member local_ids so re-indexing never shifts identities. */
+function hashLibraryScope(libraryId: string): string {
+  return createHash("sha256").update(libraryId).digest("hex").slice(0, 8);
+}
+
+/** Deterministic cluster ID derived from day + sorted member local_ids (globally unique via Apple Photos UUIDs, preserved stably across 0011 library-ownership upgrades!). */
 function deriveStableClusterId(dayKey: string, memberLocalIds: readonly string[]): string {
   const canonical = [...memberLocalIds].sort().join("|");
   const digest = createHash("sha256").update(`${dayKey}:${canonical}`).digest("hex").slice(0, 12);
   return `cluster-${dayKey}-${digest}`;
+}
+
+function deriveSceneId(dayKey: string, seqIndex: number, libraryId?: string): string {
+  return libraryId
+    ? `scene-${hashLibraryScope(libraryId)}-${dayKey}-${seqIndex}`
+    : `scene-${dayKey}-${seqIndex}`;
 }
 
 /** Deterministic positive 31-bit integer face ID derived from (local_id, faceIndex), independent of array order. */
@@ -356,10 +378,65 @@ function assertBatchBudget(batch: Record<string, unknown>, label: string): void 
       `Batch statement budget exceeded (${label}): ${stmts} > ${MAX_ATOMIC_STATEMENTS}`,
     );
   }
+  const maxParamBytes = estimateMaxIngestParamBytes(parsed.output);
+  if (maxParamBytes > MAX_D1_PARAM_BYTES) {
+    throw new Error(
+      `Batch D1 parameter byte budget exceeded (${label}): ${maxParamBytes} > ${MAX_D1_PARAM_BYTES}`,
+    );
+  }
+}
+
+export function deriveDatasetSnapshotAt(
+  photos: readonly Pick<RawPhotoItem, "creationDate">[],
+): number {
+  let maxTs = 0;
+  for (const p of photos) {
+    const ts = parseIsoSeconds(p.creationDate);
+    if (ts > maxTs) maxTs = ts;
+  }
+  return maxTs > 0 ? maxTs : 1;
+}
+
+/**
+ * P2-2: Resolves an explicit, persistent dataset capture timestamp from CLI env or manifest.json.
+ * Refuses to silently fall back to max(creationDate) (which cannot represent restores or upgrades
+ * of historical photos captured years earlier) or wall-clock Date.now().
+ */
+export function resolveRequiredManifestSnapshotAt(params: {
+  envSnapshotAt?: string | undefined;
+  manifestSnapshotAt?: unknown;
+  manifestPath: string;
+}): number {
+  const rawEnv = params.envSnapshotAt?.trim();
+  if (rawEnv && rawEnv.length > 0) {
+    const parsed = Number(rawEnv);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      throw new Error(
+        `Invalid PICKY_SNAPSHOT_AT value (${rawEnv}): must be a positive Unix timestamp in seconds.`,
+      );
+    }
+    return parsed;
+  }
+  if (
+    typeof params.manifestSnapshotAt === "number" &&
+    Number.isFinite(params.manifestSnapshotAt) &&
+    params.manifestSnapshotAt > 0
+  ) {
+    return params.manifestSnapshotAt;
+  }
+  throw new Error(
+    `Missing persistent dataset snapshotAt: set PICKY_SNAPSHOT_AT or add {"snapshotAt": <unix_seconds>} to ${params.manifestPath} so historical exports and restores maintain deterministic ordering without falling back to creationDate or Date.now().`,
+  );
 }
 
 export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
-  const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
+  // P1-1 + P1-2: Never stamp wall-clock Date.now() onto static historical dataset exports — neither
+  // onto photos.synced_at nor onto AI analysis (triage_at/captioned_at) or triage_decisions
+  // (decided_at) — so replaying an older export can NEVER resurrect deleted photos or overwrite
+  // newer `document` protection classifications!
+  const normalizedLibraryId = input.libraryId?.trim() || undefined;
+  const datasetTs = input.snapshotAt ?? input.nowSec ?? deriveDatasetSnapshotAt(input.photos);
+  const photoSyncedAt = datasetTs;
   const defaultPolicy: SyncPolicy = input.defaultPolicy ?? "hd_preview";
   const dayPolicies = input.dayPolicies ?? {};
   const contentHashes = input.mediaContentHashes ?? {};
@@ -417,9 +494,16 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
     }
   }
 
-  const clusterStableIds = new Map<number, string>();
+  // P2-1 + P2-3: Normalize clusters so every emitted burst cluster deterministically respects
+  // MAX_CLUSTER_MEMBERS (200) and uses collision-free member-derived `stableId` keys (NEVER numeric
+  // index math like `cluster_index * 1000 + partIdx` which collides with cluster 1!).
+  interface NormalizedV3Cluster extends RawV3Cluster {
+    readonly stableId: string;
+  }
+  const normalizedClusters: NormalizedV3Cluster[] = [];
   const seenClusterIndices = new Set<number>();
   const seenStableClusterIds = new Set<string>();
+  const globalAssignedPhotoIndices = new Set<number>();
   const photoIndexToStableClusterId = new Map<number, string>();
   for (const c of input.v3.clusters) {
     if (seenClusterIndices.has(c.cluster_index)) {
@@ -430,7 +514,6 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       throw new Error(`Cluster ${c.cluster_index} has empty photo_indices`);
     }
     const indexSet = new Set<number>();
-    const memberLocalIds: string[] = [];
     for (const idx of c.photo_indices) {
       const raw = rawByIndex.get(idx);
       if (!raw) {
@@ -444,13 +527,13 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       if (indexSet.has(idx)) {
         throw new Error(`Cluster ${c.cluster_index} has duplicate photo_index=${idx}`);
       }
-      if (photoIndexToStableClusterId.has(idx)) {
+      if (globalAssignedPhotoIndices.has(idx)) {
         throw new Error(
           `Photo index=${idx} (${raw.id}) assigned to multiple burst clusters (including ${c.cluster_index})`,
         );
       }
       indexSet.add(idx);
-      memberLocalIds.push(raw.id);
+      globalAssignedPhotoIndices.add(idx);
     }
     if (!indexSet.has(c.winner_index)) {
       throw new Error(
@@ -477,23 +560,46 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       );
     }
 
-    const stableId = deriveStableClusterId(c.day, memberLocalIds);
-    if (seenStableClusterIds.has(stableId)) {
-      throw new Error(
-        `Duplicate stable cluster ID ${stableId} for cluster_index=${c.cluster_index}`,
-      );
-    }
-    seenStableClusterIds.add(stableId);
-    clusterStableIds.set(c.cluster_index, stableId);
-    for (const idx of indexSet) {
-      photoIndexToStableClusterId.set(idx, stableId);
+    const parts =
+      c.members_ranked.length <= MAX_CLUSTER_MEMBERS
+        ? [c.members_ranked]
+        : chunkArray(c.members_ranked, MAX_CLUSTER_MEMBERS);
+    for (const partMembers of parts) {
+      const partIndices = partMembers.map((m) => m.photo_index);
+      const memberLocalIds = partIndices.map((idx) => {
+        const raw = rawByIndex.get(idx);
+        if (!raw)
+          throw new Error(`Cluster ${c.cluster_index} references unknown photo_index=${idx}`);
+        return raw.id;
+      });
+      const stableId = deriveStableClusterId(c.day, memberLocalIds);
+      if (seenStableClusterIds.has(stableId)) {
+        throw new Error(
+          `Duplicate stable cluster ID ${stableId} for cluster_index=${c.cluster_index}`,
+        );
+      }
+      seenStableClusterIds.add(stableId);
+      for (const idx of partIndices) {
+        photoIndexToStableClusterId.set(idx, stableId);
+      }
+      const winnerInPart = partIndices.includes(c.winner_index)
+        ? c.winner_index
+        : (partIndices[0] ?? c.winner_index);
+      normalizedClusters.push({
+        ...c,
+        stableId,
+        photo_indices: partIndices,
+        winner_index: winnerInPart,
+        winner_confidence: winnerInPart === c.winner_index ? c.winner_confidence : null,
+        members_ranked: partMembers,
+      });
     }
   }
 
-  // Evaluate burst cluster keep recommendations from one authoritative rule.
+  // Evaluate burst cluster keep recommendations from one authoritative rule keyed by unique stableId.
   const recommendedKeepPhotoIds = new Set<string>();
-  const clusterRecommendations = new Map<number, Set<number>>();
-  for (const c of input.v3.clusters) {
+  const clusterRecommendations = new Map<string, Set<number>>();
+  for (const c of normalizedClusters) {
     const keepIndices = new Set<number>();
     const distinctMulti = c.distinct_multi ?? 0;
     for (let rankIdx = 0; rankIdx < c.members_ranked.length; rankIdx += 1) {
@@ -512,7 +618,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
         recommendedKeepPhotoIds.add(v3.id);
       }
     }
-    clusterRecommendations.set(c.cluster_index, keepIndices);
+    clusterRecommendations.set(c.stableId, keepIndices);
   }
 
   const mediaUploads: MediaUploadSpec[] = [];
@@ -583,6 +689,8 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
     const isProtected = Boolean(v3.protected) || v3.action === "keep_protected";
     const stableClusterId = photoIndexToStableClusterId.get(raw.index) ?? null;
 
+    const hasExplicitFavorite = typeof raw.isFavorite === "boolean";
+    const hasExplicitAdjustments = typeof raw.hasAdjustments === "boolean";
     photosPayload.push({
       local_id: raw.id,
       asset_hash: hash,
@@ -597,10 +705,14 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       pixel_height: Math.max(1, raw.pixelHeight),
       is_live_photo: raw.isLivePhoto ? 1 : 0,
       is_screenshot: raw.isScreenshot ? 1 : 0,
-      is_favorite: raw.isFavorite ? 1 : 0,
-      adjustments_state: raw.hasAdjustments ? 1 : 0,
+      ...(hasExplicitFavorite ? { is_favorite: raw.isFavorite ? 1 : 0 } : {}),
+      ...(hasExplicitAdjustments ? { adjustments_state: raw.hasAdjustments ? 1 : 0 } : {}),
       burst_id: stableClusterId,
-      can_delete: isProtected ? 0 : 1,
+      ...(isProtected || raw.isFavorite === true || raw.hasAdjustments === true
+        ? { can_delete: 0 }
+        : hasExplicitFavorite && hasExplicitAdjustments
+          ? { can_delete: 1 }
+          : {}),
       lat: raw.lat ?? null,
       lng: raw.lng ?? null,
       geo_cell_key: null,
@@ -609,7 +721,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       r2_thumb_key: thumbKey,
       r2_preview_key: previewKey,
       asset_status: "active",
-      synced_at: nowSec,
+      synced_at: photoSyncedAt,
     });
 
     visionPayload.push({
@@ -622,7 +734,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       max_face_quality: raw.maxFaceQuality ?? null,
       top_labels_json: v3.vision?.topLabels ? JSON.stringify(v3.vision.topLabels) : null,
       ocr_text: raw.ocrText ?? null,
-      computed_at: nowSec,
+      computed_at: datasetTs,
     });
 
     const captionInfo = taskAResult?.captions.get(raw.index);
@@ -651,11 +763,11 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       blur_prob: v3.stage1.blur,
       pflaw_prob: v3.stage1.pflaw ?? null,
       qual_score: v3.stage1.qual_score,
-      triage_at: nowSec,
+      triage_at: datasetTs,
       caption_zh: captionZh,
       scene_tags_json: JSON.stringify(tags),
       caption_model: hasModelDesc && taskAResult ? taskAResult.model : "rule-fallback",
-      captioned_at: nowSec,
+      captioned_at: datasetTs,
     });
 
     const faces = raw.faces ?? [];
@@ -702,7 +814,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       decision,
       decided_by: "ai",
       source_quiz_id: stableClusterId,
-      decided_at: nowSec,
+      decided_at: datasetTs,
     });
   }
 
@@ -716,7 +828,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       cover_face_id: null,
       photo_count: personPhotoSets.get(1)?.size ?? 0,
       source: "role_placeholder",
-      created_at: nowSec,
+      created_at: datasetTs,
     },
     {
       id: 2,
@@ -727,7 +839,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       cover_face_id: null,
       photo_count: personPhotoSets.get(2)?.size ?? 0,
       source: "role_placeholder",
-      created_at: nowSec,
+      created_at: datasetTs,
     },
     {
       id: 3,
@@ -738,7 +850,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       cover_face_id: null,
       photo_count: personPhotoSets.get(3)?.size ?? 0,
       source: "role_placeholder",
-      created_at: nowSec,
+      created_at: datasetTs,
     },
   ];
 
@@ -774,7 +886,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       (a, b) => parseIsoSeconds(a.raw.creationDate) - parseIsoSeconds(b.raw.creationDate),
     );
     const policy = dayPolicies[dayKey] ?? defaultPolicy;
-    const dayClusters = input.v3.clusters.filter((c) => c.day === dayKey);
+    const dayClusters = normalizedClusters.filter((c) => c.day === dayKey);
     const pendingCleanup = items.filter(
       (p) => p.v3.action === "review" || p.v3.action === "review_cleanup",
     ).length;
@@ -803,42 +915,70 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
         highlight_ids_json: JSON.stringify(highlights),
         story_model: deepDayStory.model,
         story_tier: "deep",
-        story_generated_at: nowSec,
+        story_generated_at: datasetTs,
         triage_status: "unstarted",
       });
 
       const deepScenes = deepDayStory.scenes ?? [];
+      let nextSeqIdx = 0;
       for (let sIdx = 0; sIdx < deepScenes.length; sIdx += 1) {
         const sc = deepScenes[sIdx];
         if (!sc) continue;
-        const sceneId = `scene-${dayKey}-${sIdx}`;
-        const photoIds: string[] = [];
-        const timestamps: number[] = [];
+        const seenPhotoIds = new Set<string>();
+        const dedupedPhotos: Array<{ id: string; ts: number }> = [];
         for (const tag of sc.photo_ids ?? []) {
           const m = /^P(\d+)$/i.exec(tag);
           if (!m?.[1]) continue;
           const rawPhoto = rawByIndex.get(Number(m[1]));
-          if (!rawPhoto) continue;
-          photoIds.push(rawPhoto.id);
-          timestamps.push(parseIsoSeconds(rawPhoto.creationDate));
-          photoToSceneId.set(rawPhoto.id, sceneId);
+          if (!rawPhoto || rawPhoto.day !== dayKey || seenPhotoIds.has(rawPhoto.id)) continue;
+          seenPhotoIds.add(rawPhoto.id);
+          dedupedPhotos.push({
+            id: rawPhoto.id,
+            ts: parseIsoSeconds(rawPhoto.creationDate),
+          });
         }
-        if (photoIds.length === 0) continue;
-        activeSceneIdsByDay[dayKey]?.push(sceneId);
-        scenesPayload.push({
-          id: sceneId,
-          day_key: dayKey,
-          seq_index: sIdx,
-          start_ts: Math.min(...timestamps),
-          end_ts: Math.max(...timestamps),
-          place_label: firstExplicitPlace,
-          scene_title: normalizeRolePlaceholders(sc.title ?? `场景 ${sIdx + 1}`),
-          story_snippet: normalizeRolePlaceholders(sc.summary ?? ""),
-          decision_tip: normalizeRolePlaceholders(sc.decision_tip ?? ""),
-          cover_photo_id: photoIds[0] ?? null,
-          photo_count: photoIds.length,
-          photo_ids: photoIds,
-        });
+        if (dedupedPhotos.length === 0) continue;
+        const chunks: Array<Array<{ id: string; ts: number }>> = [];
+        let curChunk: Array<{ id: string; ts: number }> = [];
+        let curChunkBytes = 256;
+        for (const entry of dedupedPhotos) {
+          const entryBytes = encodedPhotoIdBytes(entry.id);
+          if (
+            curChunk.length > 0 &&
+            (curChunk.length >= MAX_SCENE_MEMBERS ||
+              curChunkBytes + entryBytes > MAX_SINGLE_SCENE_PARAM_BYTES)
+          ) {
+            chunks.push(curChunk);
+            curChunk = [];
+            curChunkBytes = 256;
+          }
+          curChunk.push(entry);
+          curChunkBytes += entryBytes;
+        }
+        if (curChunk.length > 0) chunks.push(curChunk);
+        for (const chunk of chunks) {
+          const seqIndex = nextSeqIdx;
+          nextSeqIdx += 1;
+          const sceneId = deriveSceneId(dayKey, seqIndex, normalizedLibraryId);
+          const photoIds = chunk.map((item) => item.id);
+          const timestamps = chunk.map((item) => item.ts);
+          for (const pid of photoIds) photoToSceneId.set(pid, sceneId);
+          activeSceneIdsByDay[dayKey]?.push(sceneId);
+          scenesPayload.push({
+            id: sceneId,
+            day_key: dayKey,
+            seq_index: seqIndex,
+            start_ts: Math.min(...timestamps),
+            end_ts: Math.max(...timestamps),
+            place_label: firstExplicitPlace,
+            scene_title: normalizeRolePlaceholders(sc.title ?? `场景 ${seqIndex + 1}`),
+            story_snippet: normalizeRolePlaceholders(sc.summary ?? ""),
+            decision_tip: normalizeRolePlaceholders(sc.decision_tip ?? ""),
+            cover_photo_id: photoIds[0] ?? null,
+            photo_count: photoIds.length,
+            photo_ids: photoIds,
+          });
+        }
       }
     } else {
       const autoStory = buildAutoDayStory(dayKey, items);
@@ -857,26 +997,36 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
         highlight_ids_json: JSON.stringify(highlights),
         story_model: "rule-fallback",
         story_tier: "standard",
-        story_generated_at: nowSec,
+        story_generated_at: datasetTs,
         triage_status: "unstarted",
       });
 
       const groups: Array<Array<{ raw: RawPhotoItem; v3: RawV3Photo }>> = [];
+      let lastGroupBytes = 256;
       for (const item of items) {
         const ts = parseIsoSeconds(item.raw.creationDate);
         const lastGroup = groups[groups.length - 1];
         const prevItem = lastGroup?.[lastGroup.length - 1];
-        if (!lastGroup || !prevItem || ts - parseIsoSeconds(prevItem.raw.creationDate) > 1800) {
+        const itemIdBytes = encodedPhotoIdBytes(item.raw.id);
+        if (
+          !lastGroup ||
+          !prevItem ||
+          ts - parseIsoSeconds(prevItem.raw.creationDate) > 1800 ||
+          lastGroup.length >= MAX_SCENE_MEMBERS ||
+          lastGroupBytes + itemIdBytes > MAX_SINGLE_SCENE_PARAM_BYTES
+        ) {
           groups.push([item]);
+          lastGroupBytes = 256 + itemIdBytes;
         } else {
           lastGroup.push(item);
+          lastGroupBytes += itemIdBytes;
         }
       }
 
       for (let sIdx = 0; sIdx < groups.length; sIdx += 1) {
         const grp = groups[sIdx] ?? [];
         if (grp.length === 0) continue;
-        const sceneId = `scene-${dayKey}-${sIdx}`;
+        const sceneId = deriveSceneId(dayKey, sIdx, normalizedLibraryId);
         const photoIds = grp.map((g) => g.raw.id);
         for (const pid of photoIds) photoToSceneId.set(pid, sceneId);
         const timestamps = grp.map((g) => parseIsoSeconds(g.raw.creationDate));
@@ -933,18 +1083,18 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
     readonly members: Record<string, unknown>[];
   }
   const clustersPayload: MappedCluster[] = [];
-  for (const c of input.v3.clusters) {
+  for (const c of normalizedClusters) {
     const memberPhotos = c.photo_indices
       .map((idx) => rawByIndex.get(idx))
       .filter((p): p is RawPhotoItem => Boolean(p));
     const winner = rawByIndex.get(c.winner_index);
-    const stableId = clusterStableIds.get(c.cluster_index);
+    const stableId = c.stableId;
     if (!stableId || !winner || memberPhotos.length === 0) continue;
 
     activeClusterIdsByDay[c.day]?.push(stableId);
     const startTs = Math.min(...memberPhotos.map((p) => parseIsoSeconds(p.creationDate)));
     const sceneId = memberPhotos[0] ? (photoToSceneId.get(memberPhotos[0].id) ?? null) : null;
-    const keepSet = clusterRecommendations.get(c.cluster_index) ?? new Set<number>();
+    const keepSet = clusterRecommendations.get(c.stableId) ?? new Set<number>();
 
     const members = c.members_ranked.map((m, rankIdx) => {
       const raw = rawByIndex.get(m.photo_index);
@@ -977,7 +1127,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
       winner_confidence: c.winner_confidence ?? null,
       stage2_model: "gemini-decision-2",
       cluster_status: "pending",
-      updated_at: nowSec,
+      updated_at: datasetTs,
       members,
     });
   }
@@ -985,8 +1135,13 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
   // Pack FK-ordered atomic batches strictly under TARGET_STATEMENTS_PER_BATCH (<= 500):
   const batches: Record<string, unknown>[] = [];
   const pushBatch = (batch: Record<string, unknown>, label: string) => {
-    assertBatchBudget(batch, label);
-    batches.push(batch);
+    const tagged = {
+      snapshot_at: datasetTs,
+      ...(normalizedLibraryId ? { library_id: normalizedLibraryId } : {}),
+      ...batch,
+    };
+    assertBatchBudget(tagged, label);
+    batches.push(tagged);
   };
 
   // 1) Base people (without cover_face_id) + days
@@ -1011,6 +1166,7 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
     if (curPhotos.length === 0) return;
     pushBatch(
       {
+        ...(normalizedLibraryId ? { library_id: normalizedLibraryId } : {}),
         photos: curPhotos,
         photo_vision_signals: curVision,
         photo_ai_analysis: curAi,
@@ -1086,35 +1242,34 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
     );
   }
 
-  // 4) Scenes packed dynamically by actual SQL statement cost (huge scenes split via replace + append!)
-  let curScenes: Record<string, unknown>[] = [];
+  // 4) Scenes packed dynamically — each scene (up to MAX_SCENE_MEMBERS=5,000 & MAX_SINGLE_SCENE_PARAM_BYTES)
+  //    writes ALL members in ONE atomic single-request bulk json_each replace (4 SQL statements per scene),
+  //    splitting across batches BEFORE exceeding either SQL statement count OR D1's single-parameter byte limit!
+  let curScenes: MappedScene[] = [];
   let curSceneCost = 0;
+  let curSceneParamBytes = 16;
   const flushScenes = () => {
     if (curScenes.length === 0) return;
     pushBatch({ scenes: curScenes }, `scenes-${batches.length}`);
     curScenes = [];
     curSceneCost = 0;
+    curSceneParamBytes = 16;
   };
   for (const sc of scenesPayload) {
-    const memberChunks =
-      sc.photo_ids.length > SCENE_MEMBERS_CHUNK
-        ? chunkArray(sc.photo_ids, SCENE_MEMBERS_CHUNK)
-        : [sc.photo_ids];
-    for (let cIdx = 0; cIdx < memberChunks.length; cIdx += 1) {
-      const partIds = memberChunks[cIdx] ?? [];
-      const mode = cIdx === 0 ? "replace" : "append";
-      const piece: Record<string, unknown> = {
-        ...sc,
-        photo_ids: partIds,
-        photo_ids_mode: mode,
-      };
-      const pieceCost = 3 + partIds.length * 2;
-      if (curScenes.length > 0 && curSceneCost + pieceCost > TARGET_STATEMENTS_PER_BATCH) {
-        flushScenes();
-      }
-      curScenes.push(piece);
-      curSceneCost += pieceCost;
+    const pieceCost = 4;
+    const scBytes =
+      Buffer.byteLength(JSON.stringify({ id: sc.id, day: sc.day_key, req: sc.photo_ids }), "utf8") +
+      2;
+    if (
+      curScenes.length > 0 &&
+      (curSceneCost + pieceCost > TARGET_STATEMENTS_PER_BATCH ||
+        curSceneParamBytes + scBytes > MAX_SCENE_BATCH_PARAM_BYTES)
+    ) {
+      flushScenes();
     }
+    curScenes.push(sc);
+    curSceneCost += pieceCost;
+    curSceneParamBytes += scBytes;
   }
   flushScenes();
 
@@ -1139,6 +1294,9 @@ export function mapDatasetToIngestPlan(input: DatasetInput): MappedDatasetPlan {
         ...cl,
         members: partMembers,
         members_mode: mode,
+        ...(memberChunks.length > 1
+          ? { required_photo_ids: cl.members.map((m) => m.photo_id) }
+          : {}),
       };
       const pieceCost = 2 + partMembers.length;
       if (curClusters.length > 0 && curClusterCost + pieceCost > TARGET_STATEMENTS_PER_BATCH) {

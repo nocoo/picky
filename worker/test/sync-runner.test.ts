@@ -101,6 +101,7 @@ describe("CLI executeDatasetSync full hd_preview -> none -> hd_preview -> resync
       photos,
       v3,
       defaultPolicy: "hd_preview",
+      libraryId: "TEST-LIB-SYNC/L0/040",
     });
     expect(first.uploadedMedia).toBe(2);
     expect(first.rekeyedTombstones).toBe(0);
@@ -110,6 +111,10 @@ describe("CLI executeDatasetSync full hd_preview -> none -> hd_preview -> resync
       .first<{ r2_thumb_key: string | null; r2_preview_key: string | null }>();
     expect(row1?.r2_thumb_key).toBeTruthy();
     expect(row1?.r2_preview_key).toBeTruthy();
+    const scene1 = await db
+      .prepare("SELECT id FROM scenes WHERE day_key = '2026-11-28'")
+      .first<{ id: string }>();
+    expect(scene1?.id).toBeTruthy();
 
     // 2) User downgrades day to none -> purges R2 and tombstones old keys
     const downRes = await worker.fetch(
@@ -143,32 +148,83 @@ describe("CLI executeDatasetSync full hd_preview -> none -> hd_preview -> resync
     );
     expect(upRes.status).toBe(200);
 
-    // 4) Re-running CLI automatically detects 409 tombstones, mints versioned keys, uploads & ingests cleanly!
+    // 4) Re-running CLI with explicit snapshotAt AND whitespace-padded libraryId automatically
+    // detects 409 tombstones, mints versioned keys, preserves explicit snapshotAt, AND keeps the
+    // normalized scene ID identical across R2 rekey plan rebuild (Round 16 P3-1)!
+    const explicitSnapshotAt = 2_000_000_000;
     const second = await executeDatasetSync({
       client,
       datasetDir: tempDatasetDir,
       photos,
       v3,
       defaultPolicy: "hd_preview",
+      libraryId: "  TEST-LIB-SYNC/L0/040  ",
+      snapshotAt: explicitSnapshotAt,
     });
     expect(second.uploadedMedia).toBe(2);
     expect(second.rekeyedTombstones).toBe(2);
+    const scene2 = await db
+      .prepare("SELECT id FROM scenes WHERE day_key = '2026-11-28'")
+      .all<{ id: string }>();
+    expect(scene2.results.map((r) => r.id)).toEqual([scene1!.id]);
 
     const row2 = await db
       .prepare(
-        "SELECT cloud_sync_tier, r2_thumb_key, r2_preview_key FROM photos WHERE local_id = 'CLI-0/L0/001'",
+        `SELECT p.cloud_sync_tier, p.r2_thumb_key, p.r2_preview_key, p.synced_at, ai.triage_at
+         FROM photos p
+         LEFT JOIN photo_ai_analysis ai ON ai.photo_id = p.local_id
+         WHERE p.local_id = 'CLI-0/L0/001'`,
       )
       .first<{
         cloud_sync_tier: string;
         r2_thumb_key: string | null;
         r2_preview_key: string | null;
+        synced_at: number;
+        triage_at: number | null;
       }>();
     expect(row2?.cloud_sync_tier).toBe("hd_preview");
+    expect(row2?.synced_at).toBe(explicitSnapshotAt);
+    expect(row2?.triage_at).toBe(explicitSnapshotAt);
     expect(row2?.r2_thumb_key).toBeTruthy();
     expect(row2?.r2_preview_key).toBeTruthy();
     expect(row2?.r2_thumb_key).not.toBe(row1?.r2_thumb_key);
     expect(row2?.r2_preview_key).not.toBe(row1?.r2_preview_key);
     expect(await media.get(row2?.r2_thumb_key ?? "")).not.toBeNull();
     expect(await media.get(row2?.r2_preview_key ?? "")).not.toBeNull();
+  });
+
+  it("Round 15 P2-2: rejects missing/blank libraryId pre-flight (even when deviceId is provided) with zero uploads and zero ingest calls", async () => {
+    let policyCalls = 0;
+    let uploadCalls = 0;
+    let ingestCalls = 0;
+    const spyClient = {
+      getSyncPolicies: async () => {
+        policyCalls += 1;
+        return {};
+      },
+      uploadMedia: async () => {
+        uploadCalls += 1;
+        return { ok: true, key: "never", bytes: 0 };
+      },
+      ingestBatch: async () => {
+        ingestCalls += 1;
+        return { ok: true, counts: {} };
+      },
+    } as unknown as BridgeCloudClient;
+
+    await expect(
+      executeDatasetSync({
+        client: spyClient,
+        datasetDir: tempDatasetDir,
+        photos: [],
+        v3: { photos: [], clusters: [] },
+        deviceId: "mac-r15-only-device",
+        libraryId: "   ",
+      }),
+    ).rejects.toThrow(/Missing required libraryId/);
+
+    expect(policyCalls).toBe(0);
+    expect(uploadCalls).toBe(0);
+    expect(ingestCalls).toBe(0);
   });
 });

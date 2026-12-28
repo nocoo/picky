@@ -71,6 +71,19 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         return PHAsset.fetchAssets(with: opts).count
     }
 
+    /// Persistent Apple Photos library identity derived from the system User Library Smart Album
+    /// collection UUID — unique per `.photoslibrary` even when the library has zero photos.
+    public func libraryIdentifier() -> String? {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
+            return nil
+        }
+        return PHAssetCollection.fetchAssetCollections(
+            with: .smartAlbum,
+            subtype: .smartAlbumUserLibrary,
+            options: nil
+        ).firstObject?.localIdentifier
+    }
+
     public func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord] {
         guard !ids.isEmpty else { return [] }
         let opts = PHFetchOptions()

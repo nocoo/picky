@@ -161,6 +161,7 @@ export class BridgeCloudClient {
     device_id: string;
     bridge_url: string;
     bridge_secret: string;
+    library_id?: string | null;
   }): Promise<{ registered: true; deviceId: string }> {
     const raw = await this.requestJson("/api/bridge/register", {
       method: "PUT",

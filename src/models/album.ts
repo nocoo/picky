@@ -7,6 +7,7 @@ export interface SessionBridgeInfo {
   readonly available?: boolean;
   readonly deviceId?: string;
   readonly bridgeUrl?: string;
+  readonly libraryId?: string | null;
   readonly sessionToken?: string;
   readonly expiresAt?: number;
   readonly error?: string;
@@ -24,7 +25,10 @@ export interface SessionInfo {
 export interface BridgeHealthInfo {
   readonly online: boolean;
   readonly version: string;
+  readonly deleteProtocolVersion?: number;
   readonly deviceId: string;
+  readonly libraryId?: string | null;
+  readonly canConsumeGrant?: boolean;
   readonly photosAuthorized: boolean;
   readonly authorizationStatus: string;
   readonly assetCount: number;

@@ -40,6 +40,54 @@ struct BridgeAuthTests {
         #expect(unicodeClaims?.sub == "测试用户@hexly.ai")
         #expect(unicodeClaims?.deviceId == "北京-mac")
         #expect(unicodeClaims?.exp == 1_735_430_400)
+
+        // Golden Protocol v3 vectors minted by worker/src/crypto.ts (with unsorted Unicode IDs)
+        let goldenGrantSig = "0H0gElIsUPjx9qHTjfdDxpQuMZ35YSnA2iFqYQmzNaA"
+        #expect(
+            BridgeAuth.verifyDeleteGrant(
+                deviceId: "北京-mac",
+                jobId: 77,
+                executionToken: "tok-interop-1",
+                localIds: ["A/L0/001", "B/照片"],
+                protectedIds: ["DOC/1"],
+                exp: 1_735_430_400,
+                signature: goldenGrantSig,
+                secret: secret,
+                nowSec: 1_735_430_399
+            )
+        )
+        let goldenCompletionSig = "nAd9WOPoA15dy3aeLRdXGsf9xQ4dEhyVQrShIQA26qY"
+        #expect(
+            BridgeAuth.signCompletionProof(
+                deviceId: "北京-mac",
+                jobId: 77,
+                executionToken: "tok-interop-1",
+                executionNonce: "nonce-123",
+                status: "completed",
+                executedAtMs: 1_735_430_350_800,
+                deletedIds: ["B/照片"],
+                skippedIds: ["A/L0/001"],
+                secret: secret
+            ) == goldenCompletionSig
+        )
+        let goldenReconcileSig = "SIfo3Hb8jMO6ohdBWaGU3eL_xO843HJws86P_h4ZBq0"
+        #expect(
+            BridgeAuth.verifyReconcileProof(
+                deviceId: "北京-mac",
+                jobId: 77,
+                executionNonce: "nonce-123",
+                reconcileToken: "rec-interop-1",
+                libraryId: "LIB-UUID/L0/040",
+                checkedAtMs: 1_735_430_360_450,
+                confirmedDeletedIds: ["B/照片"],
+                remainingIds: ["A/L0/001"],
+                verifiedSentinelIds: ["A/哨兵", "SENTINEL/1"],
+                exp: 1_735_430_400,
+                signature: goldenReconcileSig,
+                secret: secret,
+                nowSec: 1_735_430_399
+            )
+        )
     }
 
     @Test("prevents tampering and expiry on 5-minute media HMAC URLs")

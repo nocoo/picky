@@ -1,6 +1,6 @@
 import { Badge } from "@nocoo/basalt";
 import { Cloud, Laptop } from "@nocoo/basalt/icons";
-import { useEffect, useMemo, useState } from "react";
+import { type SyntheticEvent, useEffect, useMemo, useState } from "react";
 import {
   type DesiredMediaSize,
   type MediaRoutablePhoto,
@@ -22,6 +22,10 @@ export interface PhotoFrameProps {
   readonly imgClassName?: string;
   readonly showSourceBadge?: boolean;
   readonly loading?: "lazy" | "eager";
+  readonly onImageLoad?: (event: SyntheticEvent<HTMLImageElement>) => void;
+  readonly onImageError?: () => void;
+  readonly onImageSrcChange?: (src: string | null) => void;
+  readonly onImageUnmount?: () => void;
 }
 
 function sourceBadgeMeta(mode: ResolvedMediaMode) {
@@ -52,6 +56,10 @@ export function PhotoFrame({
   imgClassName = "size-full object-cover",
   showSourceBadge = false,
   loading = "lazy",
+  onImageLoad,
+  onImageError,
+  onImageSrcChange,
+  onImageUnmount,
 }: PhotoFrameProps) {
   const {
     session,
@@ -128,9 +136,17 @@ export function PhotoFrame({
 
   const activeCandidate =
     resolved.candidates.find((c) => !activeFailure.failedUrls.includes(c.url)) ?? null;
+  const activeSrc = activeCandidate?.url ?? null;
   const effectiveMode: ResolvedMediaMode = activeCandidate?.mode ?? "local_only_placeholder";
   const badge = sourceBadgeMeta(effectiveMode);
   const imgAlt = alt ?? photo.captionZh ?? photo.filename ?? photo.localId;
+
+  useEffect(() => {
+    onImageSrcChange?.(activeSrc);
+    return () => {
+      onImageUnmount?.();
+    };
+  }, [activeSrc, onImageSrcChange, onImageUnmount]);
 
   return (
     <div
@@ -151,12 +167,15 @@ export function PhotoFrame({
         </div>
       ) : (
         <img
+          key={activeCandidate.url}
           src={activeCandidate.url}
           alt={imgAlt}
           loading={loading}
           decoding="async"
           className={imgClassName}
+          onLoad={onImageLoad}
           onError={() => {
+            onImageError?.();
             const failedUrl = activeCandidate.url;
             if (activeCandidate.mode === "bridge" && !activeFailure.bridgeResignAttempted) {
               // Retry signing once in case a lazy-loaded image entered the viewport after its 5m URL expired.

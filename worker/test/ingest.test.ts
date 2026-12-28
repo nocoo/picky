@@ -27,14 +27,24 @@ function makeEnv(): Env {
   };
 }
 
+const TEST_M3_LIBRARY_ID = "TEST-LIB-M3/L0/040";
+
 function ingestReq(payload: unknown): Request {
+  const enriched =
+    payload !== null &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    !("library_id" in payload) &&
+    !("device_id" in payload)
+      ? { library_id: TEST_M3_LIBRARY_ID, ...(payload as Record<string, unknown>) }
+      : payload;
   return new Request("https://picky.dev.hexly.ai/api/bridge/ingest", {
     method: "POST",
     headers: {
       "x-picky-bridge-key": "test-bridge-key",
       "content-type": "application/json",
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(enriched),
   });
 }
 
@@ -50,6 +60,7 @@ afterAll(async () => {
 });
 
 const SAMPLE_INGEST_BATCH = {
+  snapshot_at: 1735341000,
   geo_cache: [
     {
       geo_cell_key: "39.92_116.44",
@@ -412,6 +423,7 @@ describe("M3 Bridge ingest, atomic transactions, FTS5, and per-day sync-policy",
     // Explicit empty photo_ids: [] and members: [] clear existing memberships and refresh FTS
     const clearMembersRes = await worker.fetch(
       ingestReq({
+        snapshot_at: 1735341100,
         scenes: [
           {
             ...SAMPLE_INGEST_BATCH.scenes[0],
@@ -806,6 +818,7 @@ describe("M3 Bridge ingest, atomic transactions, FTS5, and per-day sync-policy",
 
     const setupRes = await worker.fetch(
       ingestReq({
+        snapshot_at: 1735341200,
         scenes: [
           {
             ...SAMPLE_INGEST_BATCH.scenes[0],
@@ -844,6 +857,7 @@ describe("M3 Bridge ingest, atomic transactions, FTS5, and per-day sync-policy",
     });
 
     const detachPayload = {
+      snapshot_at: 1735341201,
       scenes: [
         {
           ...SAMPLE_INGEST_BATCH.scenes[0],
@@ -1269,11 +1283,15 @@ describe("M3 Bridge ingest, atomic transactions, FTS5, and per-day sync-policy",
       bbox_w: 0.05,
       bbox_h: 0.05,
     }));
-    const faceInsert = await worker.fetch(ingestReq({ photo_faces: faces99 }), env);
+    const faceInsert = await worker.fetch(
+      ingestReq({ snapshot_at: 1735345000, photo_faces: faces99 }),
+      env,
+    );
     expect(faceInsert.status).toBe(200);
 
     const reconcileRes = await worker.fetch(
       ingestReq({
+        snapshot_at: 1735345000,
         reconcile: {
           active_face_ids_by_photo: { "PURGE-0/L0/001": faces99.map((f) => f.id) },
           active_scene_ids_by_day: {

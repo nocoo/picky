@@ -192,7 +192,14 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
           ? {
               online: true,
               version: typeof data.version === "string" ? data.version : "unknown",
+              deleteProtocolVersion:
+                typeof data.deleteProtocolVersion === "number"
+                  ? data.deleteProtocolVersion
+                  : undefined,
               deviceId: typeof data.deviceId === "string" ? data.deviceId : "",
+              libraryId: typeof data.libraryId === "string" ? data.libraryId : null,
+              canConsumeGrant:
+                typeof data.canConsumeGrant === "boolean" ? data.canConsumeGrant : undefined,
               photosAuthorized: data.photosAuthorized === true,
               authorizationStatus:
                 typeof data.authorizationStatus === "string" ? data.authorizationStatus : "unknown",

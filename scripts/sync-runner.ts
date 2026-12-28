@@ -5,8 +5,10 @@ import * as v from "valibot";
 import {
   IngestBatchSchema,
   MAX_ATOMIC_STATEMENTS,
+  MAX_D1_PARAM_BYTES,
   MAX_PREVIEW_UPLOAD_BYTES,
   estimateIngestStatements,
+  estimateMaxIngestParamBytes,
 } from "../worker/src/schemas/ingest-schema.ts";
 import { BridgeClientError, type BridgeCloudClient } from "./bridge-client.ts";
 import {
@@ -15,6 +17,7 @@ import {
   type RawPhotoItem,
   type RawV3Results,
   type SyncPolicy,
+  deriveDatasetSnapshotAt,
   mapDatasetToIngestPlan,
 } from "./dataset-mapper.ts";
 
@@ -27,6 +30,9 @@ export interface SyncDatasetOptions {
   readonly localDefaultPolicies?: Readonly<Record<string, SyncPolicy>>;
   readonly defaultPolicy?: SyncPolicy;
   readonly deviceId?: string;
+  readonly libraryId: string;
+  /** Authentic snapshot timestamp of the dataset export; defaults deterministically to max photo creationDate (NEVER Date.now()). */
+  readonly snapshotAt?: number;
   readonly maxUploadConcurrency?: number;
   readonly onProgress?: (message: string) => void;
 }
@@ -68,10 +74,37 @@ function validatePlanBatches(batches: readonly Record<string, unknown>[]): void 
         `Pre-flight validation failed on batch #${i}: ${check.issues[0]?.message ?? "invalid payload"}`,
       );
     }
-    const stmtCount = estimateIngestStatements(check.output);
+    const parsed = check.output;
+    const hasReconcile = Boolean(
+      parsed.reconcile &&
+      (Object.keys(parsed.reconcile.active_face_ids_by_photo).length > 0 ||
+        Object.keys(parsed.reconcile.active_scene_ids_by_day).length > 0 ||
+        Object.keys(parsed.reconcile.active_cluster_ids_by_day).length > 0),
+    );
+    const requiresLibraryIdentity =
+      parsed.photo_vision_signals.length > 0 ||
+      parsed.photo_ai_analysis.length > 0 ||
+      parsed.photo_faces.length > 0 ||
+      parsed.scenes.length > 0 ||
+      parsed.burst_clusters.length > 0 ||
+      parsed.triage_decisions.length > 0 ||
+      parsed.people.some((p) => p.cover_face_id !== null) ||
+      hasReconcile;
+    if (requiresLibraryIdentity && !parsed.library_id) {
+      throw new Error(
+        `Pre-flight batch #${i} requires explicit library_id for auxiliary/reconcile ingest`,
+      );
+    }
+    const stmtCount = estimateIngestStatements(parsed);
     if (stmtCount > MAX_ATOMIC_STATEMENTS) {
       throw new Error(
         `Pre-flight batch #${i} exceeds SQL statement budget (${stmtCount} > ${MAX_ATOMIC_STATEMENTS})`,
+      );
+    }
+    const maxParamBytes = estimateMaxIngestParamBytes(parsed);
+    if (maxParamBytes > MAX_D1_PARAM_BYTES) {
+      throw new Error(
+        `Pre-flight batch #${i} exceeds D1 parameter byte budget (${maxParamBytes} > ${MAX_D1_PARAM_BYTES})`,
       );
     }
   }
@@ -96,9 +129,18 @@ export async function executeDatasetSync(options: SyncDatasetOptions): Promise<S
     localDefaultPolicies = {},
     defaultPolicy = "hd_preview",
     deviceId,
+    libraryId,
+    snapshotAt,
     maxUploadConcurrency = 6,
     onProgress,
   } = options;
+  const normalizedLibraryId = libraryId?.trim();
+  if (!normalizedLibraryId) {
+    throw new Error(
+      "Missing required libraryId for dataset sync: provide a non-empty Apple Photos libraryId before uploading media or ingesting batches.",
+    );
+  }
+  const effectiveSnapshotAt = snapshotAt ?? deriveDatasetSnapshotAt(photos);
 
   const cloudPolicies = await client.getSyncPolicies();
   const effectiveDayPolicies: Record<string, SyncPolicy> = { ...localDefaultPolicies };
@@ -144,6 +186,8 @@ export async function executeDatasetSync(options: SyncDatasetOptions): Promise<S
     mediaContentHashes,
     keyNonces,
     deviceId,
+    libraryId: normalizedLibraryId,
+    snapshotAt: effectiveSnapshotAt,
   });
   validatePlanBatches(plan.batches);
 
@@ -200,6 +244,8 @@ export async function executeDatasetSync(options: SyncDatasetOptions): Promise<S
       mediaContentHashes,
       keyNonces,
       deviceId,
+      libraryId: normalizedLibraryId,
+      snapshotAt: effectiveSnapshotAt,
     });
     validatePlanBatches(plan.batches);
     onProgress?.(

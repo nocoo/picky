@@ -91,11 +91,20 @@ export function splitSqlStatements(sql: string): string[] {
   return statements;
 }
 
-export async function applyMigrations(db: D1Database): Promise<void> {
+export async function applyMigrations(
+  db: D1Database,
+  options?: { fromPrefix?: string; toPrefix?: string },
+): Promise<void> {
   const migrationsDir = resolve(import.meta.dir, "../migrations");
   const files = readdirSync(migrationsDir)
     .filter((name) => name.endsWith(".sql"))
-    .sort();
+    .sort()
+    .filter((name) => {
+      const prefix = name.slice(0, 4);
+      if (options?.fromPrefix && prefix < options.fromPrefix) return false;
+      if (options?.toPrefix && prefix > options.toPrefix) return false;
+      return true;
+    });
   for (const file of files) {
     const sql = readFileSync(resolve(migrationsDir, file), "utf8");
     for (const stmt of splitSqlStatements(sql)) {

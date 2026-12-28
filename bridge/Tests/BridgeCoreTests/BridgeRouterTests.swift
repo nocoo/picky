@@ -7,13 +7,20 @@ import UniformTypeIdentifiers
 @testable import BridgeCore
 
 final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
-    var authorized = true
+    var authStatus: PhotoAuthStatus = .authorized
+    var libId: String? = "LIB-TEST-001/L0/040"
     var assets: [String: PhotoAssetRecord] = [:]
     var imageBytesByKey: [String: Data] = [:]
     var deletedCalls: [[String]] = []
+    var onDeleteStarted: (@Sendable () -> Void)?
+    var deleteContinuation: CheckedContinuation<Void, Never>?
 
     func authorizationStatus() -> PhotoAuthStatus {
-        authorized ? .authorized : .denied
+        authStatus
+    }
+
+    func libraryIdentifier() -> String? {
+        libId
     }
 
     func totalAssetCount() -> Int {
@@ -36,6 +43,12 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
     }
 
     func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult {
+        if let onStart = onDeleteStarted {
+            onStart()
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                self.deleteContinuation = cont
+            }
+        }
         let fetched = localIds.compactMap { assets[$0] }
         let guarded = DeleteSafetyGuard.filterDeletable(
             requestedIds: localIds,
@@ -52,12 +65,49 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
     }
 }
 
+final class FakeDeleteGrantVerifier: DeleteGrantVerifier, @unchecked Sendable {
+    private let lock = NSLock()
+    private var nextResult: GrantConsumeResult = .approved(executionNonce: "nonce-test-001")
+    private var _consumeCalls: Int = 0
+
+    var consumeCalls: Int {
+        lock.withLock { _consumeCalls }
+    }
+
+    func setResult(_ result: GrantConsumeResult) {
+        lock.withLock {
+            nextResult = result
+        }
+    }
+
+    private func recordAndReadResult() -> GrantConsumeResult {
+        lock.withLock {
+            _consumeCalls += 1
+            return nextResult
+        }
+    }
+
+    func consumeGrant(
+        jobId: Int,
+        deviceId: String,
+        libraryId: String,
+        executionToken: String,
+        localIds: [String],
+        protectedIds: [String]
+    ) async -> GrantConsumeResult {
+        recordAndReadResult()
+    }
+}
+
 @Suite("BridgeRouter, Transcoder, HTTP Parser, and StateStore")
 struct BridgeRouterTests {
     private let secret = String(repeating: "c", count: 64)
     private let nowSec: Int64 = 1_735_344_000
 
-    private func makeRouter() -> (BridgeRouter, FakePhotoLibrary) {
+    private func makeRouter(
+        verifier: DeleteGrantVerifier? = FakeDeleteGrantVerifier(),
+        ledgerURL: URL? = nil
+    ) -> (BridgeRouter, FakePhotoLibrary) {
         let lib = FakePhotoLibrary()
         lib.assets["A1/L0/001"] = PhotoAssetRecord(
             localId: "A1/L0/001",
@@ -135,6 +185,8 @@ struct BridgeRouterTests {
             deviceId: "mac-m5",
             bridgeSecret: secret,
             photoLibrary: lib,
+            grantVerifier: verifier,
+            ledgerURL: ledgerURL,
             clock: { [nowSec] in nowSec }
         )
         return (router, lib)
@@ -240,7 +292,7 @@ struct BridgeRouterTests {
         #expect(imgRes.body == Data([0xFF, 0xD8, 0xFF, 0xD9]))
     }
 
-    @Test("POST /delete-jobs/execute requires explicit protectedIds and enforces fail-closed guard")
+    @Test("POST /delete-jobs/execute verifies signed grant, enforces fail-closed guard, is idempotent per executionToken, and exposes status & exists")
     func deleteExecutionSafetyGuard() async throws {
         let (router, lib) = makeRouter()
         let token = try BridgeAuth.mintSessionToken(
@@ -248,7 +300,7 @@ struct BridgeRouterTests {
             secret: secret
         )
 
-        // Missing protectedIds -> 400 fail-closed
+        // Missing grant / protectedIds -> 400 fail-closed
         let missingProtected = try JSONSerialization.data(withJSONObject: [
             "localIds": ["A1/L0/001"],
         ])
@@ -265,10 +317,119 @@ struct BridgeRouterTests {
             )
         )
         #expect(badReq.status == 400)
+        #expect(badReq.headers["X-Picky-Bridge"] == "1")
 
+        let localIds = ["A1/L0/001", "DOC/L0/001", "FAV/L0/001", "ADJ/L0/001", "RO/L0/001"]
+        let protectedIds = ["DOC/L0/001"]
+        let execToken = "exec-tok-swift-1"
+
+        // Expired grant -> 409 GRANT_EXPIRED before PhotoKit
+        let expiredSig = BridgeAuth.signDeleteGrant(
+            deviceId: "mac-m5",
+            jobId: 42,
+            executionToken: execToken,
+            localIds: localIds,
+            protectedIds: protectedIds,
+            exp: nowSec - 1,
+            secret: secret
+        )
+        let expiredPayload = try JSONSerialization.data(withJSONObject: [
+            "grantVersion": 3,
+            "deviceId": "mac-m5",
+            "jobId": 42,
+            "executionToken": execToken,
+            "grantExp": nowSec - 1,
+            "grantSig": expiredSig,
+            "localIds": localIds,
+            "protectedIds": protectedIds,
+        ])
+        let expiredRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: [
+                    "origin": "https://picky.dev.hexly.ai",
+                    "authorization": "Bearer \(token)",
+                ],
+                body: expiredPayload
+            )
+        )
+        #expect(expiredRes.status == 409)
+        #expect(lib.deletedCalls.isEmpty)
+
+        // Tampered grant (protectedIds stripped) -> 403 INVALID_GRANT before PhotoKit
+        let validExp = nowSec + 30
+        let validSig = BridgeAuth.signDeleteGrant(
+            deviceId: "mac-m5",
+            jobId: 42,
+            executionToken: execToken,
+            localIds: localIds,
+            protectedIds: protectedIds,
+            exp: validExp,
+            secret: secret
+        )
+        let tamperedPayload = try JSONSerialization.data(withJSONObject: [
+            "grantVersion": 3,
+            "deviceId": "mac-m5",
+            "jobId": 42,
+            "executionToken": execToken,
+            "grantExp": validExp,
+            "grantSig": validSig,
+            "localIds": localIds,
+            "protectedIds": [String](),
+        ])
+        let tamperedRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: [
+                    "origin": "https://picky.dev.hexly.ai",
+                    "authorization": "Bearer \(token)",
+                ],
+                body: tamperedPayload
+            )
+        )
+        #expect(tamperedRes.status == 403)
+        #expect(lib.deletedCalls.isEmpty)
+
+        // P1-3 + P2-4: Legacy v1/v2 grant (missing grantVersion=3) MUST be rejected with 400!
+        let legacyPayload = try JSONSerialization.data(withJSONObject: [
+            "grantVersion": 2,
+            "deviceId": "mac-m5",
+            "jobId": 42,
+            "executionToken": execToken,
+            "grantExp": validExp,
+            "grantSig": validSig,
+            "localIds": localIds,
+            "protectedIds": protectedIds,
+        ])
+        let legacyRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: [
+                    "origin": "https://picky.dev.hexly.ai",
+                    "authorization": "Bearer \(token)",
+                ],
+                body: legacyPayload
+            )
+        )
+        #expect(legacyRes.status == 400)
+        #expect(lib.deletedCalls.isEmpty)
+
+        // Valid signed Protocol v3 grant -> executes once, returns signed completionProof & executedAtMs!
         let payload = try JSONSerialization.data(withJSONObject: [
-            "localIds": ["A1/L0/001", "DOC/L0/001", "FAV/L0/001", "ADJ/L0/001", "RO/L0/001"],
-            "protectedIds": ["DOC/L0/001"],
+            "grantVersion": 3,
+            "deviceId": "mac-m5",
+            "jobId": 42,
+            "executionToken": execToken,
+            "grantExp": validExp,
+            "grantSig": validSig,
+            "localIds": localIds,
+            "protectedIds": protectedIds,
         ])
         let ok = await router.handle(
             HTTPRequestData(
@@ -283,11 +444,597 @@ struct BridgeRouterTests {
             )
         )
         #expect(ok.status == 200)
+        #expect(ok.headers["X-Picky-Bridge"] == "1")
         #expect(lib.deletedCalls == [["A1/L0/001"]])
         let json = try JSONSerialization.jsonObject(with: ok.body) as? [String: Any]
         #expect(json?["deletedIds"] as? [String] == ["A1/L0/001"])
+        #expect(json?["executionNonce"] as? String == "nonce-test-001")
+        #expect((json?["executedAtMs"] as? NSNumber)?.int64Value == nowSec * 1000)
+        #expect((json?["completionProof"] as? String)?.isEmpty == false)
         let skipped = json?["skippedIds"] as? [String] ?? []
         #expect(Set(skipped) == Set(["DOC/L0/001", "FAV/L0/001", "ADJ/L0/001", "RO/L0/001"]))
+
+        // Replaying the same executionToken returns the cached ledger result WITHOUT invoking PhotoKit again!
+        let replay = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: [
+                    "origin": "https://picky.dev.hexly.ai",
+                    "authorization": "Bearer \(token)",
+                ],
+                body: payload
+            )
+        )
+        #expect(replay.status == 200)
+        #expect(lib.deletedCalls.count == 1)
+
+        // GET /delete-jobs/status/:executionToken reports the completed outcome
+        let statusRes = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/delete-jobs/status/\(execToken)",
+                query: [:],
+                headers: [
+                    "origin": "https://picky.dev.hexly.ai",
+                    "authorization": "Bearer \(token)",
+                ],
+                body: Data()
+            )
+        )
+        #expect(statusRes.status == 200)
+        let statusJson = try JSONSerialization.jsonObject(with: statusRes.body) as? [String: Any]
+        #expect(statusJson?["status"] as? String == "completed")
+        #expect(statusJson?["deletedIds"] as? [String] == ["A1/L0/001"])
+
+        // POST /assets/exists confirms A1 is gone while DOC still exists
+        let existsBody = try JSONSerialization.data(withJSONObject: [
+            "localIds": ["A1/L0/001", "DOC/L0/001"],
+        ])
+        let existsRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/assets/exists",
+                query: [:],
+                headers: [
+                    "origin": "https://picky.dev.hexly.ai",
+                    "authorization": "Bearer \(token)",
+                ],
+                body: existsBody
+            )
+        )
+        #expect(existsRes.status == 200)
+        let existsJson = try JSONSerialization.jsonObject(with: existsRes.body) as? [String: Any]
+        #expect(existsJson?["existingIds"] as? [String] == ["DOC/L0/001"])
+        #expect(existsJson?["missingIds"] as? [String] == ["A1/L0/001"])
+
+        // P1-1: Limited or denied Photos access MUST reject BOTH /assets/exists and /delete-jobs/reconcile-proof!
+        lib.authStatus = .limited
+        let limitedExists = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/assets/exists",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: existsBody
+            )
+        )
+        #expect(limitedExists.status == 403)
+
+        let reconcileBody = try JSONSerialization.data(withJSONObject: [
+            "jobId": 42,
+            "executionNonce": "nonce-test-001",
+            "reconcileToken": "rec-token-test-001",
+            "localIds": ["A1/L0/001", "DOC/L0/001"],
+        ])
+        let limitedProof = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/reconcile-proof",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: reconcileBody
+            )
+        )
+        #expect(limitedProof.status == 403)
+
+        // Full .authorized access + mismatched library sentinels MUST reject with 409 LIBRARY_MISMATCH!
+        lib.authStatus = .authorized
+        let mismatchedBody = try JSONSerialization.data(withJSONObject: [
+            "jobId": 42,
+            "executionNonce": "nonce-test-001",
+            "reconcileToken": "rec-token-test-001",
+            "localIds": ["A1/L0/001", "DOC/L0/001"],
+            "sentinelIds": ["OTHER_LIBRARY/L0/999"],
+        ])
+        let mismatchRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/reconcile-proof",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: mismatchedBody
+            )
+        )
+        #expect(mismatchRes.status == 409)
+
+        // Full .authorized access + matching library sentinel mints valid HMAC-signed reconcile-proof-v3!
+        let sentinelReconcileBody = try JSONSerialization.data(withJSONObject: [
+            "jobId": 42,
+            "executionNonce": "nonce-test-001",
+            "reconcileToken": "rec-token-test-001",
+            "localIds": ["A1/L0/001", "DOC/L0/001"],
+            "sentinelIds": ["FAV/L0/001", "MISSING_SENTINEL/L0/001"],
+        ])
+        let proofRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/reconcile-proof",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: sentinelReconcileBody
+            )
+        )
+        #expect(proofRes.status == 200)
+        let proofJson = try JSONSerialization.jsonObject(with: proofRes.body) as? [String: Any]
+        #expect(proofJson?["confirmedDeletedIds"] as? [String] == ["A1/L0/001"])
+        #expect(proofJson?["remainingIds"] as? [String] == ["DOC/L0/001"])
+        #expect(proofJson?["verifiedSentinelIds"] as? [String] == ["FAV/L0/001"])
+        #expect(proofJson?["reconcileToken"] as? String == "rec-token-test-001")
+        #expect(proofJson?["libraryId"] as? String == "LIB-TEST-001/L0/040")
+        let proofCheckedAtMs = (proofJson?["checkedAtMs"] as? NSNumber)?.int64Value ?? 0
+        #expect(proofCheckedAtMs == nowSec * 1000)
+        let proofExp = (proofJson?["exp"] as? NSNumber)?.int64Value ?? 0
+        let proofSig = proofJson?["sig"] as? String ?? ""
+        #expect(
+            BridgeAuth.verifyReconcileProof(
+                deviceId: "mac-m5",
+                jobId: 42,
+                executionNonce: "nonce-test-001",
+                reconcileToken: "rec-token-test-001",
+                libraryId: "LIB-TEST-001/L0/040",
+                checkedAtMs: proofCheckedAtMs,
+                confirmedDeletedIds: ["A1/L0/001"],
+                remainingIds: ["DOC/L0/001"],
+                verifiedSentinelIds: ["FAV/L0/001"],
+                exp: proofExp,
+                signature: proofSig,
+                secret: secret,
+                nowSec: nowSec
+            )
+        )
+    }
+
+    @Test("CloudConsumeResponseValidator rejects 302 redirects, 200 HTML, and mismatched fields (P0-3)")
+    func consumeResponseStrictValidation() throws {
+        // 302 redirect -> unreachable (NEVER approved)
+        let redirectRes = CloudConsumeResponseValidator.validate(
+            statusCode: 302,
+            contentType: "text/html",
+            body: Data("<html>login</html>".utf8),
+            expectedJobId: 42,
+            expectedDeviceId: "mac-m5",
+            expectedExecutionToken: "tok-1",
+            expectedApprovedCount: 2
+        )
+        if case .unreachable = redirectRes {} else { Issue.record("Expected unreachable for 302") }
+
+        // 200 HTML Access login page -> unreachable (NEVER approved!)
+        let html200Res = CloudConsumeResponseValidator.validate(
+            statusCode: 200,
+            contentType: "text/html; charset=utf-8",
+            body: Data("<html>Cloudflare Access Login</html>".utf8),
+            expectedJobId: 42,
+            expectedDeviceId: "mac-m5",
+            expectedExecutionToken: "tok-1",
+            expectedApprovedCount: 2
+        )
+        if case .unreachable = html200Res {} else { Issue.record("Expected unreachable for 200 HTML") }
+
+        // 200 JSON with mismatched approvedCount or wrong jobId -> unreachable
+        let badCountBody = try JSONSerialization.data(withJSONObject: [
+            "approved": true,
+            "protocolVersion": 3,
+            "jobId": 42,
+            "deviceId": "mac-m5",
+            "executionToken": "tok-1",
+            "executionNonce": "nonce-99",
+            "phase": "executing",
+            "approvedCount": 1,
+        ])
+        let badCountRes = CloudConsumeResponseValidator.validate(
+            statusCode: 200,
+            contentType: "application/json",
+            body: badCountBody,
+            expectedJobId: 42,
+            expectedDeviceId: "mac-m5",
+            expectedExecutionToken: "tok-1",
+            expectedApprovedCount: 2
+        )
+        if case .unreachable = badCountRes {} else { Issue.record("Expected unreachable for count mismatch") }
+
+        // Valid strict 200 JSON -> approved(executionNonce)
+        let validBody = try JSONSerialization.data(withJSONObject: [
+            "approved": true,
+            "protocolVersion": 3,
+            "jobId": 42,
+            "deviceId": "mac-m5",
+            "executionToken": "tok-1",
+            "executionNonce": "nonce-99",
+            "phase": "executing",
+            "approvedCount": 2,
+        ])
+        let okRes = CloudConsumeResponseValidator.validate(
+            statusCode: 200,
+            contentType: "application/json; charset=utf-8",
+            body: validBody,
+            expectedJobId: 42,
+            expectedDeviceId: "mac-m5",
+            expectedExecutionToken: "tok-1",
+            expectedApprovedCount: 2
+        )
+        #expect(okRes == .approved(executionNonce: "nonce-99"))
+    }
+
+    @Test("Online grant rejection blocks PhotoKit, concurrent in_progress blocks duplicate execute & reconcile-proof, and persisted ledger survives Bridge restart")
+    func onlineGrantRejectionInProgressAndRestartRecovery() async throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("picky-ledger-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let verifier = FakeDeleteGrantVerifier()
+        let primaryLedgerURL = tmpDir.appendingPathComponent("primary-delete-ledger.json")
+        let (initialRouterA, lib) = makeRouter(verifier: verifier, ledgerURL: primaryLedgerURL)
+        var routerA: BridgeRouter? = initialRouterA
+        #expect(routerA?.hasExclusiveLedgerLock == true)
+        let token = try BridgeAuth.mintSessionToken(
+            claims: BridgeSessionClaims(sub: "nocoo@gmail.com", deviceId: "mac-m5", exp: nowSec + 3600),
+            secret: secret
+        )
+
+        // 1. P0-1: Cloud consumeGrant rejects with PROTECTION_CHANGED -> PhotoKit MUST NOT run!
+        verifier.setResult(.rejected(code: "PROTECTION_CHANGED", message: "Doc detected", status: 409))
+        let rejToken = "exec-rejected-1"
+        let rejExp = nowSec + 30
+        let rejSig = BridgeAuth.signDeleteGrant(
+            deviceId: "mac-m5",
+            jobId: 50,
+            executionToken: rejToken,
+            localIds: ["A1/L0/001"],
+            protectedIds: [],
+            exp: rejExp,
+            secret: secret
+        )
+        let rejBody = try JSONSerialization.data(withJSONObject: [
+            "grantVersion": 3,
+            "deviceId": "mac-m5",
+            "jobId": 50,
+            "executionToken": rejToken,
+            "grantExp": rejExp,
+            "grantSig": rejSig,
+            "localIds": ["A1/L0/001"],
+            "protectedIds": [String](),
+        ])
+        let rejRes = await routerA!.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: rejBody
+            )
+        )
+        #expect(rejRes.status == 409)
+        #expect(lib.deletedCalls.isEmpty)
+
+        // 2. P0-2 & P3-2: Concurrent in_progress blocks BOTH duplicate execute AND reconcile-proof!
+        verifier.setResult(.approved(executionNonce: "nonce-concurrent-51"))
+        let startedStream = AsyncStream<Void> { cont in
+            lib.onDeleteStarted = {
+                cont.yield()
+                cont.finish()
+            }
+        }
+        let concToken = "exec-concurrent-1"
+        let concExp = nowSec + 30
+        let concSig = BridgeAuth.signDeleteGrant(
+            deviceId: "mac-m5",
+            jobId: 51,
+            executionToken: concToken,
+            localIds: ["A1/L0/001"],
+            protectedIds: [],
+            exp: concExp,
+            secret: secret
+        )
+        let concBody = try JSONSerialization.data(withJSONObject: [
+            "grantVersion": 3,
+            "deviceId": "mac-m5",
+            "jobId": 51,
+            "executionToken": concToken,
+            "grantExp": concExp,
+            "grantSig": concSig,
+            "localIds": ["A1/L0/001"],
+            "protectedIds": [String](),
+        ])
+        let activeRouterA = routerA!
+        let execTask = Task {
+            await activeRouterA.handle(
+                HTTPRequestData(
+                    method: "POST",
+                    path: "/delete-jobs/execute",
+                    query: [:],
+                    headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                    body: concBody
+                )
+            )
+        }
+        for await _ in startedStream { break }
+
+        // While PhotoKit is suspended mid-execution:
+        // - Duplicate execute returns 409 EXECUTION_IN_PROGRESS
+        let dupExec = await activeRouterA.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: concBody
+            )
+        )
+        #expect(dupExec.status == 409)
+
+        // - /delete-jobs/reconcile-proof MUST reject 409 EXECUTION_IN_PROGRESS!
+        let proofWhileRunning = await activeRouterA.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/reconcile-proof",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: try JSONSerialization.data(withJSONObject: [
+                    "jobId": 51,
+                    "executionNonce": "nonce-concurrent-51",
+                    "reconcileToken": "rec-while-running-51",
+                    "localIds": ["A1/L0/001"],
+                ])
+            )
+        )
+        #expect(proofWhileRunning.status == 409)
+
+        // 3. Round 5 P0-1: A SECOND live Bridge instance sharing the same ledger directory while
+        // Bridge A is still alive MUST fail to acquire the exclusive OS flock, MUST NOT overwrite
+        // Bridge A's .inProgress on disk, and MUST refuse both /execute and /reconcile-proof!
+        let diskBeforeB = try Data(contentsOf: primaryLedgerURL)
+        let routerB = BridgeRouter(
+            deviceId: "mac-m5",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            grantVerifier: verifier,
+            ledgerURL: primaryLedgerURL,
+            clock: { [nowSec] in nowSec }
+        )
+        #expect(routerB.hasExclusiveLedgerLock == false)
+        let diskAfterB = try Data(contentsOf: primaryLedgerURL)
+        #expect(diskAfterB == diskBeforeB)
+
+        let routerBStatus = await routerB.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/delete-jobs/status/\(concToken)",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        let routerBStatusJson = try JSONSerialization.jsonObject(with: routerBStatus.body) as? [String: Any]
+        #expect(routerBStatusJson?["status"] as? String == "in_progress")
+
+        let routerBProof = await routerB.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/reconcile-proof",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: try JSONSerialization.data(withJSONObject: [
+                    "jobId": 51,
+                    "executionNonce": "nonce-concurrent-51",
+                    "reconcileToken": "rec-router-b-51",
+                    "localIds": ["A1/L0/001"],
+                ])
+            )
+        )
+        #expect(routerBProof.status == 409)
+
+        let routerBExec = await routerB.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/delete-jobs/execute",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: concBody
+            )
+        )
+        #expect(routerBExec.status == 409)
+
+        // Resume and finish Bridge A -> ledger persists .completed -> release Bridge A (exit!)
+        lib.onDeleteStarted = nil
+        lib.deleteContinuation?.resume()
+        let finalExecRes = await execTask.value
+        #expect(finalExecRes.status == 200)
+        // Copy crashed-mid-flight snapshot (diskBeforeB) to a separate ledger path to prove a new
+        // process acquiring the exclusive flock AFTER the old process exits cleanly recovers .interrupted!
+        let crashedLedgerURL = tmpDir.appendingPathComponent("crashed-delete-ledger.json")
+        try diskBeforeB.write(to: crashedLedgerURL)
+        let recoveredAfterCrash = BridgeRouter(
+            deviceId: "mac-m5",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            grantVerifier: verifier,
+            ledgerURL: crashedLedgerURL,
+            clock: { [nowSec] in nowSec }
+        )
+        #expect(recoveredAfterCrash.hasExclusiveLedgerLock == true)
+        let interruptedStatus = await recoveredAfterCrash.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/delete-jobs/status/\(concToken)",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        let interruptedJson = try JSONSerialization.jsonObject(with: interruptedStatus.body) as? [String: Any]
+        #expect(interruptedJson?["status"] as? String == "interrupted")
+
+        // Also verify OS flock release on deinit for the EXACT same ledgerURL path!
+        let releasePath = tmpDir.appendingPathComponent("deinit-release-ledger.json")
+        do {
+            let scopedRouter = BridgeRouter(
+                deviceId: "mac-m5",
+                bridgeSecret: secret,
+                photoLibrary: lib,
+                grantVerifier: verifier,
+                ledgerURL: releasePath,
+                clock: { [nowSec] in nowSec }
+            )
+            #expect(scopedRouter.hasExclusiveLedgerLock == true)
+            let contender = BridgeRouter(
+                deviceId: "mac-m5",
+                bridgeSecret: secret,
+                photoLibrary: lib,
+                grantVerifier: verifier,
+                ledgerURL: releasePath,
+                clock: { [nowSec] in nowSec }
+            )
+            #expect(contender.hasExclusiveLedgerLock == false)
+        }
+        let successor = BridgeRouter(
+            deviceId: "mac-m5",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            grantVerifier: verifier,
+            ledgerURL: releasePath,
+            clock: { [nowSec] in nowSec }
+        )
+        #expect(successor.hasExclusiveLedgerLock == true)
+
+        // Release Bridge A and reload persisted .completed ledger -> sees .completed!
+        _ = activeRouterA
+        routerA = nil
+        // Ensure execTask & activeRouterA release their strong reference inside a separate scope
+        let afterExitLedgerURL = tmpDir.appendingPathComponent("completed-delete-ledger.json")
+        try Data(contentsOf: primaryLedgerURL).write(to: afterExitLedgerURL)
+        let restartedAfterDone = BridgeRouter(
+            deviceId: "mac-m5",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            grantVerifier: verifier,
+            ledgerURL: afterExitLedgerURL,
+            clock: { [nowSec] in nowSec }
+        )
+        #expect(restartedAfterDone.hasExclusiveLedgerLock == true)
+        let doneStatus = await restartedAfterDone.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/delete-jobs/status/\(concToken)",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        let doneJson = try JSONSerialization.jsonObject(with: doneStatus.body) as? [String: Any]
+        #expect(doneJson?["status"] as? String == "completed")
+        #expect(doneJson?["deletedIds"] as? [String] == ["A1/L0/001"])
+        #expect((doneJson?["executedAtMs"] as? NSNumber)?.int64Value == nowSec * 1000)
+
+        // Round 8 P2-3 + P1-2: Upgrading from a real previous-version delete-ledger.json containing:
+        // - pre-R7 completed entry (missing executedAt & executedAtMs)
+        // - R7 v2 completed entry (seconds-only executedAt, missing executedAtMs)
+        // - prior inProgress entry
+        // - valid v3 completed entry (with millisecond executedAtMs = 1735430350800)
+        // MUST NOT drop the whole ledger: legacy & inProgress entries safely downgrade to
+        // `.interrupted` (controlled reconcile recovery), valid v3 entry remains `.completed` with
+        // exact millisecond executedAtMs, and file upgrades atomically to schemaVersion=2!
+        let upgradeLedgerURL = tmpDir.appendingPathComponent("legacy-upgrade-ledger.json")
+        let legacyMixedJson = """
+        {
+          "order": ["tok-v1-no-ts", "tok-v2-sec-only", "tok-inflight", "tok-v3-valid"],
+          "entries": {
+            "tok-v1-no-ts": {
+              "completed": {
+                "jobId": 10,
+                "executionNonce": "nonce-v1",
+                "deletedIds": ["OLD1/L0/001"],
+                "skippedIds": []
+              }
+            },
+            "tok-v2-sec-only": {
+              "completed": {
+                "jobId": 11,
+                "executionNonce": "nonce-v2",
+                "executedAt": 1735430350,
+                "deletedIds": ["OLD2/L0/001"],
+                "skippedIds": []
+              }
+            },
+            "tok-inflight": {
+              "inProgress": {}
+            },
+            "tok-v3-valid": {
+              "completed": {
+                "jobId": 12,
+                "executionNonce": "nonce-v3",
+                "executedAtMs": 1735430350800,
+                "deletedIds": ["NEW3/L0/001"],
+                "skippedIds": ["KEEP3/L0/001"]
+              }
+            }
+          }
+        }
+        """
+        try Data(legacyMixedJson.utf8).write(to: upgradeLedgerURL)
+        let upgradedRouter = BridgeRouter(
+            deviceId: "mac-m5",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            grantVerifier: verifier,
+            ledgerURL: upgradeLedgerURL,
+            clockMs: { [nowSec] in nowSec * 1000 + 800 }
+        )
+        #expect(upgradedRouter.hasExclusiveLedgerLock == true)
+
+        for legacyTok in ["tok-v1-no-ts", "tok-v2-sec-only", "tok-inflight"] {
+            let stRes = await upgradedRouter.handle(
+                HTTPRequestData(
+                    method: "GET",
+                    path: "/delete-jobs/status/\(legacyTok)",
+                    query: [:],
+                    headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                    body: Data()
+                )
+            )
+            let stJson = try JSONSerialization.jsonObject(with: stRes.body) as? [String: Any]
+            #expect(stJson?["status"] as? String == "interrupted")
+        }
+
+        let validV3Res = await upgradedRouter.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/delete-jobs/status/tok-v3-valid",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        let validV3Json = try JSONSerialization.jsonObject(with: validV3Res.body) as? [String: Any]
+        #expect(validV3Json?["status"] as? String == "completed")
+        #expect((validV3Json?["executedAtMs"] as? NSNumber)?.int64Value == 1_735_430_350_800)
+        #expect(validV3Json?["deletedIds"] as? [String] == ["NEW3/L0/001"])
+        #expect((validV3Json?["completionProof"] as? String)?.isEmpty == false)
+
+        let rewrittenData = try Data(contentsOf: upgradeLedgerURL)
+        let rewrittenObj = try JSONSerialization.jsonObject(with: rewrittenData) as? [String: Any]
+        #expect((rewrittenObj?["schemaVersion"] as? Int) == 2)
     }
 
     @Test("ImageTranscoder applies EXIF orientation=6 (90deg CW) when transcoding to upright JPEG")

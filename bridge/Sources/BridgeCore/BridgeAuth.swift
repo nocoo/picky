@@ -119,6 +119,144 @@ public enum BridgeAuth {
         )
         return constantTimeEqual(signature, expected)
     }
+
+    public static func sha256Base64Url(_ text: String) -> String {
+        base64UrlEncode(Data(SHA256.hash(data: Data(text.utf8))))
+    }
+
+    public static func signDeleteGrant(
+        deviceId: String,
+        jobId: Int,
+        executionToken: String,
+        localIds: [String],
+        protectedIds: [String],
+        exp: Int64,
+        secret: String
+    ) -> String {
+        let localHash = sha256Base64Url(
+            localIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let protectedHash = sha256Base64Url(
+            protectedIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let canonical = "delete-grant-v3|\(deviceId)|\(jobId)|\(executionToken)|\(localHash)|\(protectedHash)|\(exp)"
+        return hmacSha256Base64Url(message: canonical, secret: secret)
+    }
+
+    public static func verifyDeleteGrant(
+        deviceId: String,
+        jobId: Int,
+        executionToken: String,
+        localIds: [String],
+        protectedIds: [String],
+        exp: Int64,
+        signature: String,
+        secret: String,
+        nowSec: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        guard !deviceId.isEmpty, jobId > 0, !executionToken.isEmpty, !signature.isEmpty, exp > nowSec else {
+            return false
+        }
+        let expected = signDeleteGrant(
+            deviceId: deviceId,
+            jobId: jobId,
+            executionToken: executionToken,
+            localIds: localIds,
+            protectedIds: protectedIds,
+            exp: exp,
+            secret: secret
+        )
+        return constantTimeEqual(signature, expected)
+    }
+
+    public static func signCompletionProof(
+        deviceId: String,
+        jobId: Int,
+        executionToken: String,
+        executionNonce: String,
+        status: String,
+        executedAtMs: Int64,
+        deletedIds: [String],
+        skippedIds: [String],
+        secret: String
+    ) -> String {
+        let deletedHash = sha256Base64Url(
+            deletedIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let skippedHash = sha256Base64Url(
+            skippedIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let canonical = "completion-proof-v3|\(deviceId)|\(jobId)|\(executionToken)|\(executionNonce)|\(status)|\(executedAtMs)|\(deletedHash)|\(skippedHash)"
+        return hmacSha256Base64Url(message: canonical, secret: secret)
+    }
+
+    public static func signReconcileProof(
+        deviceId: String,
+        jobId: Int,
+        executionNonce: String,
+        reconcileToken: String,
+        libraryId: String,
+        checkedAtMs: Int64,
+        confirmedDeletedIds: [String],
+        remainingIds: [String],
+        verifiedSentinelIds: [String] = [],
+        exp: Int64,
+        secret: String
+    ) -> String {
+        let deletedHash = sha256Base64Url(
+            confirmedDeletedIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let remainingHash = sha256Base64Url(
+            remainingIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let sentinelHash = sha256Base64Url(
+            verifiedSentinelIds.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined(separator: "\n")
+        )
+        let canonical = "reconcile-proof-v3|\(deviceId)|\(jobId)|\(executionNonce)|\(reconcileToken)|\(libraryId)|\(checkedAtMs)|\(exp)|\(deletedHash)|\(remainingHash)|\(sentinelHash)"
+        return hmacSha256Base64Url(message: canonical, secret: secret)
+    }
+
+    public static func verifyReconcileProof(
+        deviceId: String,
+        jobId: Int,
+        executionNonce: String,
+        reconcileToken: String,
+        libraryId: String,
+        checkedAtMs: Int64,
+        confirmedDeletedIds: [String],
+        remainingIds: [String],
+        verifiedSentinelIds: [String] = [],
+        exp: Int64,
+        signature: String,
+        secret: String,
+        nowSec: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        guard !deviceId.isEmpty,
+              jobId > 0,
+              !executionNonce.isEmpty,
+              !reconcileToken.isEmpty,
+              !libraryId.isEmpty,
+              checkedAtMs > 0,
+              !signature.isEmpty,
+              exp > nowSec
+        else {
+            return false
+        }
+        let expected = signReconcileProof(
+            deviceId: deviceId,
+            jobId: jobId,
+            executionNonce: executionNonce,
+            reconcileToken: reconcileToken,
+            libraryId: libraryId,
+            checkedAtMs: checkedAtMs,
+            confirmedDeletedIds: confirmedDeletedIds,
+            remainingIds: remainingIds,
+            verifiedSentinelIds: verifiedSentinelIds,
+            exp: exp,
+            secret: secret
+        )
+        return constantTimeEqual(signature, expected)
+    }
 }
 
 public struct CloudRegistrationConfig: Sendable, Equatable {
@@ -127,6 +265,7 @@ public struct CloudRegistrationConfig: Sendable, Equatable {
     public let bridgeUrl: String
     public let deviceId: String
     public let bridgeSecret: String
+    public let libraryId: String?
     public let cfAccessClientId: String?
     public let cfAccessClientSecret: String?
 
@@ -136,6 +275,7 @@ public struct CloudRegistrationConfig: Sendable, Equatable {
         bridgeUrl: String,
         deviceId: String,
         bridgeSecret: String,
+        libraryId: String? = nil,
         cfAccessClientId: String? = nil,
         cfAccessClientSecret: String? = nil
     ) {
@@ -144,6 +284,7 @@ public struct CloudRegistrationConfig: Sendable, Equatable {
         self.bridgeUrl = bridgeUrl
         self.deviceId = deviceId
         self.bridgeSecret = bridgeSecret
+        self.libraryId = libraryId
         self.cfAccessClientId = cfAccessClientId
         self.cfAccessClientSecret = cfAccessClientSecret
     }
@@ -188,11 +329,14 @@ public enum CloudRegistrar {
             req.setValue(cid, forHTTPHeaderField: "CF-Access-Client-Id")
             req.setValue(csec, forHTTPHeaderField: "CF-Access-Client-Secret")
         }
-        let payload: [String: String] = [
+        var payload: [String: String] = [
             "device_id": config.deviceId,
             "bridge_url": config.bridgeUrl,
             "bridge_secret": config.bridgeSecret,
         ]
+        if let libraryId = config.libraryId, !libraryId.isEmpty {
+            payload["library_id"] = libraryId
+        }
         req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         return req
     }
