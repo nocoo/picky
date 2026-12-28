@@ -119,41 +119,116 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             return try await fetchOriginalResource(asset: asset, allowNetwork: allowNetwork)
         }
 
-        let maxEdge = size.maxEdgePixels ?? 1024
+        let maxEdge = Int(size.maxEdgePixels ?? 1024)
+        let quality: CGFloat = size == .px512 ? 0.78 : 0.86
+
+        // Primary path: request raw image data directly (zero AppKit NSImage/NSApp dependency)
+        // and downsample with EXIF orientation applied via ImageIO inside bounded concurrency.
+        if let rawData = try await requestLocalImageData(asset: asset, allowNetwork: allowNetwork) {
+            await originalTranscodeGate.acquire()
+            defer {
+                Task { await originalTranscodeGate.release() }
+            }
+            let jpegData: Data? = autoreleasepool {
+                ImageTranscoder.transcodeToUprightJPEG(
+                    rawData: rawData,
+                    maxEdgePixels: maxEdge,
+                    quality: quality
+                )
+            }
+            if let jpegData {
+                return RenderedMedia(data: jpegData, contentType: "image/jpeg")
+            }
+            throw BridgeMediaError.transcodeFailed
+        }
+
+        // Fallback for iCloud-offloaded assets when allowNetwork == false: read local cached preview.
         let targetSize = CGSize(width: maxEdge, height: maxEdge)
         let reqOpts = PHImageRequestOptions()
-        reqOpts.isNetworkAccessAllowed = allowNetwork
-        reqOpts.deliveryMode = .highQualityFormat
+        reqOpts.isNetworkAccessAllowed = false
+        reqOpts.deliveryMode = .fastFormat
         reqOpts.resizeMode = .fast
         reqOpts.version = .current
         reqOpts.isSynchronous = false
 
-        let cgImage: CGImage = try await withCheckedThrowingContinuation { cont in
-            var resumed = false
+        let fallbackData: Data? = try await withCheckedThrowingContinuation { cont in
+            final class ResumeOnce: @unchecked Sendable {
+                private let lock = NSLock()
+                private var done = false
+                func claim() -> Bool {
+                    lock.withLock {
+                        if done { return false }
+                        done = true
+                        return true
+                    }
+                }
+            }
+            let once = ResumeOnce()
             PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: targetSize,
                 contentMode: .aspectFit,
                 options: reqOpts
             ) { image, info in
-                guard !resumed else { return }
-                let isDegraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if isDegraded { return }
-                resumed = true
-                if let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                    cont.resume(returning: cg)
-                } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true && !allowNetwork {
+                guard once.claim() else { return }
+                if let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                   let jpg = ImageTranscoder.encodeJPEG(cgImage: cg, quality: quality)
+                {
+                    cont.resume(returning: jpg)
+                } else if let image, let tiff = image.tiffRepresentation,
+                          let jpg = ImageTranscoder.transcodeToUprightJPEG(
+                              rawData: tiff,
+                              maxEdgePixels: maxEdge,
+                              quality: quality
+                          )
+                {
+                    cont.resume(returning: jpg)
+                } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true {
                     cont.resume(throwing: BridgeMediaError.inCloudRequiresNetwork)
                 } else {
-                    cont.resume(throwing: BridgeMediaError.transcodeFailed)
+                    cont.resume(returning: nil)
                 }
             }
         }
 
-        guard let jpegData = ImageTranscoder.encodeJPEG(cgImage: cgImage, quality: size == .px512 ? 0.76 : 0.85) else {
+        guard let jpegData = fallbackData else {
             throw BridgeMediaError.transcodeFailed
         }
         return RenderedMedia(data: jpegData, contentType: "image/jpeg")
+    }
+
+    private func requestLocalImageData(asset: PHAsset, allowNetwork: Bool) async throws -> Data? {
+        let reqOpts = PHImageRequestOptions()
+        reqOpts.isNetworkAccessAllowed = allowNetwork
+        reqOpts.deliveryMode = .highQualityFormat
+        reqOpts.version = .current
+        reqOpts.isSynchronous = false
+
+        return try await withCheckedThrowingContinuation { cont in
+            PHImageManager.default().requestImageDataAndOrientation(
+                for: asset,
+                options: reqOpts
+            ) { data, _, _, info in
+                if let data, !data.isEmpty {
+                    cont.resume(returning: data)
+                    return
+                }
+                if (info?[PHImageResultIsInCloudKey] as? Bool) == true && !allowNetwork {
+                    cont.resume(returning: nil)
+                    return
+                }
+                if let error = info?[PHImageErrorKey] as? NSError {
+                    let classified = Self.classifyResourceError(error, allowNetwork: allowNetwork)
+                    if classified == .inCloudRequiresNetwork && !allowNetwork {
+                        cont.resume(returning: nil)
+                        return
+                    }
+                    cont.resume(throwing: classified)
+                    return
+                }
+                cont.resume(returning: nil)
+            }
+        }
     }
 
     public func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult {
