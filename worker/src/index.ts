@@ -1,8 +1,15 @@
 import { version } from "../../package.json";
 import { authenticateBridge, authenticateMemoryApi, authenticateUser } from "./auth.ts";
 import { errorJson } from "./errors.ts";
+import { handleUpdateDaySyncPolicy } from "./routes/days-policy.ts";
+import { handleBridgeGetSyncPolicies, handleBridgeIngest } from "./routes/ingest.ts";
+import { handleBridgeMediaUpload, handleGetMedia } from "./routes/media.ts";
 import { handleBridgeRegister, handleGetSession } from "./routes/session.ts";
 import type { Env } from "./types.ts";
+
+const BRIDGE_MEDIA_PREFIX = "/api/bridge/media/";
+const USER_MEDIA_PREFIX = "/api/media/";
+const DAY_POLICY_RE = /^\/api\/days\/([^/]+)\/sync-policy$/;
 
 function methodNotAllowed(method: string, pathname: string, allow: string): Response {
   const res = errorJson("METHOD_NOT_ALLOWED", `${method} not allowed for ${pathname}`, 405);
@@ -44,7 +51,7 @@ async function handleLive(env: Env): Promise<Response> {
   );
 }
 
-async function handleFetch(request: Request, env: Env): Promise<Response> {
+async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
   const method = request.method;
@@ -60,6 +67,18 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
     if (pathname === "/api/bridge/register") {
       if (method !== "PUT") return methodNotAllowed(method, pathname, "PUT");
       return handleBridgeRegister(request, env);
+    }
+    if (pathname === "/api/bridge/sync-policies") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleBridgeGetSyncPolicies(env);
+    }
+    if (pathname === "/api/bridge/ingest") {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      return handleBridgeIngest(request, env, ctx);
+    }
+    if (pathname.startsWith(BRIDGE_MEDIA_PREFIX)) {
+      if (method !== "PUT") return methodNotAllowed(method, pathname, "PUT");
+      return handleBridgeMediaUpload(request, env, pathname.slice(BRIDGE_MEDIA_PREFIX.length));
     }
     return errorJson("NOT_FOUND", `No route: ${method} ${pathname}`, 404);
   }
@@ -80,6 +99,17 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
       return handleGetSession(auth, env);
     }
+    if (pathname.startsWith(USER_MEDIA_PREFIX)) {
+      if (method !== "GET" && method !== "HEAD") {
+        return methodNotAllowed(method, pathname, "GET, HEAD");
+      }
+      return handleGetMedia(request, env, pathname.slice(USER_MEDIA_PREFIX.length));
+    }
+    const policyMatch = DAY_POLICY_RE.exec(pathname);
+    if (policyMatch?.[1]) {
+      if (method !== "PATCH") return methodNotAllowed(method, pathname, "PATCH");
+      return handleUpdateDaySyncPolicy(request, env, decodeURIComponent(policyMatch[1]), ctx);
+    }
     return errorJson("NOT_FOUND", `No route: ${method} ${pathname}`, 404);
   }
 
@@ -89,11 +119,19 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const response = await handleFetch(request, env);
-    if (new URL(request.url).pathname.startsWith("/api/")) {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    const isApi = new URL(request.url).pathname.startsWith("/api/");
+    let response: Response;
+    try {
+      response = await handleFetch(request, env, ctx);
+    } catch {
+      response = errorJson("INTERNAL_ERROR", "Internal server error", 500);
+    }
+    if (isApi) {
       const headers = new Headers(response.headers);
-      headers.set("Cache-Control", "no-store");
+      if (!headers.has("Cache-Control")) {
+        headers.set("Cache-Control", "no-store");
+      }
       return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,

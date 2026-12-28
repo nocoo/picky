@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 
@@ -92,9 +92,14 @@ export function splitSqlStatements(sql: string): string[] {
 }
 
 export async function applyMigrations(db: D1Database): Promise<void> {
-  const migrationPath = resolve(import.meta.dir, "../migrations/0001_init.sql");
-  const sql = readFileSync(migrationPath, "utf8");
-  for (const stmt of splitSqlStatements(sql)) {
-    await db.prepare(stmt).run();
+  const migrationsDir = resolve(import.meta.dir, "../migrations");
+  const files = readdirSync(migrationsDir)
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  for (const file of files) {
+    const sql = readFileSync(resolve(migrationsDir, file), "utf8");
+    for (const stmt of splitSqlStatements(sql)) {
+      await db.prepare(stmt).run();
+    }
   }
 }
