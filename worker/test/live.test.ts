@@ -91,15 +91,22 @@ describe("Worker M0 routing and /api/live", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
-  test("returns 404 with no-store for unknown /api/* route", async () => {
-    const res = await worker.fetch(new Request("https://picky.dev.hexly.ai/api/nope"), baseEnv);
+  test("returns 404 with no-store for authenticated unknown /api/* route", async () => {
+    const res = await worker.fetch(
+      new Request("https://picky.dev.hexly.ai/api/nope", {
+        headers: { "cf-connecting-ip": "127.0.0.1" },
+      }),
+      baseEnv,
+    );
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
-  test("forwards non-API routes to ASSETS SPA fallback", async () => {
+  test("forwards authenticated non-API routes to ASSETS SPA fallback", async () => {
     const res = await worker.fetch(
-      new Request("https://picky.dev.hexly.ai/day/2026-11-28"),
+      new Request("https://picky.dev.hexly.ai/day/2026-11-28", {
+        headers: { "cf-connecting-ip": "127.0.0.1" },
+      }),
       baseEnv,
     );
     expect(res.status).toBe(200);
