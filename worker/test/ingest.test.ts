@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Miniflare } from "miniflare";
 import { buildFtsMatchQuery } from "../src/fts.ts";
-import { drainDirtyMemoryFts } from "../src/fts-index.ts";
+import { FTS_DRAIN_SLICE_SIZE, drainDirtyMemoryFts } from "../src/fts-index.ts";
 import worker from "../src/index.ts";
 import type { Env } from "../src/types.ts";
 import { applyMigrations, createTestMiniflare } from "./create-miniflare.ts";
@@ -1301,14 +1301,14 @@ describe("M3 Bridge ingest, atomic transactions, FTS5, and per-day sync-policy",
     );
     await db.batch(markAll);
 
-    // 1 pass drains 60, leaving 41 remaining explicitly reported
+    // 1 pass drains FTS_DRAIN_SLICE_SIZE (40), leaving 61 remaining explicitly reported
     const partialDrain = await drainDirtyMemoryFts(db, 1);
-    expect(partialDrain.indexed).toBe(60);
-    expect(partialDrain.remaining).toBe(41);
+    expect(partialDrain.indexed).toBe(FTS_DRAIN_SLICE_SIZE);
+    expect(partialDrain.remaining).toBe(101 - FTS_DRAIN_SLICE_SIZE);
 
-    // Follow-up pass finishes the remaining 41 to 0
+    // Follow-up pass finishes the remaining rows to 0
     const finalDrain = await drainDirtyMemoryFts(db, 5);
-    expect(finalDrain.indexed).toBe(41);
+    expect(finalDrain.indexed).toBe(101 - FTS_DRAIN_SLICE_SIZE);
     expect(finalDrain.remaining).toBe(0);
   }, 30_000);
 

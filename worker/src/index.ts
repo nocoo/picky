@@ -1,15 +1,39 @@
 import { version } from "../../package.json";
 import { authenticateBridge, authenticateMemoryApi, authenticateUser } from "./auth.ts";
 import { errorJson } from "./errors.ts";
+import {
+  handleGetDayDetail,
+  handleGetPhotoDetail,
+  handleListDays,
+  handleListPeople,
+  handleOnThisDay,
+  handlePatchPerson,
+  handleSearchAlbum,
+} from "./routes/album.ts";
 import { handleUpdateDaySyncPolicy } from "./routes/days-policy.ts";
+import { drainDirtyMemoryFts } from "./fts-index.ts";
 import { handleBridgeGetSyncPolicies, handleBridgeIngest } from "./routes/ingest.ts";
 import { handleBridgeMediaUpload, handleGetMedia } from "./routes/media.ts";
+import { handleMemoryApiRoute } from "./routes/memories-api.ts";
 import { handleBridgeRegister, handleGetSession } from "./routes/session.ts";
 import type { Env } from "./types.ts";
 
 const BRIDGE_MEDIA_PREFIX = "/api/bridge/media/";
 const USER_MEDIA_PREFIX = "/api/media/";
+const MEMORIES_V1_PREFIX = "/api/v1/memories/";
+const MEMORIES_PREVIEW_PREFIX = "/api/memories-preview/";
 const DAY_POLICY_RE = /^\/api\/days\/([^/]+)\/sync-policy$/;
+const DAY_DETAIL_RE = /^\/api\/days\/([^/]+)$/;
+const PHOTO_DETAIL_RE = /^\/api\/photos\/([^/]+)$/;
+const PERSON_DETAIL_RE = /^\/api\/people\/([^/]+)$/;
+
+function safeDecodeSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
 
 function methodNotAllowed(method: string, pathname: string, allow: string): Response {
   const res = errorJson("METHOD_NOT_ALLOWED", `${method} not allowed for ${pathname}`, 405);
@@ -76,6 +100,36 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
       if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
       return handleBridgeIngest(request, env, ctx);
     }
+    if (pathname === "/api/bridge/fts/drain") {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      let maxPasses = 20;
+      const contentType = request.headers.get("content-type") ?? "";
+      if (contentType.includes("application/json")) {
+        let rawBody: unknown;
+        try {
+          rawBody = await request.json();
+        } catch {
+          return errorJson("BAD_REQUEST", "Invalid JSON payload", 400);
+        }
+        if (typeof rawBody === "object" && rawBody !== null && "max_passes" in rawBody) {
+          const val = (rawBody as { max_passes?: unknown }).max_passes;
+          if (typeof val !== "number" || !Number.isInteger(val) || val < 1 || val > 50) {
+            return errorJson(
+              "VALIDATION_ERROR",
+              "max_passes must be an integer between 1 and 50",
+              400,
+            );
+          }
+          maxPasses = val;
+        }
+      }
+      const fts = await drainDirtyMemoryFts(env.DB, maxPasses);
+      return Response.json({
+        indexed: fts.indexed,
+        remaining: fts.remaining,
+        done: fts.remaining === 0,
+      });
+    }
     if (pathname.startsWith(BRIDGE_MEDIA_PREFIX)) {
       if (method !== "PUT") return methodNotAllowed(method, pathname, "PUT");
       return handleBridgeMediaUpload(request, env, pathname.slice(BRIDGE_MEDIA_PREFIX.length));
@@ -83,13 +137,10 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
     return errorJson("NOT_FOUND", `No route: ${method} ${pathname}`, 404);
   }
 
-  if (pathname.startsWith("/api/v1/memories/")) {
+  if (pathname.startsWith(MEMORIES_V1_PREFIX)) {
     const denied = await authenticateMemoryApi(request, env);
     if (denied) return denied;
-    if (pathname === "/api/v1/memories/ping") {
-      return Response.json({ status: "ok", api: "day-memory-v1" });
-    }
-    return errorJson("NOT_FOUND", `No route: ${method} ${pathname}`, 404);
+    return handleMemoryApiRoute(request, env, pathname.slice(MEMORIES_V1_PREFIX.length));
   }
 
   if (pathname.startsWith("/api/")) {
@@ -105,10 +156,55 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
       }
       return handleGetMedia(request, env, pathname.slice(USER_MEDIA_PREFIX.length));
     }
+    if (pathname.startsWith(MEMORIES_PREVIEW_PREFIX)) {
+      if (method !== "GET" && method !== "HEAD") {
+        return methodNotAllowed(method, pathname, "GET, HEAD");
+      }
+      return handleMemoryApiRoute(request, env, pathname.slice(MEMORIES_PREVIEW_PREFIX.length));
+    }
+    if (pathname === "/api/days") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleListDays(request, env);
+    }
+    if (pathname === "/api/on-this-day") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleOnThisDay(request, env);
+    }
+    if (pathname === "/api/search") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleSearchAlbum(request, env);
+    }
+    if (pathname === "/api/people") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleListPeople(env);
+    }
+    const personMatch = PERSON_DETAIL_RE.exec(pathname);
+    if (personMatch?.[1]) {
+      if (method !== "PATCH") return methodNotAllowed(method, pathname, "PATCH");
+      const id = safeDecodeSegment(personMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed person ID", 400);
+      return handlePatchPerson(request, env, id, ctx);
+    }
+    const photoMatch = PHOTO_DETAIL_RE.exec(pathname);
+    if (photoMatch?.[1]) {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      const id = safeDecodeSegment(photoMatch[1]);
+      if (id === null) return errorJson("BAD_REQUEST", "Malformed photo ID", 400);
+      return handleGetPhotoDetail(env, id);
+    }
     const policyMatch = DAY_POLICY_RE.exec(pathname);
     if (policyMatch?.[1]) {
       if (method !== "PATCH") return methodNotAllowed(method, pathname, "PATCH");
-      return handleUpdateDaySyncPolicy(request, env, decodeURIComponent(policyMatch[1]), ctx);
+      const day = safeDecodeSegment(policyMatch[1]);
+      if (day === null) return errorJson("BAD_REQUEST", "Malformed day key", 400);
+      return handleUpdateDaySyncPolicy(request, env, day, ctx);
+    }
+    const dayMatch = DAY_DETAIL_RE.exec(pathname);
+    if (dayMatch?.[1]) {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      const day = safeDecodeSegment(dayMatch[1]);
+      if (day === null) return errorJson("BAD_REQUEST", "Malformed day key", 400);
+      return handleGetDayDetail(env, day);
     }
     return errorJson("NOT_FOUND", `No route: ${method} ${pathname}`, 404);
   }

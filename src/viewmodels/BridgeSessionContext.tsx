@@ -1,0 +1,582 @@
+import {
+  type ReactNode,
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { BridgeHealthInfo, SessionInfo } from "../models/album.ts";
+import type { BridgeImageSize } from "../models/media-router.ts";
+import { apiFetch } from "./api-client.ts";
+
+interface SignedCacheEntry {
+  readonly path: string;
+  readonly exp: number;
+}
+
+interface PendingSignKey {
+  readonly localId: string;
+  readonly size: BridgeImageSize;
+  readonly allowNetwork: boolean;
+}
+
+export interface BridgeSessionState {
+  readonly session: SessionInfo | null;
+  readonly sessionLoading: boolean;
+  readonly sessionError: string | null;
+  readonly sessionGeneration: number;
+  readonly bridgeOnline: boolean;
+  readonly bridgeProbing: boolean;
+  readonly bridgeHealth: BridgeHealthInfo | null;
+  readonly forceOfflinePreview: boolean;
+  readonly setForceOfflinePreview: (next: boolean) => void;
+  readonly refreshBridgeStatus: () => Promise<void>;
+  readonly getSignedBridgePath: (
+    localId: string,
+    size: BridgeImageSize,
+    allowNetwork?: boolean,
+  ) => string | null;
+  readonly requestSignedBridgePath: (
+    localId: string,
+    size: BridgeImageSize,
+    allowNetwork?: boolean,
+  ) => void;
+  readonly invalidateSignedBridgePath: (
+    localId: string,
+    size: BridgeImageSize,
+    allowNetwork?: boolean,
+  ) => void;
+  readonly reportBridgeMediaFailure: () => void;
+}
+
+const BridgeSessionContext = createContext<BridgeSessionState | null>(null);
+
+const OFFLINE_STORAGE_KEY = "picky:force-offline-preview";
+const SIGN_SAFETY_MARGIN_SEC = 30;
+const SIGN_BATCH_MAX = 100;
+const HEALTH_PROBE_TIMEOUT_MS = 800;
+const SIGN_REQUEST_TIMEOUT_MS = 5000;
+
+function makeCacheKey(localId: string, size: BridgeImageSize, allowNetwork: boolean): string {
+  return `${localId}\0${size}\0${allowNetwork ? "1" : "0"}`;
+}
+
+function readStoredForceOffline(): boolean {
+  try {
+    return (
+      typeof window !== "undefined" && window.sessionStorage.getItem(OFFLINE_STORAGE_KEY) === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function BridgeSessionProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [sessionGeneration, setSessionGeneration] = useState(0);
+  const [bridgeOnline, setBridgeOnline] = useState(false);
+  const [bridgeProbing, setBridgeProbing] = useState(false);
+  const [bridgeHealth, setBridgeHealth] = useState<BridgeHealthInfo | null>(null);
+  const [forceOfflinePreview, setForceOfflinePreviewState] =
+    useState<boolean>(readStoredForceOffline);
+  const [cacheVersion, setCacheVersion] = useState(0);
+
+  const signedCacheRef = useRef<Map<string, SignedCacheEntry>>(new Map());
+  const pendingQueueRef = useRef<Map<string, PendingSignKey>>(new Map());
+  // Tracks in-flight keys mapped to the generation that owns them so stale `finally` never clears newer entries.
+  const inFlightGenRef = useRef<Map<string, number>>(new Map());
+  const activeAbortsRef = useRef<Set<AbortController>>(new Set());
+  const healthProbeSeqRef = useRef(0);
+  const healthAbortRef = useRef<AbortController | null>(null);
+  const signingLoopActiveRef = useRef(false);
+  // Persists across signing loop invocations so >100 queued photos under persistent 401 never loop infinitely.
+  const authRetryExhaustedRef = useRef(false);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshPromiseRef = useRef<Promise<boolean> | null>(null);
+  const generationRef = useRef(0);
+  const sessionRef = useRef<SessionInfo | null>(null);
+  const bridgeOnlineRef = useRef(false);
+  const forceOfflineRef = useRef(forceOfflinePreview);
+  const mountedRef = useRef(true);
+
+  sessionRef.current = session;
+  bridgeOnlineRef.current = bridgeOnline;
+  forceOfflineRef.current = forceOfflinePreview;
+
+  const invalidateHealthProbes = useCallback(() => {
+    healthProbeSeqRef.current += 1;
+    healthAbortRef.current?.abort();
+    healthAbortRef.current = null;
+    if (mountedRef.current) {
+      setBridgeProbing(false);
+    }
+  }, []);
+
+  const cancelPendingSigning = useCallback(
+    (clearCache: boolean) => {
+      generationRef.current += 1;
+      invalidateHealthProbes();
+      if (mountedRef.current) {
+        setSessionGeneration(generationRef.current);
+      }
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      for (const ctrl of activeAbortsRef.current) {
+        ctrl.abort();
+      }
+      activeAbortsRef.current.clear();
+      pendingQueueRef.current.clear();
+      inFlightGenRef.current.clear();
+      if (clearCache) {
+        signedCacheRef.current.clear();
+      }
+    },
+    [invalidateHealthProbes],
+  );
+
+  const setForceOfflinePreview = useCallback(
+    (next: boolean) => {
+      setForceOfflinePreviewState(next);
+      forceOfflineRef.current = next;
+      cancelPendingSigning(false);
+      try {
+        window.sessionStorage.setItem(OFFLINE_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+    },
+    [cancelPendingSigning],
+  );
+
+  const probeBridgeHealth = useCallback(async (bridgeUrl: string): Promise<boolean> => {
+    healthAbortRef.current?.abort();
+    const controller = new AbortController();
+    healthAbortRef.current = controller;
+    const probeSeq = healthProbeSeqRef.current + 1;
+    healthProbeSeqRef.current = probeSeq;
+    const probeGen = generationRef.current;
+
+    setBridgeProbing(true);
+    const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
+    const isCurrentProbe = () =>
+      mountedRef.current &&
+      healthProbeSeqRef.current === probeSeq &&
+      generationRef.current === probeGen;
+
+    try {
+      const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/health`, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!isCurrentProbe()) return false;
+      if (!res.ok) {
+        setBridgeOnline(false);
+        bridgeOnlineRef.current = false;
+        setBridgeHealth(null);
+        return false;
+      }
+      const data = (await res.json()) as Partial<BridgeHealthInfo>;
+      if (!isCurrentProbe()) return false;
+      const ok = data.online === true;
+      setBridgeOnline(ok);
+      bridgeOnlineRef.current = ok;
+      setBridgeHealth(
+        ok
+          ? {
+              online: true,
+              version: typeof data.version === "string" ? data.version : "unknown",
+              deviceId: typeof data.deviceId === "string" ? data.deviceId : "",
+              photosAuthorized: data.photosAuthorized === true,
+              authorizationStatus:
+                typeof data.authorizationStatus === "string" ? data.authorizationStatus : "unknown",
+              assetCount: typeof data.assetCount === "number" ? data.assetCount : 0,
+            }
+          : null,
+      );
+      return ok;
+    } catch {
+      if (isCurrentProbe()) {
+        setBridgeOnline(false);
+        bridgeOnlineRef.current = false;
+        setBridgeHealth(null);
+      }
+      return false;
+    } finally {
+      clearTimeout(timer);
+      if (healthAbortRef.current === controller) {
+        healthAbortRef.current = null;
+      }
+      if (mountedRef.current && healthProbeSeqRef.current === probeSeq) {
+        setBridgeProbing(false);
+      }
+    }
+  }, []);
+
+  const loadSessionAndProbe = useCallback(async (): Promise<boolean> => {
+    if (refreshPromiseRef.current) {
+      return refreshPromiseRef.current;
+    }
+    const task = (async () => {
+      setSessionLoading(true);
+      setSessionError(null);
+      cancelPendingSigning(true);
+      try {
+        const data = await apiFetch<SessionInfo>("/api/session");
+        if (!mountedRef.current) return false;
+        setSession(data);
+        sessionRef.current = data;
+        if (data.bridge.registered && data.bridge.available && data.bridge.bridgeUrl) {
+          return await probeBridgeHealth(data.bridge.bridgeUrl);
+        }
+        setBridgeOnline(false);
+        bridgeOnlineRef.current = false;
+        setBridgeHealth(null);
+        return false;
+      } catch (err) {
+        if (!mountedRef.current) return false;
+        setSessionError(err instanceof Error ? err.message : "无法获取会话信息");
+        setBridgeOnline(false);
+        bridgeOnlineRef.current = false;
+        setBridgeHealth(null);
+        return false;
+      } finally {
+        refreshPromiseRef.current = null;
+        if (mountedRef.current) {
+          setSessionLoading(false);
+        }
+      }
+    })();
+    refreshPromiseRef.current = task;
+    return task;
+  }, [cancelPendingSigning, probeBridgeHealth]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const activeAborts = activeAbortsRef.current;
+    void loadSessionAndProbe();
+    return () => {
+      mountedRef.current = false;
+      healthProbeSeqRef.current += 1;
+      healthAbortRef.current?.abort();
+      healthAbortRef.current = null;
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+      }
+      for (const ctrl of activeAborts) {
+        ctrl.abort();
+      }
+      activeAborts.clear();
+    };
+  }, [loadSessionAndProbe]);
+
+  /**
+   * Serialized queue drainer: only one `/media/sign` batch runs at a time, eliminating concurrent
+   * controller clobbering on simulated offline and ensuring 401 session refresh cleanly retries
+   * EVERY failed and pending item at most once.
+   */
+  const runSigningLoop = useCallback(async () => {
+    if (signingLoopActiveRef.current) return;
+    signingLoopActiveRef.current = true;
+
+    try {
+      while (pendingQueueRef.current.size > 0 && mountedRef.current) {
+        if (forceOfflineRef.current || !bridgeOnlineRef.current) {
+          pendingQueueRef.current.clear();
+          break;
+        }
+        if (refreshPromiseRef.current) {
+          const online = await refreshPromiseRef.current;
+          if (!online || forceOfflineRef.current || !mountedRef.current) break;
+        }
+
+        const currentSession = sessionRef.current;
+        const bridgeUrl = currentSession?.bridge.bridgeUrl;
+        const token = currentSession?.bridge.sessionToken;
+        if (!bridgeUrl || !token) {
+          pendingQueueRef.current.clear();
+          break;
+        }
+
+        const allQueued = Array.from(pendingQueueRef.current.entries());
+        const chunk = allQueued.slice(0, SIGN_BATCH_MAX);
+        for (const [k] of chunk) {
+          pendingQueueRef.current.delete(k);
+        }
+        if (chunk.length === 0) break;
+
+        const batchGen = generationRef.current;
+        for (const [k] of chunk) {
+          inFlightGenRef.current.set(k, batchGen);
+        }
+
+        const reqAbort = new AbortController();
+        activeAbortsRef.current.add(reqAbort);
+        const timeoutId = setTimeout(() => reqAbort.abort(), SIGN_REQUEST_TIMEOUT_MS);
+
+        try {
+          const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/media/sign`, {
+            method: "POST",
+            signal: reqAbort.signal,
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              items: chunk.map(([, item]) => ({
+                localId: item.localId,
+                size: item.size,
+                allowNetwork: item.allowNetwork,
+              })),
+            }),
+          });
+
+          if (
+            batchGen !== generationRef.current ||
+            forceOfflineRef.current ||
+            !mountedRef.current
+          ) {
+            continue;
+          }
+
+          if (res.status === 401) {
+            if (!authRetryExhaustedRef.current) {
+              authRetryExhaustedRef.current = true;
+              // Snapshot both the failed chunk AND anything else waiting in the queue before
+              // loadSessionAndProbe clears pendingQueueRef, then re-enqueue them after refresh.
+              const retryItems = new Map<string, PendingSignKey>(chunk);
+              for (const [k, item] of pendingQueueRef.current.entries()) {
+                retryItems.set(k, item);
+              }
+              const refreshedOnline = await loadSessionAndProbe();
+              if (refreshedOnline && !forceOfflineRef.current && mountedRef.current) {
+                for (const [k, item] of retryItems.entries()) {
+                  if (!pendingQueueRef.current.has(k)) {
+                    pendingQueueRef.current.set(k, item);
+                  }
+                }
+                continue;
+              }
+            } else {
+              // Refreshed session STILL failed with 401: invalidate any older health probes, halt
+              // signing queue, and degrade cleanly to R2 until user explicitly re-probes.
+              invalidateHealthProbes();
+              pendingQueueRef.current.clear();
+              inFlightGenRef.current.clear();
+              if (mountedRef.current) {
+                setBridgeOnline(false);
+                bridgeOnlineRef.current = false;
+                setBridgeHealth(null);
+              }
+            }
+            break;
+          }
+
+          if (!res.ok) {
+            continue;
+          }
+
+          const json = (await res.json()) as {
+            exp?: number;
+            items?: Array<{
+              localId: string;
+              size: BridgeImageSize;
+              allowNetwork?: boolean;
+              exp?: number;
+              path: string;
+            }>;
+          };
+
+          if (
+            batchGen !== generationRef.current ||
+            forceOfflineRef.current ||
+            !mountedRef.current
+          ) {
+            continue;
+          }
+
+          let added = 0;
+          for (const signed of json.items ?? []) {
+            const key = makeCacheKey(signed.localId, signed.size, signed.allowNetwork === true);
+            signedCacheRef.current.set(key, {
+              path: signed.path,
+              exp: signed.exp ?? json.exp ?? Math.floor(Date.now() / 1000) + 300,
+            });
+            added += 1;
+          }
+          if (added > 0 && mountedRef.current) {
+            setCacheVersion((v) => v + 1);
+          }
+          authRetryExhaustedRef.current = false;
+        } catch {
+          if (
+            batchGen === generationRef.current &&
+            !forceOfflineRef.current &&
+            mountedRef.current
+          ) {
+            invalidateHealthProbes();
+            setBridgeOnline(false);
+            bridgeOnlineRef.current = false;
+            setBridgeHealth(null);
+            pendingQueueRef.current.clear();
+          }
+          break;
+        } finally {
+          clearTimeout(timeoutId);
+          activeAbortsRef.current.delete(reqAbort);
+          for (const [k] of chunk) {
+            if (inFlightGenRef.current.get(k) === batchGen) {
+              inFlightGenRef.current.delete(k);
+            }
+          }
+        }
+      }
+    } finally {
+      signingLoopActiveRef.current = false;
+      if (
+        pendingQueueRef.current.size > 0 &&
+        bridgeOnlineRef.current &&
+        !forceOfflineRef.current &&
+        mountedRef.current &&
+        flushTimerRef.current === null
+      ) {
+        flushTimerRef.current = setTimeout(() => {
+          flushTimerRef.current = null;
+          void runSigningLoop();
+        }, 0);
+      }
+    }
+  }, [invalidateHealthProbes, loadSessionAndProbe]);
+
+  const scheduleSignKey = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork: boolean) => {
+      if (
+        forceOfflineRef.current ||
+        !bridgeOnlineRef.current ||
+        !sessionRef.current?.bridge.bridgeUrl
+      ) {
+        return;
+      }
+      const key = makeCacheKey(localId, size, allowNetwork);
+      if (
+        inFlightGenRef.current.get(key) === generationRef.current ||
+        pendingQueueRef.current.has(key)
+      ) {
+        return;
+      }
+      pendingQueueRef.current.set(key, { localId, size, allowNetwork });
+      if (!signingLoopActiveRef.current && flushTimerRef.current === null) {
+        flushTimerRef.current = setTimeout(() => {
+          flushTimerRef.current = null;
+          void runSigningLoop();
+        }, 20);
+      }
+    },
+    [runSigningLoop],
+  );
+
+  const getSignedBridgePath = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork = false): string | null => {
+      void cacheVersion;
+      if (forceOfflineRef.current) return null;
+      const key = makeCacheKey(localId, size, allowNetwork);
+      const entry = signedCacheRef.current.get(key);
+      if (!entry) return null;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (nowSec >= entry.exp - SIGN_SAFETY_MARGIN_SEC) {
+        signedCacheRef.current.delete(key);
+        return null;
+      }
+      return entry.path;
+    },
+    [cacheVersion],
+  );
+
+  const requestSignedBridgePath = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork = false) => {
+      const key = makeCacheKey(localId, size, allowNetwork);
+      const existing = signedCacheRef.current.get(key);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (existing && nowSec < existing.exp - SIGN_SAFETY_MARGIN_SEC) return;
+      scheduleSignKey(localId, size, allowNetwork);
+    },
+    [scheduleSignKey],
+  );
+
+  const invalidateSignedBridgePath = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork = false) => {
+      const key = makeCacheKey(localId, size, allowNetwork);
+      signedCacheRef.current.delete(key);
+      scheduleSignKey(localId, size, allowNetwork);
+    },
+    [scheduleSignKey],
+  );
+
+  const reportBridgeMediaFailure = useCallback(() => {
+    const bridgeUrl = sessionRef.current?.bridge.bridgeUrl;
+    if (
+      bridgeUrl &&
+      bridgeOnlineRef.current &&
+      !forceOfflineRef.current &&
+      !authRetryExhaustedRef.current
+    ) {
+      void probeBridgeHealth(bridgeUrl);
+    }
+  }, [probeBridgeHealth]);
+
+  const refreshBridgeStatus = useCallback(async () => {
+    authRetryExhaustedRef.current = false;
+    await loadSessionAndProbe();
+  }, [loadSessionAndProbe]);
+
+  const value = useMemo<BridgeSessionState>(
+    () => ({
+      session,
+      sessionLoading,
+      sessionError,
+      sessionGeneration,
+      bridgeOnline,
+      bridgeProbing,
+      bridgeHealth,
+      forceOfflinePreview,
+      setForceOfflinePreview,
+      refreshBridgeStatus,
+      getSignedBridgePath,
+      requestSignedBridgePath,
+      invalidateSignedBridgePath,
+      reportBridgeMediaFailure,
+    }),
+    [
+      session,
+      sessionLoading,
+      sessionError,
+      sessionGeneration,
+      bridgeOnline,
+      bridgeProbing,
+      bridgeHealth,
+      forceOfflinePreview,
+      setForceOfflinePreview,
+      refreshBridgeStatus,
+      getSignedBridgePath,
+      requestSignedBridgePath,
+      invalidateSignedBridgePath,
+      reportBridgeMediaFailure,
+    ],
+  );
+
+  return <BridgeSessionContext.Provider value={value}>{children}</BridgeSessionContext.Provider>;
+}
+
+export function useBridgeSession(): BridgeSessionState {
+  const ctx = useContext(BridgeSessionContext);
+  if (!ctx) {
+    throw new Error("useBridgeSession must be used inside BridgeSessionProvider");
+  }
+  return ctx;
+}

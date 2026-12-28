@@ -151,7 +151,7 @@ CREATE TABLE people (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     role_hint          TEXT,                    -- 模型/聚类识别语义角色（如 child / mother / grandparent）
     display_name       TEXT,                    -- 界面与故事展示的真实昵称（NULL 表示待命名簇）
-    external_alias     TEXT,                    -- 对外分享或 API 可选脱敏代称（为空时回退 display_name）
+    external_alias     TEXT,                    -- 对外分享或 API 可选脱敏代称（external 模式严格按 external_alias -> role_hint -> 未命名回退，永不泄露 display_name）
     relationship       TEXT,                    -- 如 家人 / 朋友
     cover_face_id      INTEGER,
     photo_count        INTEGER NOT NULL DEFAULT 0,

@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Miniflare } from "miniflare";
+import worker from "../src/index.ts";
 import { buildFtsMatchQuery, tokenizeForFts } from "../src/fts.ts";
+import type { Env } from "../src/types.ts";
 import { applyMigrations, createTestMiniflare, splitSqlStatements } from "./create-miniflare.ts";
 
 describe("D1 0001_init.sql schema, constraints, indexes, and CJK FTS5", () => {
@@ -32,6 +36,7 @@ describe("D1 0001_init.sql schema, constraints, indexes, and CJK FTS5", () => {
       "fts_dirty_photos",
       "geo_cache",
       "memory_fts",
+      "memory_fts_external",
       "people",
       "photo_ai_analysis",
       "photo_faces",
@@ -243,6 +248,171 @@ describe("D1 0001_init.sql schema, constraints, indexes, and CJK FTS5", () => {
       "idx_shared_album_photos_photo",
     ]) {
       expect(names).toContain(idx);
+    }
+  });
+
+  test("0002 -> 0003 upgrade backfills existing photos into memory_fts_external via /api/bridge/fts/drain and self-heals external search without leaking display_name", async () => {
+    const upgradeMf = createTestMiniflare();
+    try {
+      const upgradeDb = (await upgradeMf.getD1Database("DB")) as unknown as D1Database;
+      const upgradeMedia = (await upgradeMf.getR2Bucket("MEDIA")) as unknown as R2Bucket;
+      const migDir = resolve(import.meta.dir, "../migrations");
+
+      // Apply only 0001 and 0002 (simulating pre-M4 production DB)
+      for (const file of ["0001_init.sql", "0002_sync_outbox.sql"]) {
+        const sql = readFileSync(resolve(migDir, file), "utf8");
+        for (const stmt of splitSqlStatements(sql)) {
+          await upgradeDb.prepare(stmt).run();
+        }
+      }
+
+      // Seed an existing pre-0003 photo, day, and person with private display_name
+      const now = 1735344000;
+      await upgradeDb.batch([
+        upgradeDb
+          .prepare(
+            "INSERT INTO people (id, role_hint, display_name, external_alias, created_at) VALUES (1, '孩子', '绝密小名', '小朋友', ?)",
+          )
+          .bind(now),
+        upgradeDb.prepare(
+          "INSERT INTO days (day_key, month_day, photo_count, place_summary, story_title) VALUES ('2026-10-01', '10-01', 1, '杭州西湖', '和 {{p:1}} 游杭州')",
+        ),
+        upgradeDb
+          .prepare(
+            `INSERT INTO photos (local_id, asset_hash, filename, creation_ts, day_key, month_day, pixel_width, pixel_height, place_label, synced_at)
+             VALUES ('OLD/L0/001', 'hash-old-1', 'IMG_OLD.HEIC', ?, '2026-10-01', '10-01', 4032, 3024, '杭州西湖', ?)`,
+          )
+          .bind(now, now),
+        upgradeDb
+          .prepare(
+            `INSERT INTO photo_ai_analysis (photo_id, triage_model, triage_prompt_ver, effective_category, category_probs_json, blur_prob, qual_score, triage_at, caption_zh)
+             VALUES ('OLD/L0/001', 'gemini-decision-2', 'v3', 'scenery', '{}', 0.01, 3.0, ?, '{{p:1}} 在杭州湖边')`,
+          )
+          .bind(now),
+      ]);
+
+      // Apply 0003_external_fts.sql upgrade migration
+      const sql0003 = readFileSync(resolve(migDir, "0003_external_fts.sql"), "utf8");
+      for (const stmt of splitSqlStatements(sql0003)) {
+        await upgradeDb.prepare(stmt).run();
+      }
+
+      const env: Env = {
+        ENVIRONMENT: "test",
+        CF_ACCESS_TEAM_DOMAIN: "nocoo",
+        CF_ACCESS_AUD: "test-aud",
+        LOCAL_USER_EMAIL: "test@example.test",
+        BRIDGE_KEY: "test-bridge-key",
+        MEMORY_API_KEY: "test-memory-api-key",
+        BRIDGE_SECRET_ENC_KEY: "0123456789abcdef0123456789abcdef",
+        DB: upgradeDb,
+        MEDIA: upgradeMedia,
+        ASSETS: {
+          fetch: () => Promise.resolve(new Response("spa", { status: 200 })),
+        } as unknown as Fetcher,
+      };
+
+      // BEFORE backfill: GET and HEAD on Day-Memory API MUST remain strictly read-only
+      // and leave fts_dirty_photos, memory_fts, and memory_fts_external completely untouched (R3-01)!
+      for (const method of ["GET", "HEAD"] as const) {
+        const roRes = await worker.fetch(
+          new Request(
+            `https://picky.hexly.ai/api/v1/memories/search?q=${encodeURIComponent("杭州")}`,
+            { method, headers: { authorization: "Bearer test-memory-api-key" } },
+          ),
+          env,
+        );
+        expect(roRes.status).toBe(200);
+        const dirtyAfterRo = await upgradeDb
+          .prepare("SELECT COUNT(*) AS cnt FROM fts_dirty_photos")
+          .first<{ cnt: number }>();
+        const extAfterRo = await upgradeDb
+          .prepare("SELECT COUNT(*) AS cnt FROM memory_fts_external")
+          .first<{ cnt: number }>();
+        expect(dirtyAfterRo?.cnt).toBe(1);
+        expect(extAfterRo?.cnt).toBe(0);
+      }
+
+      // Explicit operator backfill endpoint drains existing rows to remaining === 0
+      const drainRes = await worker.fetch(
+        new Request("https://picky.dev.hexly.ai/api/bridge/fts/drain", {
+          method: "POST",
+          headers: {
+            "x-picky-bridge-key": "test-bridge-key",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ max_passes: 5 }),
+        }),
+        env,
+      );
+      expect(drainRes.status).toBe(200);
+      expect(await drainRes.json()).toEqual({ indexed: 1, remaining: 0, done: true });
+
+      // Concurrent write during a 1-pass short-batch drain MUST NOT falsely report done: true (R3-04)
+      await upgradeDb
+        .prepare(
+          "INSERT INTO fts_dirty_photos (photo_id, mutation_id, updated_at) VALUES ('OLD/L0/001', 'mut-a', ?)",
+        )
+        .bind(now)
+        .run();
+      let injectedConcurrent = false;
+      const racingDb = {
+        prepare: (sql: string) => upgradeDb.prepare(sql),
+        batch: async (stmts: D1PreparedStatement[]) => {
+          const out = await upgradeDb.batch(stmts);
+          if (!injectedConcurrent) {
+            injectedConcurrent = true;
+            await upgradeDb
+              .prepare(
+                "INSERT INTO fts_dirty_photos (photo_id, mutation_id, updated_at) VALUES ('OLD/L0/001', 'mut-concurrent', ?)",
+              )
+              .bind(now + 1)
+              .run();
+          }
+          return out;
+        },
+      } as unknown as D1Database;
+      const raceDrainRes = await worker.fetch(
+        new Request("https://picky.dev.hexly.ai/api/bridge/fts/drain", {
+          method: "POST",
+          headers: {
+            "x-picky-bridge-key": "test-bridge-key",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ max_passes: 1 }),
+        }),
+        { ...env, DB: racingDb },
+      );
+      expect(raceDrainRes.status).toBe(200);
+      expect(await raceDrainRes.json()).toEqual({ indexed: 1, remaining: 1, done: false });
+
+      // External search now matches existing photo by place ("杭州") and external_alias ("小朋友"),
+      // while NEVER matching private display_name ("绝密小名")!
+      const hitRes = await worker.fetch(
+        new Request(
+          `https://picky.hexly.ai/api/v1/memories/search?q=${encodeURIComponent("杭州")}`,
+          { headers: { authorization: "Bearer test-memory-api-key" } },
+        ),
+        env,
+      );
+      expect(hitRes.status).toBe(200);
+      const hitJson = (await hitRes.json()) as {
+        matches: Array<{ photoId: string; captionZh: string }>;
+      };
+      expect(hitJson.matches.map((m) => m.photoId)).toEqual(["OLD/L0/001"]);
+      expect(hitJson.matches[0]?.captionZh).toBe("小朋友 在杭州湖边");
+
+      const leakRes = await worker.fetch(
+        new Request(
+          `https://picky.hexly.ai/api/v1/memories/search?q=${encodeURIComponent("绝密小名")}`,
+          { headers: { authorization: "Bearer test-memory-api-key" } },
+        ),
+        env,
+      );
+      expect(leakRes.status).toBe(200);
+      expect(((await leakRes.json()) as { matches: unknown[] }).matches).toEqual([]);
+    } finally {
+      await upgradeMf.dispose();
     }
   });
 });

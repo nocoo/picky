@@ -7,6 +7,8 @@ export interface PersonAliasRecord {
 
 export type AliasRenderMode = "display" | "external";
 
+export type PeopleLookup = readonly PersonAliasRecord[] | ReadonlyMap<number, PersonAliasRecord>;
+
 export function resolvePersonLabel(
   person: PersonAliasRecord | undefined,
   fallbackId: number,
@@ -15,8 +17,15 @@ export function resolvePersonLabel(
   if (!person) {
     return `未命名 #${fallbackId}`;
   }
-  if (mode === "external" && person.externalAlias && person.externalAlias.trim()) {
-    return person.externalAlias.trim();
+  if (mode === "external") {
+    // Privacy boundary: external mode must NEVER fall back to private displayName.
+    if (person.externalAlias && person.externalAlias.trim()) {
+      return person.externalAlias.trim();
+    }
+    if (person.roleHint && person.roleHint.trim()) {
+      return person.roleHint.trim();
+    }
+    return `未命名 #${person.id}`;
   }
   if (person.displayName && person.displayName.trim()) {
     return person.displayName.trim();
@@ -29,12 +38,18 @@ export function resolvePersonLabel(
 
 export function renderPeoplePlaceholders(
   template: string,
-  people: readonly PersonAliasRecord[],
+  people: PeopleLookup,
   mode: AliasRenderMode = "display",
 ): string {
-  const byId = new Map<number, PersonAliasRecord>();
-  for (const person of people) {
-    byId.set(person.id, person);
+  let byId: ReadonlyMap<number, PersonAliasRecord>;
+  if (Array.isArray(people)) {
+    const map = new Map<number, PersonAliasRecord>();
+    for (const person of people) {
+      map.set(person.id, person);
+    }
+    byId = map;
+  } else {
+    byId = people as ReadonlyMap<number, PersonAliasRecord>;
   }
   return template.replace(/\{\{p:(\d+)\}\}/g, (match, rawId: string) => {
     const id = Number(rawId);

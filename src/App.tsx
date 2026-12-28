@@ -1,7 +1,7 @@
 import {
   Badge,
+  Button,
   ContentIsland,
-  LayerCard,
   LinkProvider,
   Sidebar,
   SidebarBrand,
@@ -17,17 +17,37 @@ import {
   ThemeProvider,
   ThemeToggle,
   Toaster,
+  Tooltip,
+  TooltipContent,
   TooltipProvider,
+  TooltipTrigger,
 } from "@nocoo/basalt";
 import { AppHeader, AppHeaderMenuButton } from "@nocoo/basalt/components/app-header";
 import { AppMain, AppShell, AppSkipLink } from "@nocoo/basalt/components/app-shell";
-import { PageHeader } from "@nocoo/basalt/components/page-header";
-import { Calendar, Clock, Code2, Sparkles, Trash2, Users } from "@nocoo/basalt/icons";
+import { Banner } from "@nocoo/basalt/components/banner";
+import {
+  Calendar,
+  Clock,
+  Cloud,
+  CloudOff,
+  Code2,
+  Laptop,
+  Sparkles,
+  Trash2,
+  Users,
+} from "@nocoo/basalt/icons";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from "react-router";
 import { version } from "../package.json";
 import { NAV_GROUPS, type NavIconName, findNavItem } from "./models/navigation.ts";
+import { BridgeSessionProvider, useBridgeSession } from "./viewmodels/BridgeSessionContext.tsx";
+import { ViewportProvider } from "./viewmodels/ViewportContext.tsx";
+import { DayTheaterView } from "./views/DayTheaterView.tsx";
+import { M5PendingView } from "./views/M5PendingView.tsx";
+import { MemoriesView } from "./views/MemoriesView.tsx";
+import { MemoryApiView } from "./views/MemoryApiView.tsx";
+import { PeopleView } from "./views/PeopleView.tsx";
 
 export interface LiveStatus {
   status: string;
@@ -111,69 +131,17 @@ function useIsCompactViewport(): boolean {
   return compact;
 }
 
-function LiveOverviewCard({ live, error }: { live: LiveStatus | null; error: string | null }) {
-  return (
-    <LayerCard className="p-basalt-space-lg space-y-basalt-space-md">
-      <div className="flex flex-wrap items-center justify-between gap-basalt-space-sm">
-        <div>
-          <h2 className="text-base font-semibold text-basalt-foreground">云端与本机连通状态</h2>
-          <p className="text-sm text-basalt-muted-foreground">
-            M0 底座校验：本机 Dev 通过 Remote Bindings 直连生产 D1（picky-db）与 R2（picky-media）。
-          </p>
-        </div>
-        {live ? (
-          <Badge tone={live.status === "ok" ? "success" : "danger"} variant="soft">
-            {live.status === "ok" ? "已连通" : "部分或全部不可用"}
-          </Badge>
-        ) : null}
-      </div>
-      {error && !live ? <p className="text-sm text-basalt-destructive">{error}</p> : null}
-      {live ? (
-        <div className="grid grid-cols-1 gap-basalt-space-md sm:grid-cols-3">
-          <LayerCard.Well className="p-basalt-space-md">
-            <div className="text-xs text-basalt-muted-foreground">运行环境</div>
-            <div className="mt-1 font-mono text-sm font-medium">{live.environment}</div>
-          </LayerCard.Well>
-          <LayerCard.Well className="p-basalt-space-md">
-            <div className="text-xs text-basalt-muted-foreground">Cloudflare D1 (picky-db)</div>
-            <div className="mt-1 font-mono text-sm font-medium">
-              {live.database.connected ? "connected" : "disconnected"}
-            </div>
-          </LayerCard.Well>
-          <LayerCard.Well className="p-basalt-space-md">
-            <div className="text-xs text-basalt-muted-foreground">Cloudflare R2 (picky-media)</div>
-            <div className="mt-1 font-mono text-sm font-medium">
-              {live.media.connected ? "connected" : "disconnected"}
-            </div>
-          </LayerCard.Well>
-        </div>
-      ) : !error ? (
-        <p className="text-sm text-basalt-muted-foreground">正在探测 /api/live ...</p>
-      ) : null}
-    </LayerCard>
-  );
-}
-
-function WorkspacePage({ live, error }: { live: LiveStatus | null; error: string | null }) {
-  const location = useLocation();
-  const current = findNavItem(location.pathname) ?? NAV_GROUPS[0].items[0];
-  return (
-    <div className="space-y-basalt-layout-md">
-      <div className="hidden md:block">
-        <PageHeader title={current.label} description={current.description} />
-      </div>
-      <LiveOverviewCard live={live} error={error} />
-    </div>
-  );
-}
-
 function SidebarContent({
   activeHref,
   isDrawer,
+  userName,
+  userEmail,
   onNavigate,
 }: {
   activeHref: string;
   isDrawer: boolean;
+  userName: string;
+  userEmail: string;
   onNavigate?: () => void;
 }) {
   return (
@@ -210,9 +178,76 @@ function SidebarContent({
         ))}
       </SidebarNav>
       <SidebarFooter>
-        <SidebarUser name="Nocoo" subtitle="nocoo@gmail.com" />
+        <SidebarUser name={userName} subtitle={userEmail} />
       </SidebarFooter>
     </>
+  );
+}
+
+function BridgeStatusControls() {
+  const {
+    bridgeOnline,
+    bridgeProbing,
+    bridgeHealth,
+    forceOfflinePreview,
+    setForceOfflinePreview,
+    refreshBridgeStatus,
+  } = useBridgeSession();
+
+  const statusTone = forceOfflinePreview ? "warning" : bridgeOnline ? "success" : "neutral";
+  const statusText = forceOfflinePreview
+    ? "离线降级预览"
+    : bridgeOnline
+      ? "Mac Bridge 在线"
+      : "云端 R2 模式";
+  const tooltipDetail = forceOfflinePreview
+    ? "当前已开启模拟离线：全部图片强制走云端 R2 或仅本机占位卡片。"
+    : bridgeOnline && bridgeHealth
+      ? `已连接 ${bridgeHealth.deviceId} · Apple Photos ${bridgeHealth.assetCount.toLocaleString()} 张已授权，点击重新探测。`
+      : "未检测到本机 Mac Bridge，自动使用云端 R2 预览；点击重新探测。";
+
+  return (
+    <div className="flex items-center gap-1.5">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={bridgeProbing}
+            onClick={() => void refreshBridgeStatus()}
+            aria-label="探测本机 Mac Bridge 连接状态"
+            className="px-2"
+          >
+            {forceOfflinePreview ? (
+              <CloudOff aria-hidden="true" className="mr-1.5 size-3.5 text-basalt-warning" />
+            ) : bridgeOnline ? (
+              <Laptop aria-hidden="true" className="mr-1.5 size-3.5 text-basalt-success" />
+            ) : (
+              <Cloud aria-hidden="true" className="mr-1.5 size-3.5 text-basalt-muted-foreground" />
+            )}
+            <Badge tone={statusTone} variant="soft">
+              {statusText}
+            </Badge>
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>{tooltipDetail}</TooltipContent>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="sm"
+            variant={forceOfflinePreview ? "secondary" : "ghost"}
+            onClick={() => setForceOfflinePreview(!forceOfflinePreview)}
+            aria-pressed={forceOfflinePreview}
+            className="hidden sm:inline-flex"
+          >
+            {forceOfflinePreview ? "恢复 Bridge 直出" : "模拟离线"}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>切换强制云端 R2 降级渲染，验证无 Mac 在线时的浏览体验</TooltipContent>
+      </Tooltip>
+    </div>
   );
 }
 
@@ -224,6 +259,7 @@ export function AppFrame() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [live, setLive] = useState<LiveStatus | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const { session } = useBridgeSession();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -244,69 +280,104 @@ export function AppFrame() {
     return () => controller.abort();
   }, []);
 
+  const envName = live?.environment ?? session?.environment;
+  const userName = session?.user.name ?? "Nocoo";
+  const userEmail = session?.user.email ?? "nocoo@gmail.com";
+
   return (
-    <SidebarProvider storageKey="picky:sidebar">
-      <AppShell layout="responsive">
-        <AppSkipLink href="#main-content">跳到主内容</AppSkipLink>
-        {compact ? (
-          <SidebarDrawer
-            open={drawerOpen}
-            onOpenChange={setDrawerOpen}
-            returnFocusRef={menuButtonRef}
-            title="Picky 主导航"
-            description="选择功能分区"
-          >
+    <ViewportProvider value={compact}>
+      <SidebarProvider storageKey="picky:sidebar">
+        <AppShell layout="responsive">
+          <AppSkipLink href="#main-content">跳到主内容</AppSkipLink>
+          {compact ? (
+            <SidebarDrawer
+              open={drawerOpen}
+              onOpenChange={setDrawerOpen}
+              returnFocusRef={menuButtonRef}
+              title="Picky 主导航"
+              description="选择功能分区"
+            >
+              <Sidebar>
+                <SidebarContent
+                  activeHref={current.href}
+                  isDrawer
+                  userName={userName}
+                  userEmail={userEmail}
+                  onNavigate={() => setDrawerOpen(false)}
+                />
+              </Sidebar>
+            </SidebarDrawer>
+          ) : (
             <Sidebar>
               <SidebarContent
                 activeHref={current.href}
-                isDrawer
-                onNavigate={() => setDrawerOpen(false)}
+                isDrawer={false}
+                userName={userName}
+                userEmail={userEmail}
               />
             </Sidebar>
-          </SidebarDrawer>
-        ) : (
-          <Sidebar>
-            <SidebarContent activeHref={current.href} isDrawer={false} />
-          </Sidebar>
-        )}
-        <AppMain id="main-content" tabIndex={-1}>
-          <AppHeader
-            title={current.label}
-            titleAs={compact ? "h1" : "span"}
-            density={compact ? "compact" : "default"}
-            leading={
-              compact ? (
-                <AppHeaderMenuButton
-                  ref={menuButtonRef}
-                  aria-label="打开导航菜单"
-                  onClick={() => setDrawerOpen(true)}
-                />
-              ) : undefined
-            }
-            actions={
-              <div className="flex items-center gap-basalt-space-sm">
-                {live?.environment === "local" ? (
-                  <Badge tone="warning" variant="soft">
-                    DEV · LIVE DATA
-                  </Badge>
+          )}
+          <AppMain id="main-content" tabIndex={-1}>
+            <AppHeader
+              title={current.label}
+              titleAs={compact ? "h1" : "span"}
+              density={compact ? "compact" : "default"}
+              leading={
+                compact ? (
+                  <AppHeaderMenuButton
+                    ref={menuButtonRef}
+                    aria-label="打开导航菜单"
+                    onClick={() => setDrawerOpen(true)}
+                  />
+                ) : undefined
+              }
+              actions={
+                <div className="flex items-center gap-basalt-space-sm">
+                  <BridgeStatusControls />
+                  {envName === "local" ? (
+                    <Badge tone="warning" variant="soft" className="hidden lg:inline-flex">
+                      DEV · LIVE DATA
+                    </Badge>
+                  ) : null}
+                  <ThemeToggle aria-label="切换明暗主题" />
+                </div>
+              }
+            />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col md:px-basalt-layout-sm md:pb-basalt-layout-sm">
+              <ContentIsland
+                mobileSurface="edge-to-edge"
+                className="p-basalt-space-lg md:p-basalt-layout"
+              >
+                {(live && live.status !== "ok") || liveError ? (
+                  <div className="mb-basalt-space-md">
+                    <Banner
+                      tone="danger"
+                      size="sm"
+                      title="云端依赖健康告警"
+                      description={
+                        live
+                          ? `D1: ${live.database.connected ? "connected" : "disconnected"} · R2: ${live.media.connected ? "connected" : "disconnected"}`
+                          : (liveError ?? "服务健康探测失败")
+                      }
+                    />
+                  </div>
                 ) : null}
-                <ThemeToggle aria-label="切换明暗主题" />
-              </div>
-            }
-          />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col md:px-basalt-layout-sm md:pb-basalt-layout-sm">
-            <ContentIsland
-              mobileSurface="edge-to-edge"
-              className="p-basalt-space-lg md:p-basalt-layout-md"
-            >
-              <Routes>
-                <Route path="*" element={<WorkspacePage live={live} error={liveError} />} />
-              </Routes>
-            </ContentIsland>
-          </div>
-        </AppMain>
-      </AppShell>
-    </SidebarProvider>
+                <Routes>
+                  <Route path="/" element={<MemoriesView />} />
+                  <Route path="/day" element={<DayTheaterView />} />
+                  <Route path="/day/:dayKey" element={<DayTheaterView />} />
+                  <Route path="/people" element={<PeopleView />} />
+                  <Route path="/memories-api" element={<MemoryApiView />} />
+                  <Route path="/curation" element={<M5PendingView section="curation" />} />
+                  <Route path="/staging" element={<M5PendingView section="staging" />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </ContentIsland>
+            </div>
+          </AppMain>
+        </AppShell>
+      </SidebarProvider>
+    </ViewportProvider>
   );
 }
 
@@ -315,10 +386,12 @@ export function App() {
     <ThemeProvider>
       <LinkProvider render={AppLink}>
         <TooltipProvider>
-          <BrowserRouter>
-            <Toaster />
-            <AppFrame />
-          </BrowserRouter>
+          <BridgeSessionProvider>
+            <BrowserRouter>
+              <Toaster />
+              <AppFrame />
+            </BrowserRouter>
+          </BridgeSessionProvider>
         </TooltipProvider>
       </LinkProvider>
     </ThemeProvider>
