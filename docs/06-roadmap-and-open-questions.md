@@ -42,7 +42,7 @@
 
 | # | 议题 | 候选方案 | 当前倾向 |
 | --- | --- | --- | --- |
-| **1** | **6.6 万张全库「画面中文描述」引擎** | A. 本机 MLX 小 VLM（`Qwen3-VL-4B` / `Gemma 4 E4B`，¥0，M5 Max 全库约 3–6h）<br>B. 云端 `gemini-3.5-flash-lite` Batch API（全库约 ¥53，24h 异步零本机占用）<br>C. 混合（历史全库走 Batch，日常增量走本机 MLX 或实时 API） | 建议先在 79 张样本上实测 A 与 B 的描述质量再拍板 |
+| **1** | **6.6 万张全库「画面中文描述」与「日故事」引擎** | A. **Magpie 黄金分工（已实测）**：全库批量描述用 `auto/gpt-6-luna`（6.6 万张约 **¥33**，4.7s/6 图），按天分场景讲故事用 `auto/gpt-6.1-terra`（**¥0.05/天**，6.7s/天，零幻觉），精品日可选 `auto/gemini-4-neon`<br>B. 本机 MLX 小 VLM（`Qwen3-VL-4B` / `Gemma 4 E4B`，¥0，全库挂机 3–6h，100% 离线） | **实测强推 A**（比 Batch 更便宜且实时，质检继续直连 `gemini-decision-2`），保留 B 作为纯离线开关 |
 | **2** | **人物身份识别路线** | A. 免 FDA 本地人脸向量聚类（Vision 切脸 + InsightFace/ArcFace，填一次 Top 20 姓名）<br>B. 授一次 FDA 只读导入 Apple Photos 已认好的 `ZPERSON` 人物姓名表 | 默认做 A（零 FDA、Schema 稳健），B 作为可选一键导入工具 |
 | **3** | **GPS 逆地理编码来源** | A. Apple 原生 `CLGeocoder` / `MKReverseGeocodingRequest` + SQLite 110m 网格永久缓存<br>B. 离线城市/区县数据包兜底 + Apple 逆地理补全 POI | 选 A（零额外数据体积，配合 `geo_cache` 限流无压力） |
 | **4** | **「每日故事」生成风格与触发时机** | 仅在用户点击进入某天或后台扫完当天后按需生成；风格可选「平实纪实（客观时间/地点/人物）」或「温暖手账」 | 默认「平实纪实、绝不脑补照片外事实」，支持设置页切换口吻 |
