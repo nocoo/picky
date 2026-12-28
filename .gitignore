@@ -12,6 +12,15 @@ debug/
 *.sqlite-wal
 *.sqlite-shm
 
+# Node / Bun / Cloudflare / Test artifacts
+node_modules/
+.cloudflare/
+coverage/
+worker/coverage/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
 # SwiftPM & local app bundle build outputs
 .build/
 build/

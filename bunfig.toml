@@ -1,0 +1,60 @@
+[fmt]
+useTabs = false
+printWidth = 100
+singleQuote = false
+semi = true
+sortImports = false
+ignorePatterns = [
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/out/**",
+  "**/build/**",
+  "**/coverage/**",
+  "**/*.min.js",
+  "public/**",
+  "debug/**",
+  "bridge/**",
+  ".cloudflare/**",
+  "bun.lock",
+  "**/*.md",
+  "**/*.toml",
+  "**/*.yml",
+  "**/*.yaml",
+  "docs/**",
+]
+
+[lint]
+maxWarnings = 0
+
+[lint.rules]
+"bun:test/no-focused-tests" = "error"
+"bun:test/no-disabled-tests" = "error"
+"typescript/no-explicit-any" = "error"
+"typescript/consistent-type-imports" = "error"
+"typescript/no-non-null-assertion" = "error"
+"typescript/ban-ts-comment" = "error"
+"typescript/no-dynamic-delete" = "error"
+"import/enforce-node-protocol-usage" = ["error", "always"]
+"react/button-has-type" = "error"
+"react/no-danger" = "error"
+"react/rules-of-hooks" = "error"
+"react/exhaustive-deps" = "error"
+"jsx_a11y/heading-has-content" = "error"
+"jsx_a11y/role-supports-aria-props" = "error"
+"jsx_a11y/label-has-associated-control" = "error"
+
+[[lint.overrides]]
+files = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.spec.ts",
+  "**/*.spec.tsx",
+  "src/test/**",
+  "tests/**",
+  "e2e/**",
+]
+rules = { "typescript/no-explicit-any" = "off", "typescript/consistent-type-imports" = "off", "typescript/no-non-null-assertion" = "off" }
+
+[test]
+coverageSkipTestFiles = true
+coverageReporter = ["text", "lcov"]
