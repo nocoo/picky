@@ -20,6 +20,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import {
   CurationDarkroomSkeleton,
@@ -56,6 +57,7 @@ function TopicPhotoGrid({
   submitting,
   hasMore = false,
   loadingMore = false,
+  loadMoreError = null,
   onLoadMore,
   onDecide,
   onToggleFavorite,
@@ -65,6 +67,7 @@ function TopicPhotoGrid({
   submitting: boolean;
   hasMore?: boolean;
   loadingMore?: boolean;
+  loadMoreError?: string | null;
   onLoadMore?: () => void;
   onDecide: (
     photoId: string,
@@ -218,12 +221,17 @@ function TopicPhotoGrid({
           );
         }}
       />
-      {hasMore && onLoadMore ? (
-        <div className="flex justify-center">
-          <Button size="sm" variant="secondary" loading={loadingMore} onClick={onLoadMore}>
-            加载更多照片
-          </Button>
-        </div>
+      {onLoadMore ? (
+        <InfiniteScrollSentinel
+          hasMore={hasMore}
+          loading={loadingMore}
+          error={loadMoreError}
+          itemCount={photos.length}
+          onLoadMore={onLoadMore}
+          onRetry={onLoadMore}
+          loadingLabel="正在加载更多照片..."
+          loadMoreLabel="加载更多照片"
+        />
       ) : null}
     </div>
   );
@@ -238,6 +246,7 @@ export function CurationView() {
     queue,
     loading,
     loadingMore,
+    topicLoadMoreErrors,
     error,
     activeTab,
     setActiveTab,
@@ -1068,6 +1077,7 @@ export function CurationView() {
                     : queue?.pagination?.hasMoreProtectedDocs
             }
             loadingMore={loadingMore}
+            loadMoreError={topicLoadMoreErrors[activeTab] ?? null}
             onLoadMore={() => void loadMoreTopic(activeTab)}
             onDecide={(id, prev, prevBy, prevVer, next) =>
               void decideTopicPhoto(id, prev, prevBy, prevVer, next)

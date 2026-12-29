@@ -59,12 +59,12 @@ describe("PhotoFrame multi-hop fallback and resource-change state reset", () => 
     });
     expect(getByText("R2 512px")).toBeTruthy();
 
-    // Second failure drops to placeholder and badge agrees ("仅存本机")
+    // Second failure drops to placeholder cleanly without overlapping source badge
     fireEvent.error(container.querySelector("img")!);
     await waitFor(() => {
       expect(container.querySelector("img")).toBeNull();
     });
-    expect(getByText("仅存本机")).toBeTruthy();
+    expect(getByText("仅存本机图库")).toBeTruthy();
 
     // Switching to photoB and back to photoA resets failure state cleanly
     rerender(

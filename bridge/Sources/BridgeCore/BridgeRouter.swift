@@ -446,6 +446,18 @@ public final class BridgeRouter: Sendable {
             return await handleImage(request, corsHeaders: corsHeaders)
         }
 
+        if request.path == "/assets/feed" {
+            guard request.method == "GET" else {
+                var h = corsHeaders
+                h["Allow"] = "GET"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            return handleAssetFeed(request, corsHeaders: corsHeaders)
+        }
+
         if request.path == "/assets/recent" {
             guard request.method == "GET" else {
                 var h = corsHeaders
@@ -549,6 +561,122 @@ public final class BridgeRouter: Sendable {
         let items: [Item]
     }
 
+    private func makeSignedMediaPath(
+        localId: String,
+        size: BridgeImageSize,
+        allowNetwork: Bool,
+        exp: Int64
+    ) -> (sig: String, path: String) {
+        let sig = BridgeAuth.signMediaURL(
+            localId: localId,
+            size: size.rawValue,
+            allowNetwork: allowNetwork,
+            exp: exp,
+            secret: bridgeSecret
+        )
+        let encodedId = localId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)?
+            .replacingOccurrences(of: "/", with: "%2F") ?? localId
+        let relativeUrl = "/assets/\(encodedId)/image?size=\(size.rawValue)&network=\(allowNetwork ? 1 : 0)&exp=\(exp)&sig=\(sig)"
+        return (sig, relativeUrl)
+    }
+
+    private struct AssetFeedItemPayload: Encodable {
+        let localId: String
+        let filename: String
+        let creationTs: Double
+        let pixelWidth: Int
+        let pixelHeight: Int
+        let isFavorite: Bool
+        let isScreenshot: Bool
+        let isLivePhoto: Bool
+        let isUserAdjusted: Bool
+        let canDelete: Bool
+        let lat: Double?
+        let lng: Double?
+        let signedThumbPath: String
+    }
+
+    private struct AssetFeedResponsePayload: Encodable {
+        let totalCount: Int
+        let offset: Int
+        let limit: Int
+        let hasMore: Bool
+        let nextOffset: Int
+        let snapshotId: String
+        let signExp: Int64
+        let items: [AssetFeedItemPayload]
+    }
+
+    private func handleAssetFeed(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {
+        let offset = max(0, Int(request.query["offset"] ?? "0") ?? 0)
+        let limit = min(max(Int(request.query["limit"] ?? "60") ?? 60, 1), 100)
+        let rawSnapshot = request.query["snapshot"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snapshotId = (rawSnapshot?.isEmpty == false) ? rawSnapshot : nil
+        let page: AssetFeedPage
+        do {
+            page = try photoLibrary.fetchAssetFeed(offset: offset, limit: limit, snapshotId: snapshotId)
+        } catch BridgeFeedError.snapshotExpired {
+            return HTTPResponseData.error(
+                code: "SNAPSHOT_EXPIRED",
+                message: "Feed snapshot expired or evicted; reload from offset 0",
+                status: 409,
+                extraHeaders: corsHeaders
+            )
+        } catch {
+            return HTTPResponseData.error(
+                code: "INTERNAL_ERROR",
+                message: "Failed to fetch asset feed",
+                status: 500,
+                extraHeaders: corsHeaders
+            )
+        }
+        let exp = clock() + Self.mediaUrlTTLSec
+
+        let items = page.items.map { asset -> AssetFeedItemPayload in
+            let signed = makeSignedMediaPath(
+                localId: asset.localId,
+                size: .px512,
+                allowNetwork: false,
+                exp: exp
+            )
+            return AssetFeedItemPayload(
+                localId: asset.localId,
+                filename: asset.filename,
+                creationTs: asset.creationTs,
+                pixelWidth: asset.pixelWidth,
+                pixelHeight: asset.pixelHeight,
+                isFavorite: asset.isFavorite,
+                isScreenshot: asset.isScreenshot,
+                isLivePhoto: asset.isLivePhoto,
+                isUserAdjusted: asset.isUserAdjusted,
+                canDelete: asset.canDelete,
+                lat: asset.lat,
+                lng: asset.lng,
+                signedThumbPath: signed.path
+            )
+        }
+
+        let nextOffset = min(page.totalCount, offset + items.count)
+        let payload = AssetFeedResponsePayload(
+            totalCount: page.totalCount,
+            offset: offset,
+            limit: limit,
+            hasMore: nextOffset < page.totalCount && !items.isEmpty,
+            nextOffset: nextOffset,
+            snapshotId: page.snapshotId,
+            signExp: exp,
+            items: items
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let body = (try? encoder.encode(payload)) ?? Data("{\"totalCount\":0,\"offset\":0,\"limit\":60,\"hasMore\":false,\"nextOffset\":0,\"snapshotId\":\"\",\"signExp\":0,\"items\":[]}".utf8)
+        var h = corsHeaders
+        h["Content-Type"] = "application/json; charset=utf-8"
+        h["Cache-Control"] = "no-store"
+        return HTTPResponseData(status: 200, headers: h, body: body)
+    }
+
     private func handleMediaSign(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {
         guard let payload = try? JSONDecoder().decode(MediaSignRequest.self, from: request.body),
               payload.items.count <= 200
@@ -563,23 +691,19 @@ public final class BridgeRouter: Sendable {
                 return HTTPResponseData.error(code: "BAD_REQUEST", message: "Invalid item localId or size", status: 400, extraHeaders: corsHeaders)
             }
             let allowNet = item.allowNetwork ?? false
-            let sig = BridgeAuth.signMediaURL(
+            let signed = makeSignedMediaPath(
                 localId: item.localId,
-                size: size.rawValue,
+                size: size,
                 allowNetwork: allowNet,
-                exp: exp,
-                secret: bridgeSecret
+                exp: exp
             )
-            let encodedId = item.localId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)?
-                .replacingOccurrences(of: "/", with: "%2F") ?? item.localId
-            let relativeUrl = "/assets/\(encodedId)/image?size=\(size.rawValue)&network=\(allowNet ? 1 : 0)&exp=\(exp)&sig=\(sig)"
             signedItems.append([
                 "localId": item.localId,
                 "size": size.rawValue,
                 "allowNetwork": allowNet,
                 "exp": exp,
-                "sig": sig,
-                "path": relativeUrl,
+                "sig": signed.sig,
+                "path": signed.path,
             ])
         }
 

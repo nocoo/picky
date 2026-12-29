@@ -56,7 +56,7 @@ function isInteractiveKeyTarget(target: EventTarget | null): boolean {
   return (
     target.isContentEditable ||
     target.closest(
-      'input, textarea, select, button, a, [role="radiogroup"], [role="group"], [role="tablist"], [role="slider"]',
+      'input, textarea, select, [role="radiogroup"], [role="group"], [role="tablist"], [role="slider"]',
     ) !== null
   );
 }

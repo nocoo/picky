@@ -1,6 +1,7 @@
 import { LayerCard } from "@nocoo/basalt";
 import {
   type CSSProperties,
+  type FocusEvent,
   type ReactNode,
   useCallback,
   useLayoutEffect,
@@ -44,13 +45,25 @@ function MasonryCell({
   );
 }
 
+const WINDOWING_ITEM_THRESHOLD = 240;
+const WINDOWING_OVERSCAN_PX = 2400;
+
+function findScrollContainer(node: HTMLElement): HTMLElement | null {
+  const island = node.closest<HTMLElement>("[data-basalt-island]");
+  if (!island || typeof window === "undefined") return null;
+  const overflowY = window.getComputedStyle(island).overflowY;
+  return overflowY === "auto" || overflowY === "scroll" ? island : null;
+}
+
 /**
  * Single-layer DOM waterfall masonry grid:
  * - Preserves exact chronological DOM order for keyboard Tab navigation and screen readers.
- * - Uses native `left`/`top` coordinates (never `transform: translate3d`) so browser `loading="lazy"`
- *   intersection checks and subpixel text rendering remain rock-solid without compositor flicker.
+ * - Uses native `left`/`top` coordinates (never `transform: translate3d`) so image decoding and
+ *   subpixel text rendering remain rock-solid without compositor flicker.
  * - Observes actual container width via ResizeObserver (re-binding cleanly across empty <-> non-empty
  *   transitions) without unmounting cards or losing keyboard focus.
+ * - Automatically enables generous viewport windowing (>240 items, 2400px overscan) so infinite
+ *   scrolling through tens of thousands of photos keeps DOM & SWR consumer counts bounded.
  */
 export function MasonryGrid<T>({
   items,
@@ -78,6 +91,8 @@ export function MasonryGrid<T>({
 
   const [containerWidth, setContainerWidth] = useState<number>(0);
   const [measuredHeights, setMeasuredHeights] = useState<Record<string, number>>({});
+  const [visibleRange, setVisibleRange] = useState<{ top: number; bottom: number } | null>(null);
+  const [focusedItemKey, setFocusedItemKey] = useState<string | null>(null);
 
   containerWidthRef.current = containerWidth;
 
@@ -158,7 +173,79 @@ export function MasonryGrid<T>({
   const keys = useMemo(() => items.map((item, idx) => getKey(item, idx)), [getKey, items]);
 
   const cols = resolveContainerColumnCount(variant, containerWidth);
-  const useAbsoluteMasonry = containerWidth > 0 && items.length > cols && cols > 1;
+  const exceedsWindowThreshold = items.length > WINDOWING_ITEM_THRESHOLD;
+  // Use absolute positioning + viewport windowing even on 1-column mobile layouts when >240 items
+  // so huge lists never go permanently blank or mount thousands of cards on narrow viewports.
+  const useAbsoluteMasonry =
+    containerWidth > 0 && items.length > cols && (cols > 1 || exceedsWindowThreshold);
+  const useWindowing = useAbsoluteMasonry && exceedsWindowThreshold;
+
+  // Compute the visible scroll window synchronously in useLayoutEffect so remounting a large
+  // already-loaded feed (>240 items) never creates thousands of DOM nodes on frame 1.
+  useLayoutEffect(() => {
+    if (!useWindowing) {
+      setVisibleRange(null);
+      return;
+    }
+    const container = containerRef.current;
+    if (!container || typeof window === "undefined") return;
+
+    const scrollRoot = findScrollContainer(container);
+    let rafId: number | null = null;
+
+    const computeWindow = () => {
+      rafId = null;
+      const el = containerRef.current;
+      if (!el) return;
+      const containerRect = el.getBoundingClientRect();
+      const viewportTop = scrollRoot ? scrollRoot.getBoundingClientRect().top : 0;
+      const viewportBottom = scrollRoot
+        ? scrollRoot.getBoundingClientRect().bottom
+        : window.innerHeight;
+
+      const relTop = viewportTop - containerRect.top - WINDOWING_OVERSCAN_PX;
+      const relBottom = viewportBottom - containerRect.top + WINDOWING_OVERSCAN_PX;
+      // Quantize to 240px bands so steady scrolling only recomputes visibility every few rows.
+      const quantizedTop = Math.floor(relTop / 240) * 240;
+      const quantizedBottom = Math.ceil(relBottom / 240) * 240;
+
+      setVisibleRange((prev) =>
+        prev && prev.top === quantizedTop && prev.bottom === quantizedBottom
+          ? prev
+          : { top: quantizedTop, bottom: quantizedBottom },
+      );
+    };
+
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(computeWindow);
+    };
+
+    computeWindow();
+    const scrollTarget: HTMLElement | Window = scrollRoot ?? window;
+    scrollTarget.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule, { passive: true });
+    return () => {
+      scrollTarget.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [useWindowing, containerWidth]);
+
+  const handleFocusCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const key = target?.closest<HTMLElement>("[data-masonry-key]")?.dataset.masonryKey ?? null;
+    setFocusedItemKey(key);
+  }, []);
+
+  const handleBlurCapture = useCallback((event: FocusEvent<HTMLDivElement>) => {
+    const related = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (!related || !containerRef.current?.contains(related)) {
+      setFocusedItemKey(null);
+    }
+  }, []);
 
   // After container width is first measured, batch-sync initial card heights once synchronously.
   useLayoutEffect(() => {
@@ -219,31 +306,48 @@ export function MasonryGrid<T>({
           gap: `${spec.gapPx}px`,
         };
 
+  // Defer mounting cards while measuring initial width/window on huge (>240) lists so remounting
+  // an already-paginated feed never bursts thousands of DOM nodes before the first window is known.
+  const awaitingInitialWindow = exceedsWindowThreshold && (!useAbsoluteMasonry || !visibleRange);
+
   return (
     <div
       ref={containerRef}
       style={containerStyle}
       aria-busy={ariaBusy || undefined}
       aria-label={ariaLabel}
+      onFocusCapture={handleFocusCapture}
+      onBlurCapture={handleBlurCapture}
     >
-      {items.map((item, index) => {
-        const key = keys[index] ?? String(index);
-        const placement = layout?.placements[index];
-        const itemStyle: CSSProperties | undefined =
-          useAbsoluteMasonry && placement
-            ? {
-                position: "absolute",
-                top: `${placement.y}px`,
-                left: `${placement.x}px`,
-                width: `${placement.width}px`,
+      {awaitingInitialWindow
+        ? null
+        : items.map((item, index) => {
+            const key = keys[index] ?? String(index);
+            const placement = layout?.placements[index];
+            if (useWindowing && visibleRange && placement && key !== focusedItemKey) {
+              const measuredH =
+                measuredHeights[key] ??
+                Math.ceil(placement.width * Math.max(0.25, getWeight(item, index)));
+              const itemBottom = placement.y + measuredH;
+              if (itemBottom < visibleRange.top || placement.y > visibleRange.bottom) {
+                return null;
               }
-            : undefined;
-        return (
-          <MasonryCell key={key} itemKey={key} style={itemStyle} registerNode={registerNode}>
-            {renderItem(item, index)}
-          </MasonryCell>
-        );
-      })}
+            }
+            const itemStyle: CSSProperties | undefined =
+              useAbsoluteMasonry && placement
+                ? {
+                    position: "absolute",
+                    top: `${placement.y}px`,
+                    left: `${placement.x}px`,
+                    width: `${placement.width}px`,
+                  }
+                : undefined;
+            return (
+              <MasonryCell key={key} itemKey={key} style={itemStyle} registerNode={registerNode}>
+                {renderItem(item, index)}
+              </MasonryCell>
+            );
+          })}
     </div>
   );
 }

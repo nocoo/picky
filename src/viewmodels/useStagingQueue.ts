@@ -168,6 +168,7 @@ export function useStagingQueue() {
   const [data, setData] = useState<StagingResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
+  const [loadMoreHistoryError, setLoadMoreHistoryError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -227,6 +228,7 @@ export function useStagingQueue() {
 
     setLoading(true);
     setError(null);
+    setLoadMoreHistoryError(null);
     try {
       const res = await apiFetch<StagingResponse>("/api/staging", { signal: controller.signal });
       if (!controller.signal.aborted && seqRef.current === seq) {
@@ -440,6 +442,7 @@ export function useStagingQueue() {
       (j) => j.status !== "queued" && j.status !== "running",
     ).length;
     setLoadingMoreHistory(true);
+    setLoadMoreHistoryError(null);
     try {
       const next = await apiFetch<StagingResponse>(
         `/api/staging?history_offset=${currentHistoryCount}`,
@@ -455,8 +458,10 @@ export function useStagingQueue() {
         };
       });
     } catch (err) {
+      const message = err instanceof Error ? err.message : "请稍后重试";
+      setLoadMoreHistoryError(message);
       toast.danger("加载更多删除历史失败", {
-        description: err instanceof Error ? err.message : "请稍后重试",
+        description: message,
       });
     } finally {
       setLoadingMoreHistory(false);
@@ -1417,6 +1422,7 @@ export function useStagingQueue() {
     data,
     loading,
     loadingMoreHistory,
+    loadMoreHistoryError,
     error,
     busyAction,
     executablePhotos,

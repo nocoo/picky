@@ -30,6 +30,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
+import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import { StagingPhotosSkeleton } from "../components/PageSkeletons.tsx";
 import {
@@ -62,6 +63,7 @@ export function StagingView() {
     data,
     loading,
     loadingMoreHistory,
+    loadMoreHistoryError,
     error,
     busyAction,
     executablePhotos,
@@ -489,18 +491,16 @@ export function StagingView() {
               );
             })}
           </div>
-          {data?.pagination?.hasMoreHistory ? (
-            <div className="flex justify-center">
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={loadingMoreHistory}
-                onClick={() => void loadMoreHistory()}
-              >
-                加载更多历史任务
-              </Button>
-            </div>
-          ) : null}
+          <InfiniteScrollSentinel
+            hasMore={Boolean(data?.pagination?.hasMoreHistory)}
+            loading={loadingMoreHistory}
+            error={loadMoreHistoryError}
+            itemCount={data?.deleteJobs.length ?? 0}
+            onLoadMore={() => void loadMoreHistory()}
+            onRetry={() => void loadMoreHistory()}
+            loadingLabel="正在加载更多历史任务..."
+            loadMoreLabel="加载更多历史任务"
+          />
         </SectionRule>
       ) : null}
 

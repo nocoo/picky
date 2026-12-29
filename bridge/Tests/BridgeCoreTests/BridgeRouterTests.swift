@@ -35,6 +35,28 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
         Array(assets.values).sorted { $0.creationTs > $1.creationTs }
     }
 
+    var snapshots: [String: [PhotoAssetRecord]] = [:]
+
+    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
+        let resolvedId: String
+        let ordered: [PhotoAssetRecord]
+        if offset > 0, let snapshotId {
+            guard let cached = snapshots[snapshotId] else {
+                throw BridgeFeedError.snapshotExpired
+            }
+            resolvedId = snapshotId
+            ordered = cached
+        } else {
+            ordered = Array(assets.values).sorted { $0.creationTs > $1.creationTs }
+            resolvedId = "snap-\(snapshots.count + 1)"
+            snapshots[resolvedId] = ordered
+        }
+        let start = min(max(0, offset), ordered.count)
+        let end = min(start + max(0, limit), ordered.count)
+        let slice = start < end ? Array(ordered[start..<end]) : []
+        return AssetFeedPage(totalCount: ordered.count, snapshotId: resolvedId, items: slice)
+    }
+
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia {
         guard let data = imageBytesByKey["\(localId):\(size.rawValue)"] else {
             throw BridgeMediaError.notFound
@@ -1421,5 +1443,164 @@ struct BridgeRouterTests {
         )
         #expect(optionsMissingOrigin.status == 403)
         #expect(optionsMissingOrigin.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+    }
+
+    @Test("GET /assets/feed paginates sorted assets with pre-signed 512px paths and enforces auth/method")
+    func assetFeedPaginationAndPreSignedPaths() async throws {
+        let lib = FakePhotoLibrary()
+        for idx in 1...3 {
+            let id = "FEED-\(idx)/L0/001"
+            lib.assets[id] = PhotoAssetRecord(
+                localId: id,
+                filename: "IMG_\(idx).HEIC",
+                creationTs: Double(1_700_000_000 + idx * 100),
+                pixelWidth: 4032,
+                pixelHeight: 3024,
+                isFavorite: idx == 3,
+                isScreenshot: idx == 1,
+                isLivePhoto: false,
+                isUserAdjusted: false,
+                canDelete: true,
+                lat: 39.9,
+                lng: 116.4
+            )
+            lib.imageBytesByKey["\(id):512"] = Data([0xFF, 0xD8, 0xFF, UInt8(idx)])
+        }
+
+        let router = BridgeRouter(
+            deviceId: "mac-feed",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            clock: { [nowSec] in nowSec }
+        )
+        let token = try BridgeAuth.mintSessionToken(
+            claims: BridgeSessionClaims(sub: "nocoo@gmail.com", deviceId: "mac-feed", exp: nowSec + 600),
+            secret: secret
+        )
+
+        // 401 without bearer token
+        let unauth = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/feed",
+                query: ["offset": "0", "limit": "2"],
+                headers: ["origin": "https://picky.dev.hexly.ai"],
+                body: Data()
+            )
+        )
+        #expect(unauth.status == 401)
+
+        // 405 on POST
+        let badMethod = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/assets/feed",
+                query: [:],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        #expect(badMethod.status == 405)
+
+        // Page 1: offset=0, limit=2 -> newest 2 items (FEED-3, FEED-2), hasMore=true
+        let page1Res = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/feed",
+                query: ["offset": "0", "limit": "2"],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        #expect(page1Res.status == 200)
+        #expect(page1Res.headers["Cache-Control"] == "no-store")
+        let page1Json = try #require(
+            try JSONSerialization.jsonObject(with: page1Res.body) as? [String: Any]
+        )
+        #expect(page1Json["totalCount"] as? Int == 3)
+        #expect(page1Json["hasMore"] as? Bool == true)
+        #expect(page1Json["nextOffset"] as? Int == 2)
+        let snapshotId = try #require(page1Json["snapshotId"] as? String)
+        #expect(!snapshotId.isEmpty)
+        let items1 = try #require(page1Json["items"] as? [[String: Any]])
+        #expect(items1.count == 2)
+        #expect(items1[0]["localId"] as? String == "FEED-3/L0/001")
+        #expect(items1[1]["localId"] as? String == "FEED-2/L0/001")
+
+        // Delete FEED-3 mid-pagination: passing snapshotId must still yield FEED-1 on page 2 without skipping!
+        lib.assets.removeValue(forKey: "FEED-3/L0/001")
+
+        // Pre-signed path on item 0 must immediately serve 200 OK with CORP header!
+        let signedPath = try #require(items1[0]["signedThumbPath"] as? String)
+        let comps = try #require(URLComponents(string: signedPath))
+        let queryItems: [URLQueryItem] = comps.queryItems ?? []
+        let queryDict = Dictionary(
+            uniqueKeysWithValues: queryItems.map { ($0.name, $0.value ?? "") }
+        )
+        let imgRes = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: comps.percentEncodedPath,
+                query: queryDict,
+                headers: [:],
+                body: Data()
+            )
+        )
+        #expect(imgRes.status == 200)
+        #expect(imgRes.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+
+        // Page 2 with snapshotId: offset=2, limit=2 -> final item (FEED-1), hasMore=false
+        let page2Res = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/feed",
+                query: ["offset": "2", "limit": "2", "snapshot": snapshotId],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        let page2Json = try #require(
+            try JSONSerialization.jsonObject(with: page2Res.body) as? [String: Any]
+        )
+        #expect(page2Json["hasMore"] as? Bool == false)
+        #expect(page2Json["nextOffset"] as? Int == 3)
+        #expect(page2Json["snapshotId"] as? String == snapshotId)
+        let items2 = try #require(page2Json["items"] as? [[String: Any]])
+        #expect(items2.count == 1)
+        #expect(items2[0]["localId"] as? String == "FEED-1/L0/001")
+
+        // Out-of-range offset returns empty items with hasMore=false
+        let page3Res = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/feed",
+                query: ["offset": "50", "limit": "2", "snapshot": snapshotId],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        let page3Json = try #require(
+            try JSONSerialization.jsonObject(with: page3Res.body) as? [String: Any]
+        )
+        #expect(page3Json["hasMore"] as? Bool == false)
+        #expect((page3Json["items"] as? [[String: Any]])?.isEmpty == true)
+
+        // Evicted or expired snapshotId on offset > 0 MUST fail closed with 409 SNAPSHOT_EXPIRED!
+        lib.snapshots.removeValue(forKey: snapshotId)
+        let expiredRes = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/feed",
+                query: ["offset": "2", "limit": "2", "snapshot": snapshotId],
+                headers: ["origin": "https://picky.dev.hexly.ai", "authorization": "Bearer \(token)"],
+                body: Data()
+            )
+        )
+        #expect(expiredRes.status == 409)
+        let expiredJson = try #require(
+            try JSONSerialization.jsonObject(with: expiredRes.body) as? [String: Any]
+        )
+        let expiredErr = try #require(expiredJson["error"] as? [String: Any])
+        #expect(expiredErr["code"] as? String == "SNAPSHOT_EXPIRED")
     }
 }

@@ -96,12 +96,29 @@ public enum BridgeMediaError: Error, Sendable {
     case permissionDenied
 }
 
+public enum BridgeFeedError: Error, Sendable, Equatable {
+    case snapshotExpired
+}
+
+public struct AssetFeedPage: Sendable, Equatable {
+    public let totalCount: Int
+    public let snapshotId: String
+    public let items: [PhotoAssetRecord]
+
+    public init(totalCount: Int, snapshotId: String, items: [PhotoAssetRecord]) {
+        self.totalCount = totalCount
+        self.snapshotId = snapshotId
+        self.items = items
+    }
+}
+
 public protocol PhotoLibraryPort: Sendable {
     func authorizationStatus() -> PhotoAuthStatus
     func libraryIdentifier() -> String?
     func totalAssetCount() -> Int
     func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord]
     func fetchRecentAssets(days: Int) -> [PhotoAssetRecord]
+    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia
     func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult
 }

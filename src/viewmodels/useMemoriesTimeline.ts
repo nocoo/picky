@@ -39,6 +39,7 @@ export function useMemoriesTimeline() {
 
   const timelineControllerRef = useRef<AbortController | null>(null);
   const timelineSeqRef = useRef(0);
+  const failedModeRef = useRef<"reset" | "append" | null>(null);
   const daysLenRef = useRef(0);
   const loadedPolicyRef = useRef<TimelinePolicyFilter | null>(null);
   daysLenRef.current = days.length;
@@ -95,6 +96,7 @@ export function useMemoriesTimeline() {
             }),
           ]);
           if (controller.signal.aborted || timelineSeqRef.current !== seq) return;
+          failedModeRef.current = null;
           setDays(daysRes.days);
           setLoadedPolicy(policyFilter);
           loadedPolicyRef.current = policyFilter;
@@ -107,6 +109,7 @@ export function useMemoriesTimeline() {
             signal: controller.signal,
           });
           if (controller.signal.aborted || timelineSeqRef.current !== seq) return;
+          failedModeRef.current = null;
           setDays((prev) => {
             const seen = new Set(prev.map((d) => d.dayKey));
             const next = [...prev];
@@ -123,6 +126,7 @@ export function useMemoriesTimeline() {
         if (isAbortError(err) || controller.signal.aborted || timelineSeqRef.current !== seq) {
           return;
         }
+        failedModeRef.current = mode;
         setError(err instanceof Error ? err.message : "加载时光回忆失败");
       } finally {
         if (!controller.signal.aborted && timelineSeqRef.current === seq) {
@@ -186,6 +190,15 @@ export function useMemoriesTimeline() {
   const canLoadMore =
     !loading && !loadingMore && !error && hasMore && loadedPolicy === policyFilter;
 
+  const retryLoadMore = useCallback(() => {
+    if (loading || loadingMore) return;
+    const modeToRetry =
+      failedModeRef.current ??
+      (daysLenRef.current === 0 || loadedPolicyRef.current !== policyFilter ? "reset" : "append");
+    if (modeToRetry === "append" && !hasMore) return;
+    void loadTimeline(modeToRetry);
+  }, [hasMore, loadTimeline, loading, loadingMore, policyFilter]);
+
   return {
     days,
     filteredTotalDays,
@@ -208,5 +221,6 @@ export function useMemoriesTimeline() {
         void loadTimeline("append");
       }
     },
+    retryLoadMore,
   };
 }

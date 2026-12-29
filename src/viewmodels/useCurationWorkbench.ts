@@ -86,6 +86,9 @@ export function useCurationWorkbench(dayFilter: string | null) {
   const [queue, setQueue] = useState<CurationQueueResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [topicLoadMoreErrors, setTopicLoadMoreErrors] = useState<
+    Partial<Record<CurationTab, string>>
+  >({});
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<CurationTab>("clusters");
   const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
@@ -170,6 +173,7 @@ export function useCurationWorkbench(dayFilter: string | null) {
 
       setLoading(true);
       setError(null);
+      setTopicLoadMoreErrors({});
       try {
         const data = await apiFetch<CurationQueueResponse>(buildQueueUrl(), {
           signal: controller.signal,
@@ -284,6 +288,9 @@ export function useCurationWorkbench(dayFilter: string | null) {
 
       const ctxGen = contextGenRef.current;
       setLoadingMore(true);
+      setTopicLoadMoreErrors((prev) =>
+        prev[tab] === undefined ? prev : { ...prev, [tab]: undefined },
+      );
       try {
         const next = await apiFetch<CurationQueueResponse>(
           buildQueueUrl({ topic_offset: currentList.length }),
@@ -322,8 +329,12 @@ export function useCurationWorkbench(dayFilter: string | null) {
           };
         });
       } catch (err) {
+        const message = err instanceof Error ? err.message : "请稍后重试";
+        if (contextGenRef.current === ctxGen) {
+          setTopicLoadMoreErrors((prev) => ({ ...prev, [tab]: message }));
+        }
         toast.danger("加载更多专题照片失败", {
-          description: err instanceof Error ? err.message : "请稍后重试",
+          description: message,
         });
       } finally {
         setLoadingMore(false);
@@ -665,6 +676,7 @@ export function useCurationWorkbench(dayFilter: string | null) {
     queue,
     loading,
     loadingMore,
+    topicLoadMoreErrors,
     error,
     activeTab,
     setActiveTab,

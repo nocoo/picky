@@ -33,8 +33,51 @@ private actor TranscodeConcurrencyGate {
     }
 }
 
+private final class FeedSnapshotCache: @unchecked Sendable {
+    private struct Entry {
+        let id: String
+        let result: PHFetchResult<PHAsset>
+        var lastAccessedAt: Date
+    }
+
+    private let lock = NSLock()
+    private var entries: [String: Entry] = [:]
+    private let ttl: TimeInterval = 900
+    private let maxEntries = 2
+
+    func resolve(
+        offset: Int,
+        snapshotId: String?,
+        makeFetchResult: () -> PHFetchResult<PHAsset>
+    ) throws -> (id: String, result: PHFetchResult<PHAsset>) {
+        let now = Date()
+        return try lock.withLock {
+            entries = entries.filter { now.timeIntervalSince($0.value.lastAccessedAt) < ttl }
+            if offset > 0, let snapshotId {
+                guard var existing = entries[snapshotId] else {
+                    throw BridgeFeedError.snapshotExpired
+                }
+                existing.lastAccessedAt = now
+                entries[snapshotId] = existing
+                return (existing.id, existing.result)
+            }
+            let fresh = makeFetchResult()
+            let id = UUID().uuidString.lowercased()
+            if entries.count >= maxEntries,
+               let oldestKey = entries.min(by: { $0.value.lastAccessedAt < $1.value.lastAccessedAt })?.key
+            {
+                entries.removeValue(forKey: oldestKey)
+            }
+            entries[id] = Entry(id: id, result: fresh, lastAccessedAt: now)
+            return (id, fresh)
+        }
+    }
+}
+
 public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
+    private let thumbTranscodeGate = TranscodeConcurrencyGate(limit: 4)
     private let originalTranscodeGate = TranscodeConcurrencyGate(limit: 2)
+    private let feedSnapshotCache = FeedSnapshotCache()
 
     public init() {}
 
@@ -114,6 +157,33 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         return records
     }
 
+    public func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
+            return AssetFeedPage(totalCount: 0, snapshotId: "", items: [])
+        }
+        let resolved = try feedSnapshotCache.resolve(offset: offset, snapshotId: snapshotId) {
+            let opts = PHFetchOptions()
+            opts.includeAllBurstAssets = true
+            opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+            opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            return PHAsset.fetchAssets(with: opts)
+        }
+        let result = resolved.result
+        let total = result.count
+        let clampedOffset = min(max(0, offset), total)
+        let clampedLimit = max(0, limit)
+        let end = min(clampedOffset + clampedLimit, total)
+        guard clampedOffset < end else {
+            return AssetFeedPage(totalCount: total, snapshotId: resolved.id, items: [])
+        }
+        var records: [PhotoAssetRecord] = []
+        records.reserveCapacity(end - clampedOffset)
+        for idx in clampedOffset..<end {
+            records.append(Self.toRecord(result.object(at: idx)))
+        }
+        return AssetFeedPage(totalCount: total, snapshotId: resolved.id, items: records)
+    }
+
     public func renderImage(
         localId: String,
         size: BridgeImageSize,
@@ -135,6 +205,14 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         let maxEdge = Int(size.maxEdgePixels ?? 1024)
         let quality: CGFloat = size == .px512 ? 0.78 : 0.86
 
+        // Bound raw image Data reads, ImageIO downsampling, AND PhotoKit fallback JPEG encoding
+        // under the same concurrency gate so burst scrolling never spikes resident memory.
+        let gate = (size == .px512 || size == .px1024) ? thumbTranscodeGate : originalTranscodeGate
+        await gate.acquire()
+        defer {
+            Task { await gate.release() }
+        }
+
         // Primary path: request raw image data directly (zero AppKit NSImage/NSApp dependency)
         // and downsample with EXIF orientation applied via ImageIO inside bounded concurrency.
         // Any non-permission error falls through to PhotoKit's local cached preview fallback.
@@ -152,10 +230,6 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         }
 
         if let rawData {
-            await originalTranscodeGate.acquire()
-            defer {
-                Task { await originalTranscodeGate.release() }
-            }
             let jpegData: Data? = autoreleasepool {
                 ImageTranscoder.transcodeToUprightJPEG(
                     rawData: rawData,

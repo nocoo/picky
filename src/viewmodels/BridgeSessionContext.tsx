@@ -9,8 +9,17 @@ import {
   useState,
 } from "react";
 import type { BridgeHealthInfo, SessionInfo } from "../models/album.ts";
+import { type BridgeFeedResponse, BridgeFeedSnapshotExpiredError } from "../models/bridge-feed.ts";
 import type { BridgeImageSize } from "../models/media-router.ts";
 import { apiFetch } from "./api-client.ts";
+
+export interface PrimedBridgePathEntry {
+  readonly localId: string;
+  readonly size: BridgeImageSize;
+  readonly allowNetwork?: boolean;
+  readonly path: string;
+  readonly exp: number;
+}
 
 interface SignedCacheEntry {
   readonly path: string;
@@ -64,6 +73,13 @@ export interface BridgeSessionState {
     size: BridgeImageSize,
     allowNetwork?: boolean,
   ) => void;
+  readonly primeSignedBridgePaths: (entries: readonly PrimedBridgePathEntry[]) => void;
+  readonly fetchBridgeFeed: (
+    offset: number,
+    limit?: number,
+    snapshotId?: string | null,
+    signal?: AbortSignal,
+  ) => Promise<BridgeFeedResponse>;
   readonly reportBridgeMediaFailure: () => void;
 }
 
@@ -631,6 +647,115 @@ export function BridgeSessionProvider({
     [],
   );
 
+  const primeSignedBridgePaths = useCallback((entries: readonly PrimedBridgePathEntry[]) => {
+    if (entries.length === 0) return;
+    let updated = 0;
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const entry of entries) {
+      if (!entry.localId || !entry.path || entry.exp <= nowSec + SIGN_HARD_EXPIRY_MARGIN_SEC) {
+        continue;
+      }
+      const key = makeCacheKey(entry.localId, entry.size, entry.allowNetwork === true);
+      const existing = signedCacheRef.current.get(key);
+      if (!existing || entry.exp > existing.exp) {
+        signedCacheRef.current.set(key, { path: entry.path, exp: entry.exp });
+        updated += 1;
+      }
+    }
+    if (updated > 0 && mountedRef.current) {
+      setCacheVersion((v) => v + 1);
+    }
+  }, []);
+
+  const fetchBridgeFeed = useCallback(
+    async (
+      offset: number,
+      limit = 60,
+      snapshotId?: string | null,
+      signal?: AbortSignal,
+    ): Promise<BridgeFeedResponse> => {
+      const execute = async (allowRefreshRetry: boolean): Promise<BridgeFeedResponse> => {
+        if (forceOfflineRef.current || !bridgeOnlineRef.current) {
+          throw new Error("Mac Bridge 当前离线");
+        }
+        if (refreshPromiseRef.current) {
+          const online = await refreshPromiseRef.current;
+          if (!online || forceOfflineRef.current) {
+            throw new Error("Mac Bridge 当前离线");
+          }
+        }
+        const current = sessionRef.current;
+        const bridgeUrl = current?.bridge.bridgeUrl;
+        const token = current?.bridge.sessionToken;
+        if (!bridgeUrl || !token) {
+          throw new Error("缺少 Mac Bridge 会话凭证");
+        }
+
+        const reqGen = generationRef.current;
+        const reqBridgeUrl = bridgeUrl;
+        const safeOffset = Math.max(0, Math.floor(offset));
+        const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+        const qs = new URLSearchParams({
+          offset: String(safeOffset),
+          limit: String(safeLimit),
+        });
+        if (safeOffset > 0 && snapshotId) {
+          qs.set("snapshot", snapshotId);
+        }
+        const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/assets/feed?${qs.toString()}`, {
+          method: "GET",
+          signal,
+          headers: { authorization: `Bearer ${token}` },
+        });
+
+        if (res.status === 401 && allowRefreshRetry) {
+          const refreshedOnline = await loadSessionAndProbe();
+          if (refreshedOnline && !forceOfflineRef.current && !signal?.aborted) {
+            return execute(false);
+          }
+          throw new Error("Mac Bridge 会话凭证已失效，请重新连接");
+        }
+
+        if (res.status === 409) {
+          const body = (await res.json().catch(() => null)) as {
+            error?: { code?: string; message?: string };
+          } | null;
+          if (body?.error?.code === "SNAPSHOT_EXPIRED") {
+            throw new BridgeFeedSnapshotExpiredError(body.error.message);
+          }
+        }
+
+        if (!res.ok) {
+          throw new Error(`本机全库接口返回 HTTP ${res.status}`);
+        }
+
+        const data = (await res.json()) as BridgeFeedResponse;
+        const canPrimeCache =
+          !signal?.aborted &&
+          mountedRef.current &&
+          !forceOfflineRef.current &&
+          bridgeOnlineRef.current &&
+          generationRef.current === reqGen &&
+          sessionRef.current?.bridge.bridgeUrl === reqBridgeUrl;
+        if (canPrimeCache && Array.isArray(data.items) && typeof data.signExp === "number") {
+          primeSignedBridgePaths(
+            data.items.map((item) => ({
+              localId: item.localId,
+              size: "512" as const,
+              allowNetwork: false,
+              path: item.signedThumbPath,
+              exp: data.signExp,
+            })),
+          );
+        }
+        return data;
+      };
+
+      return execute(true);
+    },
+    [loadSessionAndProbe, primeSignedBridgePaths],
+  );
+
   const reportBridgeMediaFailure = useCallback(() => {
     const bridgeUrl = sessionRef.current?.bridge.bridgeUrl;
     if (
@@ -673,6 +798,8 @@ export function BridgeSessionProvider({
       invalidateSignedBridgePath,
       isBridgeAssetFailed,
       markBridgeAssetFailed,
+      primeSignedBridgePaths,
+      fetchBridgeFeed,
       reportBridgeMediaFailure,
     }),
     [
@@ -692,6 +819,8 @@ export function BridgeSessionProvider({
       invalidateSignedBridgePath,
       isBridgeAssetFailed,
       markBridgeAssetFailed,
+      primeSignedBridgePaths,
+      fetchBridgeFeed,
       reportBridgeMediaFailure,
     ],
   );

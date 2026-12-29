@@ -7,6 +7,9 @@ private final class TestIsolatedPhotoLibrary: PhotoLibraryPort, @unchecked Senda
     func totalAssetCount() -> Int { 0 }
     func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord] { [] }
     func fetchRecentAssets(days: Int) -> [PhotoAssetRecord] { [] }
+    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
+        AssetFeedPage(totalCount: 0, snapshotId: "", items: [])
+    }
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia {
         throw BridgeMediaError.notFound
     }

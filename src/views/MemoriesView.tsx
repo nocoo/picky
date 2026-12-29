@@ -1,11 +1,27 @@
-import { Badge, Button, Input, LayerCard, SegmentControl, StatCard, StatGrid } from "@nocoo/basalt";
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  LayerCard,
+  SegmentControl,
+  Spinner,
+  StatCard,
+  StatGrid,
+} from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
   Calendar,
+  ChevronLeft,
   ChevronRight,
   Clock,
+  Heart,
   Image,
   MapPin,
   RefreshCw,
@@ -14,8 +30,9 @@ import {
   Trash2,
   X,
 } from "@nocoo/basalt/icons";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
+import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import {
   MasonryDaySkeletonGrid,
@@ -32,7 +49,10 @@ import {
   syncPolicyTone,
 } from "../models/album.ts";
 import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
+import type { DesiredMediaSize } from "../models/media-router.ts";
+import { useBridgeSession } from "../viewmodels/BridgeSessionContext.tsx";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
+import { useBridgePhotoFeed } from "../viewmodels/useBridgePhotoFeed.ts";
 import {
   type TimelinePolicyFilter,
   useMemoriesTimeline,
@@ -240,7 +260,10 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
 
 export function MemoriesView() {
   const compact = useCompactViewport();
+  const { bridgeOnline, forceOfflinePreview } = useBridgeSession();
   const [viewMode, setViewMode] = useState<TimelineViewMode>("days");
+  const [lightboxPhotoId, setLightboxPhotoId] = useState<string | null>(null);
+  const [lightboxSize, setLightboxSize] = useState<DesiredMediaSize>("hd");
   const {
     days,
     filteredTotalDays,
@@ -259,9 +282,152 @@ export function MemoriesView() {
     searchResult,
     refresh,
     loadMore,
+    retryLoadMore,
   } = useMemoriesTimeline();
 
   const isSearching = searchInput.trim().length > 0;
+  const bridgeFeed = useBridgePhotoFeed({
+    enabled: !isSearching && viewMode === "photos" && policyFilter === "all",
+  });
+  const archivedDayKeys = useMemo(() => new Set(days.map((d) => d.dayKey)), [days]);
+  const pendingAdvanceIndexRef = useRef<number | null>(null);
+
+  // Close the full-library lightbox cleanly whenever Bridge goes offline, switches library,
+  // completes a snapshot reset/refresh, or the full-library feed becomes inactive.
+  useEffect(() => {
+    setLightboxPhotoId(null);
+    pendingAdvanceIndexRef.current = null;
+  }, [bridgeFeed.active, bridgeFeed.bridgeIdentity, bridgeFeed.resetGeneration]);
+
+  const lightboxIndex = useMemo(
+    () =>
+      bridgeFeed.active && lightboxPhotoId
+        ? bridgeFeed.photos.findIndex((p) => p.localId === lightboxPhotoId)
+        : -1,
+    [bridgeFeed.active, bridgeFeed.photos, lightboxPhotoId],
+  );
+  const lightboxPhoto = lightboxIndex >= 0 ? bridgeFeed.photos[lightboxIndex] : null;
+
+  // Never leave a stale lightboxPhotoId behind when the active list drops the selected photo;
+  // otherwise a controlled Dialog closed via open={false} could re-open on later scrolling.
+  useEffect(() => {
+    if (lightboxPhotoId !== null && lightboxIndex < 0) {
+      setLightboxPhotoId(null);
+      pendingAdvanceIndexRef.current = null;
+    }
+  }, [lightboxIndex, lightboxPhotoId]);
+
+  useEffect(() => {
+    if (!lightboxPhotoId) return;
+    setLightboxSize("hd");
+  }, [lightboxPhotoId]);
+
+  const bridgeLoadMore = bridgeFeed.loadMore;
+
+  // Pre-fetch the next page smoothly when browsing near the tail inside the Lightbox.
+  useEffect(() => {
+    if (
+      lightboxIndex >= 0 &&
+      bridgeFeed.hasMore &&
+      !bridgeFeed.loadingMore &&
+      !bridgeFeed.error &&
+      lightboxIndex >= bridgeFeed.photos.length - 6
+    ) {
+      bridgeLoadMore();
+    }
+  }, [
+    bridgeFeed.error,
+    bridgeFeed.hasMore,
+    bridgeFeed.loadingMore,
+    bridgeFeed.photos.length,
+    bridgeLoadMore,
+    lightboxIndex,
+  ]);
+
+  // Complete a deferred "next photo" jump once the appended page arrives.
+  useEffect(() => {
+    const pendingIdx = pendingAdvanceIndexRef.current;
+    if (pendingIdx === null) return;
+    if (lightboxIndex < 0) {
+      pendingAdvanceIndexRef.current = null;
+      return;
+    }
+    if (bridgeFeed.photos.length > pendingIdx + 1) {
+      const next = bridgeFeed.photos[pendingIdx + 1];
+      pendingAdvanceIndexRef.current = null;
+      if (next) setLightboxPhotoId(next.localId);
+    } else if (!bridgeFeed.loading && !bridgeFeed.loadingMore) {
+      pendingAdvanceIndexRef.current = null;
+    }
+  }, [
+    bridgeFeed.error,
+    bridgeFeed.hasMore,
+    bridgeFeed.loading,
+    bridgeFeed.loadingMore,
+    bridgeFeed.photos,
+    lightboxIndex,
+  ]);
+
+  const advanceLightboxPrev = useCallback(() => {
+    if (lightboxIndex <= 0) return;
+    pendingAdvanceIndexRef.current = null;
+    const prev = bridgeFeed.photos[lightboxIndex - 1];
+    if (prev) setLightboxPhotoId(prev.localId);
+  }, [bridgeFeed.photos, lightboxIndex]);
+
+  const advanceLightboxNext = useCallback(() => {
+    if (lightboxIndex < 0) return;
+    const immediateNext = bridgeFeed.photos[lightboxIndex + 1];
+    if (immediateNext) {
+      pendingAdvanceIndexRef.current = null;
+      setLightboxPhotoId(immediateNext.localId);
+      return;
+    }
+    if (bridgeFeed.hasMore) {
+      pendingAdvanceIndexRef.current = lightboxIndex;
+      if (bridgeFeed.error) {
+        bridgeFeed.retryLoadMore();
+      } else {
+        bridgeFeed.loadMore();
+      }
+    }
+  }, [bridgeFeed, lightboxIndex]);
+
+  useEffect(() => {
+    if (lightboxIndex < 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const target = e.target;
+      // Only skip inputs/radiogroups/sliders/tabs that genuinely consume arrow keys; keep
+      // arrow navigation active when focus sits on Dialog close or prev/next buttons.
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest(
+            'input, textarea, select, [role="radiogroup"], [role="slider"], [role="tablist"]',
+          ) !== null)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft" && lightboxIndex > 0) {
+        e.preventDefault();
+        advanceLightboxPrev();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        advanceLightboxNext();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [advanceLightboxNext, advanceLightboxPrev, lightboxIndex]);
+
+  const handleRefreshAll = () => {
+    refresh();
+    if (bridgeFeed.active) {
+      bridgeFeed.refresh();
+    }
+  };
+
   const otdCards =
     onThisDay && onThisDay.exactMatches.length > 0
       ? { title: `历史上的今天 (${onThisDay.monthDay})`, items: onThisDay.exactMatches }
@@ -287,7 +453,7 @@ export function MemoriesView() {
           title="时光回忆"
           description="按天还原生活轨迹与故事；Mac Bridge 在线直出原图，离线自动降级云端 R2 预览。"
           actions={
-            <Button size="sm" variant="secondary" onClick={refresh}>
+            <Button size="sm" variant="secondary" onClick={handleRefreshAll}>
               <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
               刷新
             </Button>
@@ -611,9 +777,17 @@ export function MemoriesView() {
             actions={
               <div className="flex flex-wrap items-center gap-basalt-layout-sm">
                 <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
-                  {filteredTotalDays > days.length
-                    ? `已加载 ${days.length} / 共 ${filteredTotalDays} 天`
-                    : `共 ${filteredTotalDays} 天`}
+                  {viewMode === "photos" && bridgeFeed.active
+                    ? bridgeFeed.loading && bridgeFeed.photos.length === 0
+                      ? "正在连接本机 Apple Photos 全库..."
+                      : bridgeFeed.error && bridgeFeed.photos.length === 0
+                        ? "本机全库连接失败"
+                        : bridgeFeed.totalCount === 0
+                          ? "本机 Apple Photos 全库 · 0 张"
+                          : `本机 Apple Photos 全库 · 已载入 ${bridgeFeed.photos.length.toLocaleString()} / ${bridgeFeed.totalCount.toLocaleString()} 张`
+                    : filteredTotalDays > days.length
+                      ? `已加载 ${days.length} / 共 ${filteredTotalDays} 天`
+                      : `共 ${filteredTotalDays} 天`}
                 </span>
                 <SegmentControl
                   appearance="surface"
@@ -625,7 +799,73 @@ export function MemoriesView() {
               </div>
             }
           >
-            {loading && days.length === 0 ? (
+            {viewMode === "photos" && bridgeFeed.active ? (
+              bridgeFeed.loading && bridgeFeed.photos.length === 0 ? (
+                <MasonryPhotoSkeletonGrid count={18} />
+              ) : bridgeFeed.error && bridgeFeed.photos.length === 0 ? (
+                <Banner
+                  tone="danger"
+                  title="无法读取本机 Apple Photos 全库"
+                  description={bridgeFeed.error}
+                  action={<Banner.Action onClick={bridgeFeed.refresh}>重试</Banner.Action>}
+                />
+              ) : bridgeFeed.photos.length === 0 ? (
+                <LayerCard>
+                  <LayerCard.Empty
+                    title="本机 Apple Photos 暂无照片"
+                    description="请确认系统照片库已完成授权，或切换回「故事卡片」查看云端归档。"
+                    icon={<Image aria-hidden="true" className="size-5" />}
+                  />
+                </LayerCard>
+              ) : (
+                <div className="space-y-basalt-layout">
+                  <MasonryGrid
+                    items={bridgeFeed.photos}
+                    variant="gallery"
+                    getKey={(photo) => photo.localId}
+                    getWeight={(photo) => photoMasonryWeight(photo)}
+                    renderItem={(photo) => {
+                      const badges = photo.isFavorite ? (
+                        <Badge tone="danger" variant="soft">
+                          <Heart aria-hidden="true" className="mr-0.5 size-3" />
+                          收藏
+                        </Badge>
+                      ) : null;
+                      return (
+                        <MasonryPhotoCard
+                          photo={photo}
+                          onSelect={(id) => setLightboxPhotoId(id)}
+                          topLeftBadges={badges}
+                          metaLeft={
+                            <span className="font-mono tabular-nums">
+                              {photo.dayKey}{" "}
+                              {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)}
+                            </span>
+                          }
+                          metaRight={
+                            photo.isScreenshot ? (
+                              <span>{formatCategoryLabel("screenshot")}</span>
+                            ) : undefined
+                          }
+                          caption={photo.filename}
+                        />
+                      );
+                    }}
+                  />
+                  <InfiniteScrollSentinel
+                    hasMore={bridgeFeed.hasMore}
+                    loading={bridgeFeed.loadingMore}
+                    error={bridgeFeed.error}
+                    itemCount={bridgeFeed.photos.length}
+                    onLoadMore={bridgeFeed.loadMore}
+                    onRetry={bridgeFeed.retryLoadMore}
+                    loadingLabel={`正在载入更多本机照片（已载入 ${bridgeFeed.photos.length.toLocaleString()} / ${bridgeFeed.totalCount.toLocaleString()}）...`}
+                    loadMoreLabel={`继续加载（剩余 ${Math.max(0, bridgeFeed.totalCount - bridgeFeed.photos.length).toLocaleString()} 张）`}
+                    endLabel={`已浏览全部 ${bridgeFeed.totalCount.toLocaleString()} 张本机 Apple Photos`}
+                  />
+                </div>
+              )
+            ) : loading && days.length === 0 ? (
               viewMode === "photos" ? (
                 <MasonryPhotoSkeletonGrid count={12} />
               ) : (
@@ -678,13 +918,17 @@ export function MemoriesView() {
                     />
                   </LayerCard>
                 )}
-                {hasMore ? (
-                  <div className="flex justify-center">
-                    <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
-                      加载更多日期（剩余 {filteredTotalDays - days.length} 天）
-                    </Button>
-                  </div>
-                ) : null}
+                <InfiniteScrollSentinel
+                  hasMore={hasMore}
+                  loading={loadingMore}
+                  error={error}
+                  itemCount={days.length}
+                  onLoadMore={loadMore}
+                  onRetry={retryLoadMore}
+                  loadingLabel="正在加载更多日期的照片..."
+                  loadMoreLabel={`加载更多日期（剩余 ${Math.max(0, filteredTotalDays - days.length)} 天）`}
+                  endLabel={`已加载全部 ${filteredTotalDays} 天云端归档照片`}
+                />
               </div>
             ) : (
               <div className="space-y-basalt-layout">
@@ -695,18 +939,129 @@ export function MemoriesView() {
                   getWeight={dayCardWeight}
                   renderItem={(day) => <DayMasonryCard day={day} />}
                 />
-                {hasMore ? (
-                  <div className="flex justify-center">
-                    <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
-                      加载更多日期（剩余 {filteredTotalDays - days.length} 天）
-                    </Button>
-                  </div>
-                ) : null}
+                <InfiniteScrollSentinel
+                  hasMore={hasMore}
+                  loading={loadingMore}
+                  error={error}
+                  itemCount={days.length}
+                  onLoadMore={loadMore}
+                  onRetry={retryLoadMore}
+                  loadingLabel="正在加载更多每日故事..."
+                  loadMoreLabel={`加载更多日期（剩余 ${Math.max(0, filteredTotalDays - days.length)} 天）`}
+                  endLabel={`已显示全部 ${filteredTotalDays} 天归档故事`}
+                />
               </div>
             )}
           </SectionRule>
         </>
       )}
+
+      {/* Full-Library Lightbox Dialog */}
+      <Dialog
+        open={lightboxPhoto !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            pendingAdvanceIndexRef.current = null;
+            setLightboxPhotoId(null);
+          }
+        }}
+      >
+        <DialogContent size="xl">
+          {lightboxPhoto ? (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex flex-wrap items-center gap-basalt-space-lg">
+                  <span className="font-mono">{lightboxPhoto.filename}</span>
+                  {lightboxPhoto.isFavorite ? (
+                    <Badge tone="danger" variant="soft">
+                      <Heart aria-hidden="true" className="mr-0.5 size-3" />
+                      收藏
+                    </Badge>
+                  ) : null}
+                  {lightboxPhoto.isScreenshot ? (
+                    <Badge tone="neutral" variant="soft">
+                      截图
+                    </Badge>
+                  ) : null}
+                </DialogTitle>
+                <DialogDescription>
+                  {lightboxPhoto.dayKey}{" "}
+                  {formatTimeOfDay(lightboxPhoto.creationTs, lightboxPhoto.captureTzOffset)} ·{" "}
+                  {lightboxPhoto.pixelWidth}×{lightboxPhoto.pixelHeight}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-basalt-layout">
+                <div className="relative overflow-hidden rounded-basalt-md bg-basalt-background">
+                  <PhotoFrame
+                    photo={lightboxPhoto}
+                    desiredSize={lightboxSize}
+                    loading="eager"
+                    className="flex max-h-[58vh] min-h-64 items-center justify-center"
+                    imgClassName="max-h-[58vh] w-auto max-w-full object-contain"
+                    showSourceBadge
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
+                  <div className="flex items-center gap-basalt-space-lg">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={lightboxIndex <= 0}
+                      onClick={advanceLightboxPrev}
+                    >
+                      <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
+                      上一张
+                    </Button>
+                    <span className="font-mono text-basalt-sm tabular-nums text-basalt-muted-foreground">
+                      {lightboxIndex + 1} /{" "}
+                      {(bridgeFeed.totalCount || bridgeFeed.photos.length).toLocaleString()}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={
+                        lightboxIndex >= bridgeFeed.photos.length - 1 && !bridgeFeed.hasMore
+                      }
+                      aria-busy={
+                        lightboxIndex >= bridgeFeed.photos.length - 1 && bridgeFeed.loadingMore
+                          ? true
+                          : undefined
+                      }
+                      onClick={advanceLightboxNext}
+                    >
+                      {lightboxIndex >= bridgeFeed.photos.length - 1 && bridgeFeed.loadingMore ? (
+                        <Spinner size="sm" className="mr-1.5" />
+                      ) : null}
+                      下一张
+                      <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+                    </Button>
+                    {archivedDayKeys.has(lightboxPhoto.dayKey) ? (
+                      <Button asChild size="sm" variant="ghost">
+                        <Link to={`/day/${lightboxPhoto.dayKey}`}>打开当日剧场</Link>
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {bridgeOnline && !forceOfflinePreview ? (
+                    <SegmentControl
+                      appearance="surface"
+                      aria-label="灯箱清晰度选择"
+                      value={lightboxSize}
+                      onValueChange={(val) => setLightboxSize(val as DesiredMediaSize)}
+                      options={[
+                        { value: "hd", label: "Bridge 2048px" },
+                        { value: "original", label: "Apple 原图" },
+                      ]}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
