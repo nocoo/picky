@@ -22,9 +22,10 @@ import {
   MapPin,
   RefreshCw,
   WandSparkles,
+  X,
 } from "@nocoo/basalt/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import { MasonryPhotoSkeletonGrid } from "../components/PageSkeletons.tsx";
@@ -33,10 +34,12 @@ import {
   type AlbumPhoto,
   type DaySummary,
   formatCategoryLabel,
+  formatDayHeading,
   formatSyncPolicyLabel,
   formatTimeOfDay,
   syncPolicyTone,
 } from "../models/album.ts";
+import { isValidDayKeyString } from "../models/calendar.ts";
 import { photoMasonryWeight } from "../models/masonry.ts";
 import type { DesiredMediaSize } from "../models/media-router.ts";
 import { type PhotoDayGroup, groupPhotosByDay } from "../models/organize.ts";
@@ -115,7 +118,7 @@ function DayDividerStoryStrip({
           <Button asChild size="sm" variant={hasStory ? "secondary" : "default"}>
             <Link to={`/organize/${group.dayKey}`}>
               <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
-              {hasStory ? "重新整理与编辑故事" : "AI 整理并生成故事"}
+              {hasStory ? "编辑故事" : "AI 整理"}
             </Link>
           </Button>
         </div>
@@ -132,11 +135,11 @@ function DayDividerStoryStrip({
                 to={`/day/${group.dayKey}`}
                 className="text-basalt-base font-semibold text-basalt-foreground transition-colors hover:text-basalt-primary"
               >
-                {cloudDay.storyTitle ?? `${group.dayKey} 的生活记录`}
+                {cloudDay.storyTitle ?? group.dayKey}
               </Link>
               {cloudDay.triageStatus === "done" ? (
                 <Badge tone="success" variant="soft">
-                  已整理同步
+                  已整理
                 </Badge>
               ) : null}
               {cloudDay.keyActivities.slice(0, 3).map((act) => (
@@ -158,31 +161,28 @@ function DayDividerStoryStrip({
           </div>
         </LayerCard>
       ) : cloudStatus === "error" ? (
-        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-danger/50 bg-basalt-danger/5 px-basalt-card py-basalt-space-lg">
-          <p className="text-basalt-sm text-basalt-danger">
-            暂时无法查询这一天的云端故事状态，可重试查询或直接进入整理工作台。
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-danger/50 bg-basalt-danger/5 px-basalt-card py-basalt-space-md">
+          <span className="text-basalt-xs text-basalt-danger">云端状态查询失败</span>
           <Button size="sm" variant="ghost" onClick={onRetryCloudDay}>
-            重试查询
+            重试
           </Button>
         </div>
       ) : cloudStatus === "loading" ? (
-        <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-dashed border-basalt-border/60 bg-basalt-muted/20 px-basalt-card py-basalt-space-lg text-basalt-sm text-basalt-muted-foreground">
+        <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-dashed border-basalt-border/60 bg-basalt-muted/20 px-basalt-card py-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
           <Spinner size="sm" />
-          <span>正在核对云端每日故事状态...</span>
+          <span>加载中</span>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/80 bg-basalt-muted/25 px-basalt-card py-basalt-space-lg">
-          <p className="text-basalt-sm text-basalt-muted-foreground">
-            {bridgeOnline
-              ? "这一天尚未生成每日故事 · 可一键启动 AI 筛选废片、连拍去重并生成故事同步到云端。"
-              : "这一天尚未归档云端故事 · 连接本机 Mac Bridge 后可一键 AI 整理并同步。"}
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/80 bg-basalt-muted/25 px-basalt-card py-basalt-space-md">
+          <span className="inline-flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+            <WandSparkles aria-hidden="true" className="size-3.5" />
+            {bridgeOnline ? "未整理" : "未归档"}
+          </span>
           <Link
             to={`/organize/${group.dayKey}`}
-            className="text-basalt-sm font-medium text-basalt-primary hover:underline"
+            className="text-basalt-xs font-medium text-basalt-primary hover:underline"
           >
-            打开整理工作台 →
+            去整理 →
           </Link>
         </div>
       )}
@@ -192,8 +192,14 @@ function DayDividerStoryStrip({
 
 export function PhotosView() {
   const compact = useCompactViewport();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawDayParam = searchParams.get("day");
+  const anchorDay = isValidDayKeyString(rawDayParam) ? rawDayParam : null;
+
   const { bridgeOnline, forceOfflinePreview } = useBridgeSession();
   const [groupByDay, setGroupByDay] = useState<boolean>(readStoredGroupByDay);
+  const effectiveGroupByDay = anchorDay !== null ? true : groupByDay;
+
   // P3-3: Keep lightbox photoId & desiredSize in ONE atomic state so navigating next/prev
   // resets resolution to HD in the exact same render (zero extra original-resolution fetch!).
   const [lightboxState, setLightboxState] = useState<{
@@ -203,8 +209,14 @@ export function PhotosView() {
   const lightboxPhotoId = lightboxState?.photoId ?? null;
   const lightboxSize: DesiredMediaSize = lightboxState?.size ?? "hd";
 
-  const bridgeFeed = useBridgePhotoFeed({ enabled: true });
-  const cloudFallback = useMemoriesTimeline();
+  const bridgeFeed = useBridgePhotoFeed({ enabled: true, untilDay: anchorDay });
+  const cloudFallback = useMemoriesTimeline({ untilDay: anchorDay });
+
+  const clearAnchorDay = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("day");
+    setSearchParams(next, { replace: false });
+  }, [searchParams, setSearchParams]);
 
   const toggleGroupByDay = useCallback((next: boolean) => {
     setGroupByDay(next);
@@ -220,25 +232,59 @@ export function PhotosView() {
     return cloudFallback.days.flatMap((day) => day.highlights);
   }, [bridgeFeed.active, bridgeFeed.photos, cloudFallback.days]);
 
-  const dayGroups = useMemo(() => groupPhotosByDay(activePhotos), [activePhotos]);
-  const visibleDayKeys = useMemo(() => dayGroups.map((g) => g.dayKey), [dayGroups]);
+  const cloudAnchorDay = useMemo(
+    () => (anchorDay ? (cloudFallback.days.find((d) => d.dayKey === anchorDay) ?? null) : null),
+    [anchorDay, cloudFallback.days],
+  );
+
+  const dayGroups: readonly (PhotoDayGroup & { readonly isCloudOnly?: boolean })[] = useMemo(() => {
+    const base = groupPhotosByDay(activePhotos);
+    if (
+      bridgeFeed.active &&
+      anchorDay &&
+      !base.some((g) => g.dayKey === anchorDay) &&
+      cloudAnchorDay &&
+      cloudAnchorDay.highlights.length > 0
+    ) {
+      return [
+        {
+          dayKey: anchorDay,
+          heading: formatDayHeading(anchorDay),
+          photos: cloudAnchorDay.highlights,
+          isCloudOnly: true,
+        },
+        ...base,
+      ];
+    }
+    return base;
+  }, [activePhotos, anchorDay, bridgeFeed.active, cloudAnchorDay]);
+
+  const visibleBridgeDayKeys = useMemo(
+    () => dayGroups.filter((g) => !g.isCloudOnly).map((g) => g.dayKey),
+    [dayGroups],
+  );
 
   // Hydrate cloud story cards for EVERY day currently present in the local Apple Photos waterfall.
   const {
     daysByKey: cloudDaysByKey,
     statusByKey: cloudStatusByKey,
     refreshKeys: refreshCloudDays,
-  } = useCloudDaysByKeys(bridgeFeed.active ? visibleDayKeys : []);
+  } = useCloudDaysByKeys(bridgeFeed.active ? visibleBridgeDayKeys : []);
 
-  // Merge offline timeline days into the same lookup map so both online and offline render uniformly.
+  // Merge offline timeline days (and any cloud-only anchor day) into one uniform lookup map.
   const mergedDaysByKey = useMemo(() => {
-    if (bridgeFeed.active) return cloudDaysByKey;
+    if (bridgeFeed.active) {
+      if (cloudAnchorDay && !cloudDaysByKey[cloudAnchorDay.dayKey]) {
+        return { ...cloudDaysByKey, [cloudAnchorDay.dayKey]: cloudAnchorDay };
+      }
+      return cloudDaysByKey;
+    }
     const map: Record<string, DaySummary> = {};
     for (const day of cloudFallback.days) {
       map[day.dayKey] = day;
     }
     return map;
-  }, [bridgeFeed.active, cloudDaysByKey, cloudFallback.days]);
+  }, [bridgeFeed.active, cloudAnchorDay, cloudDaysByKey, cloudFallback.days]);
 
   const pendingAdvanceIndexRef = useRef<number | null>(null);
 
@@ -360,17 +406,29 @@ export function PhotosView() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [advanceLightboxNext, advanceLightboxPrev, lightboxIndex]);
 
+  const bridgeHasAnchorDay = useMemo(
+    () =>
+      Boolean(
+        bridgeFeed.active && anchorDay && bridgeFeed.photos.some((p) => p.dayKey === anchorDay),
+      ),
+    [anchorDay, bridgeFeed.active, bridgeFeed.photos],
+  );
+
   const handleRefreshAll = () => {
     if (bridgeFeed.active) {
       bridgeFeed.refresh();
       refreshCloudDays();
+      if (anchorDay) {
+        cloudFallback.refresh();
+      }
     } else {
       cloudFallback.refresh();
     }
   };
 
   const renderPhotoCard = useCallback(
-    (photo: AlbumPhoto, showDateInMeta: boolean) => {
+    (photo: AlbumPhoto, showDateInMeta: boolean, isCloudOnlyGroup = false) => {
+      const useBridgeLightbox = bridgeFeed.active && !isCloudOnlyGroup;
       const badges = photo.isFavorite ? (
         <Badge tone="danger" variant="soft">
           <Heart aria-hidden="true" className="mr-0.5 size-3" />
@@ -382,9 +440,9 @@ export function PhotosView() {
         <MasonryPhotoCard
           photo={photo}
           onSelect={
-            bridgeFeed.active ? (id) => setLightboxState({ photoId: id, size: "hd" }) : undefined
+            useBridgeLightbox ? (id) => setLightboxState({ photoId: id, size: "hd" }) : undefined
           }
-          href={bridgeFeed.active ? undefined : `/day/${photo.dayKey}`}
+          href={useBridgeLightbox ? undefined : `/day/${photo.dayKey}`}
           topLeftBadges={badges}
           metaLeft={
             <span className="font-mono tabular-nums">
@@ -402,16 +460,32 @@ export function PhotosView() {
   );
 
   const isLoadingInitial = bridgeFeed.active
-    ? bridgeFeed.loading && bridgeFeed.photos.length === 0
+    ? (bridgeFeed.loading && bridgeFeed.photos.length === 0) ||
+      (anchorDay !== null && dayGroups.length === 0 && cloudFallback.loading)
     : cloudFallback.loading && cloudFallback.days.length === 0;
 
-  const isEmpty = !isLoadingInitial && activePhotos.length === 0;
+  const isEmpty = !isLoadingInitial && dayGroups.length === 0 && activePhotos.length === 0;
 
   const statusSummary = bridgeFeed.active
     ? bridgeFeed.totalCount > 0
-      ? `本机 Apple Photos 全库直连 · 已载入 ${bridgeFeed.photos.length.toLocaleString()} / ${bridgeFeed.totalCount.toLocaleString()} 张`
-      : "本机 Apple Photos 全库直连"
-    : `云端 R2 降级模式 · 已载入 ${cloudFallback.days.length} / ${cloudFallback.filteredTotalDays} 天精选预览`;
+      ? `${bridgeFeed.photos.length.toLocaleString()} / ${bridgeFeed.totalCount.toLocaleString()} 张`
+      : undefined
+    : `云端 ${cloudFallback.days.length} / ${cloudFallback.filteredTotalDays} 天`;
+
+  const scrolledAnchorRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!anchorDay) {
+      scrolledAnchorRef.current = null;
+      return;
+    }
+    if (scrolledAnchorRef.current === anchorDay) return;
+    if (!dayGroups.some((g) => g.dayKey === anchorDay)) return;
+    scrolledAnchorRef.current = anchorDay;
+    const el = document.querySelector(`[data-day-key="${anchorDay}"]`);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [anchorDay, dayGroups]);
 
   return (
     <div className="space-y-basalt-layout-lg">
@@ -420,11 +494,27 @@ export function PhotosView() {
           title="照片瀑布流"
           description={statusSummary}
           actions={
-            <div className="flex flex-wrap items-center gap-basalt-space-lg">
+            <div className="flex flex-wrap items-center gap-basalt-space-md">
+              {anchorDay ? (
+                <div className="flex items-center gap-1 rounded-basalt-md border border-basalt-primary/40 bg-basalt-primary/10 py-0.5 pr-1 pl-2.5 text-basalt-xs font-medium text-basalt-foreground">
+                  <Calendar aria-hidden="true" className="size-3.5 text-basalt-primary" />
+                  <span className="font-mono tabular-nums">{anchorDay}</span>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label="回到最新照片"
+                    onClick={clearAnchorDay}
+                    className="size-5 text-basalt-muted-foreground hover:text-basalt-foreground"
+                  >
+                    <X aria-hidden="true" className="size-3" />
+                  </Button>
+                </div>
+              ) : null}
               <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-basalt-border/70 bg-basalt-card px-3 py-1.5">
                 <Switch
                   id="photos-group-by-day"
-                  checked={groupByDay}
+                  checked={effectiveGroupByDay}
+                  disabled={anchorDay !== null}
                   onCheckedChange={toggleGroupByDay}
                 />
                 <label
@@ -435,14 +525,18 @@ export function PhotosView() {
                 </label>
               </div>
               <Button asChild size="sm" variant="secondary">
-                <Link to="/organize">
+                <Link to={anchorDay ? `/organize/${anchorDay}` : "/organize"}>
                   <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
                   每日整理
                 </Link>
               </Button>
-              <Button size="sm" variant="secondary" onClick={handleRefreshAll}>
-                <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
-                刷新
+              <Button
+                size="icon-sm"
+                variant="secondary"
+                aria-label="刷新"
+                onClick={handleRefreshAll}
+              >
+                <RefreshCw aria-hidden="true" className="size-3.5" />
               </Button>
             </div>
           }
@@ -450,26 +544,46 @@ export function PhotosView() {
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
           <div className="flex items-center gap-basalt-space-md">
-            <Switch
-              id="photos-group-by-day-mobile"
-              checked={groupByDay}
-              onCheckedChange={toggleGroupByDay}
-            />
-            <label
-              htmlFor="photos-group-by-day-mobile"
-              className="cursor-pointer select-none text-basalt-sm font-medium text-basalt-foreground"
-            >
-              按天分组
-            </label>
+            {anchorDay ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={`回到最新照片（当前 ${anchorDay}）`}
+                onClick={clearAnchorDay}
+              >
+                <Calendar aria-hidden="true" className="mr-1 size-3.5" />
+                <span className="font-mono">{anchorDay}</span>
+                <X aria-hidden="true" className="ml-1 size-3" />
+              </Button>
+            ) : (
+              <>
+                <Switch
+                  id="photos-group-by-day-mobile"
+                  checked={effectiveGroupByDay}
+                  onCheckedChange={toggleGroupByDay}
+                />
+                <label
+                  htmlFor="photos-group-by-day-mobile"
+                  className="cursor-pointer select-none text-basalt-sm font-medium text-basalt-foreground"
+                >
+                  按天分组
+                </label>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-basalt-space-md">
             <Button asChild size="sm" variant="secondary">
-              <Link to="/organize">
+              <Link to={anchorDay ? `/organize/${anchorDay}` : "/organize"}>
                 <WandSparkles aria-hidden="true" className="mr-1 size-3.5" />
                 每日整理
               </Link>
             </Button>
-            <Button size="sm" variant="ghost" onClick={handleRefreshAll} aria-label="刷新照片流">
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={handleRefreshAll}
+              aria-label="刷新照片流"
+            >
               <RefreshCw aria-hidden="true" className="size-3.5" />
             </Button>
           </div>
@@ -479,14 +593,24 @@ export function PhotosView() {
       {bridgeFeed.active && bridgeFeed.error && bridgeFeed.photos.length === 0 ? (
         <Banner
           tone="danger"
-          title="无法读取本机 Apple Photos 全库"
+          title="读取本机照片失败"
           description={bridgeFeed.error}
           action={<Banner.Action onClick={bridgeFeed.retryLoadMore}>重试</Banner.Action>}
         />
       ) : !bridgeFeed.active && cloudFallback.error ? (
         <Banner
           tone="danger"
-          title="无法加载云端照片预览"
+          title="加载云端预览失败"
+          description={cloudFallback.error}
+          action={<Banner.Action onClick={cloudFallback.refresh}>重试</Banner.Action>}
+        />
+      ) : null}
+
+      {bridgeFeed.active && anchorDay && !bridgeHasAnchorDay && cloudFallback.error ? (
+        <Banner
+          tone="warning"
+          size="sm"
+          title={`加载 ${anchorDay} 云端归档失败`}
           description={cloudFallback.error}
           action={<Banner.Action onClick={cloudFallback.refresh}>重试</Banner.Action>}
         />
@@ -497,40 +621,50 @@ export function PhotosView() {
       ) : isEmpty ? (
         <LayerCard>
           <LayerCard.Empty
-            title="暂无可展示的照片"
-            description={
-              bridgeFeed.active
-                ? "本机 Apple Photos 图库暂无照片，或在系统隐私设置中授予 PickyBridge 完整相册权限。"
-                : "当前离线且云端尚未归档照片，连接本机 Mac Bridge 后可直连全库并整理同步。"
-            }
+            title="暂无照片"
+            description={anchorDay ? `${anchorDay} 及之前无照片` : undefined}
             icon={<Calendar aria-hidden="true" className="size-5" />}
+            action={
+              anchorDay ? (
+                <Button size="sm" variant="secondary" onClick={clearAnchorDay}>
+                  查看全部最新
+                </Button>
+              ) : undefined
+            }
           />
         </LayerCard>
-      ) : groupByDay ? (
+      ) : effectiveGroupByDay ? (
         <div className="space-y-basalt-layout-lg">
           {dayGroups.map((group, idx) => (
             <section
               key={group.dayKey}
+              data-day-key={group.dayKey}
               aria-label={`${group.dayKey} 照片分组`}
               className={
                 idx === 0
-                  ? "space-y-basalt-layout"
-                  : "space-y-basalt-layout border-t border-dashed border-basalt-border pt-basalt-layout-lg"
+                  ? group.dayKey === anchorDay
+                    ? "space-y-basalt-layout scroll-mt-4 rounded-basalt-lg border border-basalt-primary/35 bg-basalt-primary/[0.03] p-basalt-card"
+                    : "space-y-basalt-layout scroll-mt-4"
+                  : "space-y-basalt-layout scroll-mt-4 border-t border-dashed border-basalt-border pt-basalt-layout-lg"
               }
             >
               <DayDividerStoryStrip
                 group={group}
                 cloudDay={mergedDaysByKey[group.dayKey]}
-                cloudStatus={bridgeFeed.active ? cloudStatusByKey[group.dayKey] : "loaded"}
+                cloudStatus={
+                  bridgeFeed.active && !group.isCloudOnly
+                    ? cloudStatusByKey[group.dayKey]
+                    : "loaded"
+                }
                 onRetryCloudDay={() => refreshCloudDays([group.dayKey])}
-                bridgeOnline={bridgeOnline && !forceOfflinePreview}
+                bridgeOnline={bridgeOnline && !forceOfflinePreview && !group.isCloudOnly}
               />
               <MasonryGrid
                 items={group.photos}
                 variant="gallery"
                 getKey={(photo) => photo.localId}
                 getWeight={(photo) => photoMasonryWeight(photo)}
-                renderItem={(photo) => renderPhotoCard(photo, false)}
+                renderItem={(photo) => renderPhotoCard(photo, false, Boolean(group.isCloudOnly))}
               />
             </section>
           ))}
@@ -546,17 +680,19 @@ export function PhotosView() {
       )}
 
       {bridgeFeed.active ? (
-        <InfiniteScrollSentinel
-          hasMore={bridgeFeed.hasMore}
-          loading={bridgeFeed.loadingMore}
-          error={bridgeFeed.photos.length > 0 ? bridgeFeed.error : null}
-          itemCount={bridgeFeed.photos.length}
-          onLoadMore={bridgeFeed.loadMore}
-          onRetry={bridgeFeed.retryLoadMore}
-          loadingLabel={`正在载入更多本机照片（已载入 ${bridgeFeed.photos.length.toLocaleString()} / ${bridgeFeed.totalCount.toLocaleString()}）...`}
-          loadMoreLabel={`继续加载（剩余 ${Math.max(0, bridgeFeed.totalCount - bridgeFeed.photos.length).toLocaleString()} 张）`}
-          endLabel={`已浏览全部 ${bridgeFeed.totalCount.toLocaleString()} 张本机 Apple Photos`}
-        />
+        bridgeFeed.photos.length > 0 || bridgeFeed.hasMore || Boolean(bridgeFeed.error) ? (
+          <InfiniteScrollSentinel
+            hasMore={bridgeFeed.hasMore}
+            loading={bridgeFeed.loadingMore}
+            error={bridgeFeed.photos.length > 0 ? bridgeFeed.error : null}
+            itemCount={bridgeFeed.photos.length}
+            onLoadMore={bridgeFeed.loadMore}
+            onRetry={bridgeFeed.retryLoadMore}
+            loadingLabel="加载中..."
+            loadMoreLabel={`加载更多（剩余 ${Math.max(0, bridgeFeed.totalCount - bridgeFeed.photos.length).toLocaleString()} 张）`}
+            endLabel={`共 ${bridgeFeed.totalCount.toLocaleString()} 张`}
+          />
+        ) : null
       ) : (
         <InfiniteScrollSentinel
           hasMore={cloudFallback.hasMore}
@@ -565,9 +701,9 @@ export function PhotosView() {
           itemCount={cloudFallback.days.length}
           onLoadMore={cloudFallback.loadMore}
           onRetry={cloudFallback.retryLoadMore}
-          loadingLabel="正在加载更多日期的云端照片..."
-          loadMoreLabel={`加载更多日期（剩余 ${Math.max(0, cloudFallback.filteredTotalDays - cloudFallback.days.length)} 天）`}
-          endLabel={`已显示全部 ${cloudFallback.filteredTotalDays} 天云端归档照片`}
+          loadingLabel="加载中..."
+          loadMoreLabel={`加载更多（剩余 ${Math.max(0, cloudFallback.filteredTotalDays - cloudFallback.days.length)} 天）`}
+          endLabel={`共 ${cloudFallback.filteredTotalDays} 天`}
         />
       )}
 

@@ -87,6 +87,7 @@ export interface BridgeSessionState {
     limit?: number,
     snapshotId?: string | null,
     signal?: AbortSignal,
+    untilDay?: string | null,
   ) => Promise<BridgeFeedResponse>;
   readonly fetchBridgeDayAssets: (
     dayKey: string,
@@ -96,6 +97,10 @@ export interface BridgeSessionState {
     offset?: number,
     limit?: number,
     around?: string | null,
+    signal?: AbortSignal,
+  ) => Promise<BridgeDayCalendarResponse>;
+  readonly fetchBridgeCalendarScope: (
+    scope: { readonly year?: number; readonly month?: string },
     signal?: AbortSignal,
   ) => Promise<BridgeDayCalendarResponse>;
   readonly analyzeBridgeDay: (
@@ -700,6 +705,7 @@ export function BridgeSessionProvider({
       limit = 60,
       snapshotId?: string | null,
       signal?: AbortSignal,
+      untilDay?: string | null,
     ): Promise<BridgeFeedResponse> => {
       const execute = async (allowRefreshRetry: boolean): Promise<BridgeFeedResponse> => {
         if (forceOfflineRef.current || !bridgeOnlineRef.current) {
@@ -728,6 +734,9 @@ export function BridgeSessionProvider({
         });
         if (safeOffset > 0 && snapshotId) {
           qs.set("snapshot", snapshotId);
+        }
+        if (untilDay) {
+          qs.set("untilDay", untilDay);
         }
         const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/assets/feed?${qs.toString()}`, {
           method: "GET",
@@ -926,6 +935,39 @@ export function BridgeSessionProvider({
     [callAuthenticatedBridge, primeSignedBridgePaths],
   );
 
+  const fetchBridgeCalendarScope = useCallback(
+    async (
+      scope: { readonly year?: number; readonly month?: string },
+      signal?: AbortSignal,
+    ): Promise<BridgeDayCalendarResponse> => {
+      const qs = new URLSearchParams();
+      if (scope.month) {
+        qs.set("month", scope.month);
+      } else if (scope.year !== undefined) {
+        qs.set("year", String(scope.year));
+      }
+      return callAuthenticatedBridge<BridgeDayCalendarResponse>(`/days/calendar?${qs.toString()}`, {
+        method: "GET",
+        signal,
+        errorLabel: "本机日历视图接口",
+        onSuccess: (data) => {
+          if (Array.isArray(data.items) && typeof data.signExp === "number") {
+            primeSignedBridgePaths(
+              data.items.map((item) => ({
+                localId: item.coverLocalId,
+                size: "512" as const,
+                allowNetwork: false,
+                path: item.coverSignedThumbPath,
+                exp: data.signExp,
+              })),
+            );
+          }
+        },
+      });
+    },
+    [callAuthenticatedBridge, primeSignedBridgePaths],
+  );
+
   const analyzeBridgeDay = useCallback(
     async (
       dayKey: string,
@@ -1003,6 +1045,7 @@ export function BridgeSessionProvider({
       fetchBridgeFeed,
       fetchBridgeDayAssets,
       fetchBridgeDayCalendar,
+      fetchBridgeCalendarScope,
       analyzeBridgeDay,
       commitBridgeDay,
       reportBridgeMediaFailure,
@@ -1028,6 +1071,7 @@ export function BridgeSessionProvider({
       fetchBridgeFeed,
       fetchBridgeDayAssets,
       fetchBridgeDayCalendar,
+      fetchBridgeCalendarScope,
       analyzeBridgeDay,
       commitBridgeDay,
       reportBridgeMediaFailure,

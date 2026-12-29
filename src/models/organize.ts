@@ -56,6 +56,7 @@ export interface BridgeDayCalendarResponse {
   readonly aroundIndex?: number | null;
   readonly newerDayKey?: string | null;
   readonly olderDayKey?: string | null;
+  readonly availableYears?: readonly number[];
   readonly signExp: number;
   readonly items: readonly BridgeDayCalendarItem[];
 }

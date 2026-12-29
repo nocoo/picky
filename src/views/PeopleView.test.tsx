@@ -77,14 +77,17 @@ describe("PeopleView role-to-nickname inline editing and dirty-field partial PAT
     await findByText("编辑昵称");
     fireEvent.click(getByText("编辑昵称"));
 
-    const displayInput = getByLabelText("相册展示昵称（display_name）") as HTMLInputElement;
+    const displayInput = getByLabelText("展示昵称") as HTMLInputElement;
     fireEvent.change(displayInput, { target: { value: "小团子" } });
 
     // Live preview must show displayName in album preview and roleHint ("孩子") in external preview
-    expect(getByText("「和 小团子 在公园散步的午后」")).toBeTruthy();
-    expect(getByText("「和 孩子 在公园散步的午后」")).toBeTruthy();
+    const albumPreview = getByText("相册：");
+    const apiPreview = getByText("API：");
+    expect(albumPreview.textContent).toContain("小团子");
+    expect(apiPreview.textContent).toContain("孩子");
+    expect(apiPreview.textContent).not.toContain("小团子");
 
-    fireEvent.click(getByText("保存并重建索引"));
+    fireEvent.click(getByText("保存"));
 
     await waitFor(() => {
       expect(patchCalls.length).toBe(1);

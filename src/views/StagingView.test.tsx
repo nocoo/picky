@@ -853,7 +853,7 @@ describe("StagingView explicit photo_ids, signed Bridge grant, proxy 502/409 pro
         </BridgeSessionProvider>,
       );
 
-      await view.findByText("Mac Bridge 需升级至 v0.4.0+ 并开启完整 Apple Photos 访问权限");
+      await view.findByText("Mac Bridge 需升级至 v0.4.0+ 并授予照片权限");
       await view.findByText("创建云端待删任务 (1)");
       expect(view.queryByText(/立即移入 Mac 最近删除/)).toBeNull();
       view.unmount();
@@ -935,7 +935,7 @@ describe("StagingView explicit photo_ids, signed Bridge grant, proxy 502/409 pro
         </BridgeSessionProvider>,
       );
 
-      await view.findByText("Mac Bridge 需升级至 v0.4.0+ 并开启完整 Apple Photos 访问权限");
+      await view.findByText("Mac Bridge 需升级至 v0.4.0+ 并授予照片权限");
       await view.findByText("创建云端待删任务 (1)");
       expect(view.queryByText(/立即移入 Mac 最近删除/)).toBeNull();
       view.unmount();

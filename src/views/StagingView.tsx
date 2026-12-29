@@ -138,30 +138,19 @@ export function StagingView() {
       {!compact ? (
         <PageHeader
           title="待删队列"
-          description="所有审片标记待删的照片都会先在此安全暂存，经 Mac Bridge 统一发起一次系统确认并移入 Apple Photos「最近删除」。"
           actions={
-            <Button size="sm" variant="secondary" onClick={refresh}>
-              <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
-              刷新
+            <Button size="icon-sm" variant="secondary" aria-label="刷新" onClick={refresh}>
+              <RefreshCw aria-hidden="true" className="size-3.5" />
             </Button>
           }
         />
       ) : (
         <div className="flex items-center justify-end">
-          <Button size="sm" variant="secondary" onClick={refresh}>
-            <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
-            刷新
+          <Button size="icon-sm" variant="secondary" aria-label="刷新" onClick={refresh}>
+            <RefreshCw aria-hidden="true" className="size-3.5" />
           </Button>
         </div>
       )}
-
-      <Banner
-        tone="info"
-        size="sm"
-        icon={<ShieldCheck aria-hidden="true" className="size-4" />}
-        title="Fail-Closed 安全删除保障（保留 30 天可恢复期）"
-        description="删除操作严格走官方 PhotoKit 单次批量确认，不会永久粉碎文件，照片会移入系统「最近删除」保留 30 天；收藏、已编辑及文档票据资产在云端与 Mac Bridge 双端均被硬性拦截。"
-      />
 
       {pendingReceiptsCount > 0 ? (
         <Banner
@@ -214,8 +203,8 @@ export function StagingView() {
       {bridgeUpgradeRequired ? (
         <Banner
           tone="warning"
-          title="Mac Bridge 需升级至 v0.4.0+ 并开启完整 Apple Photos 访问权限"
-          description="当前本机通道不支持 Protocol v3 在线删除授权消费与毫秒级回执签名或权限受限，暂不可执行本地删除；仍可先将待删清单安全排入云端队列。"
+          title="Mac Bridge 需升级至 v0.4.0+ 并授予照片权限"
+          description="可先排入云端队列，升级后本机执行。"
         />
       ) : null}
 
@@ -223,8 +212,8 @@ export function StagingView() {
         <Banner
           tone="info"
           size="sm"
-          title={`有 ${protectedStagedCount} 张待删照片已触发自动保护`}
-          description="这些照片在同步后被标记为收藏、已编辑或文档，已自动排除在删除执行批次外，可随时移出待删清单。"
+          title={`${protectedStagedCount} 张待删照片已自动保护`}
+          description="已从删除批次自动排除。"
         />
       ) : null}
 
@@ -232,8 +221,8 @@ export function StagingView() {
         <Banner
           tone="warning"
           size="sm"
-          title={`有 ${unownedStagedCount} 张待删照片缺少来源图库归属记录`}
-          description="为防止跨图库误删，缺少来源图库标识的照片暂不可创建删除任务；请在原 Mac 连接 Bridge 重新同步一次即可绑定归属。"
+          title={`${unownedStagedCount} 张待删照片缺少来源图库`}
+          description="请在原 Mac 连接 Bridge 重新同步绑定。"
         />
       ) : null}
 
@@ -242,32 +231,30 @@ export function StagingView() {
           title="可执行待删"
           value={summary?.totalCount ?? 0}
           loading={loading && !summary}
-          subtitle={`未入队 ${executableCount} 张 · 锁定 ${summary?.lockedInJobCount ?? 0} 张`}
+          subtitle={`未入队 ${executableCount} · 锁定 ${summary?.lockedInJobCount ?? 0}`}
           icon={<Trash2 aria-hidden="true" className="size-4" />}
         />
         <StatCard
-          title="预计释放空间"
+          title="预计释放"
           value={formatBytes(summary?.estimatedBytes ?? 0)}
           loading={loading && !summary}
           subtitle={
             summary && summary.unknownBytesCount > 0
-              ? `另有 ${summary.unknownBytesCount} 张原图体积待本机同步`
-              : "仅统计未受保护的可执行照片"
+              ? `另有 ${summary.unknownBytesCount} 张未计体积`
+              : undefined
           }
           icon={<Clock aria-hidden="true" className="size-4" />}
         />
         <StatCard
-          title="活动中云端任务"
+          title="活动任务"
           value={activeJobs.length}
           loading={loading && !summary}
-          subtitle="跨端提交，回到 Mac 后可执行或对账"
           icon={<Cloud aria-hidden="true" className="size-4" />}
         />
         <StatCard
-          title="本机执行通道"
+          title="本机通道"
           value={canExecuteLocally ? "已就绪" : "离线排队"}
           loading={loading && !summary}
-          subtitle={canExecuteLocally ? "Mac Bridge 在线直连 PhotoKit" : "可先入云端待删队列"}
           icon={<Laptop aria-hidden="true" className="size-4" />}
         />
       </StatGrid>
@@ -275,7 +262,7 @@ export function StagingView() {
       {error ? (
         <Banner
           tone="danger"
-          title="加载待删队列失败"
+          title="加载失败"
           description={error}
           action={<Banner.Action onClick={refresh}>重试</Banner.Action>}
         />
@@ -283,14 +270,20 @@ export function StagingView() {
 
       {/* Primary Execution Card */}
       <LayerCard className="flex flex-col gap-basalt-layout lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0 flex-1 space-y-basalt-space-lg">
-          <h2 className="text-basalt-lg font-semibold text-basalt-foreground">
-            {canExecuteSelectedLibraryLocally
-              ? "Mac Bridge 已在线：可一键安全移入系统「最近删除」"
-              : canExecuteLocally && activeLibraryId && bridgeLibraryId !== activeLibraryId
-                ? "当前选中图库与 Mac Bridge 打开的图库不一致：可先入云端队列"
-                : "当前处于纯云端模式：可先将待删清单入队"}
-          </h2>
+        <div className="min-w-0 flex-1 space-y-basalt-space-md">
+          <div className="flex flex-wrap items-center gap-basalt-space-md">
+            <h2 className="text-basalt-base font-semibold text-basalt-foreground">
+              {canExecuteSelectedLibraryLocally
+                ? "批量移入最近删除"
+                : canExecuteLocally && activeLibraryId && bridgeLibraryId !== activeLibraryId
+                  ? "图库不一致 · 仅云端排队"
+                  : "云端待删排队"}
+            </h2>
+            <Badge tone="info" variant="soft">
+              <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
+              最近删除保留 30 天
+            </Badge>
+          </div>
           {libraryBuckets.length > 1 && activeLibraryId ? (
             <SegmentControl
               appearance="surface"
@@ -300,12 +293,12 @@ export function StagingView() {
               options={libraryOptions}
             />
           ) : null}
-          <p className="text-basalt-sm text-basalt-muted-foreground">
+          <p className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
             {nextBatchCount > 0
               ? hasOverflowBatch
-                ? `当前所选图库共 ${activeLibraryPhotos.length} 张未入队待删照片，单批上限 ${MAX_DELETE_JOB_BATCH_SIZE} 张，本次将提交前 ${nextBatchCount} 张。`
-                : `当前所选图库有 ${nextBatchCount} 张未入队可执行照片，提交前将冻结明确的照片清单。`
-              : "当前没有未入队的可执行待删照片。"}
+                ? `待提交 ${activeLibraryPhotos.length} 张 · 本批 ${nextBatchCount} 张（上限 ${MAX_DELETE_JOB_BATCH_SIZE}）`
+                : `待提交 ${nextBatchCount} 张`
+              : "暂无待提交照片"}
           </p>
         </div>
 
@@ -322,7 +315,7 @@ export function StagingView() {
             onClick={() => void restoreAllUnassigned()}
           >
             <RotateCcw aria-hidden="true" className="mr-1.5 size-3.5" />
-            全部恢复保留
+            全部保留
           </Button>
 
           {canExecuteSelectedLibraryLocally ? (
@@ -334,19 +327,16 @@ export function StagingView() {
                 onClick={openConfirmDialog}
               >
                 <Trash2 aria-hidden="true" className="mr-1.5 size-4" />
-                移入 Apple Photos 最近删除 ({nextBatchCount})
+                移入最近删除 ({nextBatchCount})
               </Button>
               <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
-                      确认提交已冻结的 {frozenBatchIds.length} 张照片至系统「最近删除」？
+                      移入 {frozenBatchIds.length} 张照片至「最近删除」？
                     </AlertDialogTitle>
                     <AlertDialogDescription>
-                      本次仅执行当前已确认的 {frozenBatchIds.length}{" "}
-                      张照片（不受其他设备后续新增待删影响）。macOS
-                      照片服务将弹出一次系统确认对话框；确认后照片会进入「最近删除」保留 30
-                      天并自动同步至 iCloud，同时清理对应的云端 R2 预览缓存与检索索引。
+                      macOS 将弹出一次系统确认，移入后保留 30 天可恢复，并同步清理云端缓存。
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -519,11 +509,10 @@ export function StagingView() {
           <LayerCard>
             <LayerCard.Empty
               title="待删队列为空"
-              description="前往「精选整理」对连拍组或美食/截图进行审片，标记待删的照片将在此汇总。"
               icon={<Trash2 aria-hidden="true" className="size-5" />}
               action={
                 <Button asChild size="sm" variant="secondary">
-                  <Link to="/curation">前往精选整理</Link>
+                  <Link to="/curation">前往连拍审片</Link>
                 </Button>
               }
             />

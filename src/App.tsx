@@ -30,6 +30,7 @@ import { Banner } from "@nocoo/basalt/components/banner";
 import {
   BookOpen,
   Calendar,
+  CalendarDays,
   Cloud,
   CloudOff,
   Code2,
@@ -53,6 +54,7 @@ import {
 } from "./models/navigation.ts";
 import { BridgeSessionProvider, useBridgeSession } from "./viewmodels/BridgeSessionContext.tsx";
 import { ViewportProvider } from "./viewmodels/ViewportContext.tsx";
+import { CalendarView } from "./views/CalendarView.tsx";
 import { CurationView } from "./views/CurationView.tsx";
 import { DayTheaterView } from "./views/DayTheaterView.tsx";
 import { MemoryApiView } from "./views/MemoryApiView.tsx";
@@ -75,6 +77,8 @@ const CF_ACCESS_LOGOUT_URL = "/cdn-cgi/access/logout";
 function renderNavIcon(icon: NavIconName): ReactNode {
   const cls = "size-basalt-icon-lg shrink-0";
   switch (icon) {
+    case "calendar-days":
+      return <CalendarDays aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "images":
       return <Images aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "book":
@@ -184,10 +188,10 @@ function SidebarMonitoringCard({
       : "云端 R2 模式";
 
   const bridgeDetail = forceOfflinePreview
-    ? "已切换强制云端 R2 降级渲染"
+    ? "云端 R2 预览"
     : bridgeOnline && bridgeHealth
-      ? `${bridgeHealth.assetCount.toLocaleString()} 张已授权 · v${bridgeHealth.version}`
-      : "未连本机 · 自动云端预览";
+      ? `${bridgeHealth.assetCount.toLocaleString()} 张 · v${bridgeHealth.version}`
+      : "云端 R2 预览";
 
   const cloudDotClass = cloudDegraded
     ? "bg-basalt-danger-solid"
@@ -486,7 +490,8 @@ export function AppFrame() {
                   </div>
                 ) : null}
                 <Routes>
-                  <Route path="/" element={<PhotosView />} />
+                  <Route path="/" element={<CalendarView />} />
+                  <Route path="/photos" element={<PhotosView />} />
                   <Route path="/stories" element={<StoriesView />} />
                   <Route path="/organize" element={<OrganizeDayView />} />
                   <Route path="/organize/:dayKey" element={<OrganizeDayView />} />

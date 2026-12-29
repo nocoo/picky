@@ -4,6 +4,8 @@ export interface BridgeFeedAsset {
   readonly localId: string;
   readonly filename: string;
   readonly creationTs: number;
+  readonly dayKey?: string;
+  readonly captureTzOffset?: number;
   readonly pixelWidth: number;
   readonly pixelHeight: number;
   readonly isFavorite: boolean;
@@ -34,19 +36,34 @@ export class BridgeFeedSnapshotExpiredError extends Error {
   }
 }
 
+const VALID_DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+function pad4(n: number): string {
+  return String(n).padStart(4, "0");
+}
+
 export function bridgeFeedAssetToAlbumPhoto(asset: BridgeFeedAsset): AlbumPhoto {
-  const safeTs = Number.isFinite(asset.creationTs) && asset.creationTs > 0 ? asset.creationTs : 0;
+  const safeTs = Number.isFinite(asset.creationTs) ? asset.creationTs : 0;
   const dt = new Date(safeTs * 1000);
-  const year = dt.getFullYear();
-  const month = pad2(dt.getMonth() + 1);
-  const day = pad2(dt.getDate());
-  const dayKey = `${year}-${month}-${day}`;
-  const monthDay = `${month}-${day}`;
-  const captureTzOffset = -dt.getTimezoneOffset() * 60;
+  const captureTzOffset =
+    typeof asset.captureTzOffset === "number" && Number.isFinite(asset.captureTzOffset)
+      ? Math.trunc(asset.captureTzOffset)
+      : -dt.getTimezoneOffset() * 60;
+
+  let dayKey: string;
+  if (typeof asset.dayKey === "string" && VALID_DAY_KEY_RE.test(asset.dayKey)) {
+    dayKey = asset.dayKey;
+  } else {
+    // Derive calendar date using the authoritative captureTzOffset so pre-1970 negative timestamps
+    // and cross-timezone assets resolve consistently without browser-local drift.
+    const shifted = new Date((safeTs + captureTzOffset) * 1000);
+    dayKey = `${pad4(shifted.getUTCFullYear())}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+  }
+  const monthDay = dayKey.slice(5);
 
   return {
     localId: asset.localId,

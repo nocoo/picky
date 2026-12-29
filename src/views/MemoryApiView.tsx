@@ -3,7 +3,7 @@ import { Banner } from "@nocoo/basalt/components/banner";
 import { Code, CodeBlock } from "@nocoo/basalt/components/code";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
-import { Play, ShieldCheck } from "@nocoo/basalt/icons";
+import { Play, ShieldAlert, ShieldCheck } from "@nocoo/basalt/icons";
 import { JsonResponseSkeleton } from "../components/PageSkeletons.tsx";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import {
@@ -20,8 +20,8 @@ const ENDPOINT_OPTIONS = [
 ] as const;
 
 const ALIAS_MODE_OPTIONS = [
-  { value: "external", label: "对外别名（external · 默认）" },
-  { value: "display", label: "相册昵称（display）" },
+  { value: "external", label: "对外别名" },
+  { value: "display", label: "相册昵称" },
 ] as const;
 
 export function MemoryApiView() {
@@ -57,27 +57,23 @@ export function MemoryApiView() {
 
   return (
     <div className="space-y-basalt-layout-lg">
-      {!compact ? (
-        <PageHeader
-          title="记忆 API"
-          description="面向个人 AI 助手与日记系统的只读 Day-Memory API v1：支持按天、范围、历史上的今天与结构化语义检索。"
-        />
-      ) : null}
+      {!compact ? <PageHeader title="记忆 API" /> : null}
 
-      <Banner
-        tone="info"
-        size="sm"
-        icon={<ShieldCheck aria-hidden="true" className="size-4" />}
-        title="严格只读、独立脱敏检索 & 零密钥泄露"
-        description={
-          <span>
-            外部调用方使用独立 <Code>Bearer $PICKY_MEMORY_API_KEY</Code> 访问{" "}
-            <Code>/api/v1/memories/*</Code>，默认 <Code>alias_mode=external</Code>{" "}
-            不仅输出脱敏别名，搜索也严格隔离于独立脱敏索引，永不泄露私人昵称；本调试面板走已登录的{" "}
-            <Code>/api/memories-preview/*</Code> 镜像通道。
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center gap-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
+        {aliasMode === "external" ? (
+          <Badge tone="info" variant="soft">
+            <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
+            只读脱敏（对外）
+          </Badge>
+        ) : (
+          <Badge tone="warning" variant="soft">
+            <ShieldAlert aria-hidden="true" className="mr-1 size-3" />
+            含私密昵称（仅本机调试）
+          </Badge>
+        )}
+        <Code>/api/v1/memories/*</Code>
+        <Code>Bearer $PICKY_MEMORY_API_KEY</Code>
+      </div>
 
       <LayerCard>
         <LayerCard.Body className="flex flex-wrap items-center justify-between gap-basalt-layout-sm">
@@ -101,7 +97,7 @@ export function MemoryApiView() {
           {endpoint === "day" ? (
             <div className="space-y-basalt-layout">
               <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
-                <Field label="目标日期 (YYYY-MM-DD)" className="flex-1">
+                <Field label="日期" className="flex-1">
                   <Input
                     value={dayKey}
                     onChange={(e) => setDayKey(e.target.value)}
@@ -110,12 +106,11 @@ export function MemoryApiView() {
                 </Field>
                 <Button onClick={executePreview} loading={loading} className="shrink-0">
                   <Play aria-hidden="true" className="mr-1.5 size-3.5" />
-                  实时调试
+                  运行
                 </Button>
               </div>
               {availableDays.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-basalt-space-md">
-                  <span className="text-basalt-sm text-basalt-muted-foreground">快速切换：</span>
                   {availableDays.slice(0, 8).map((d) => (
                     <Button
                       key={d}
@@ -133,22 +128,22 @@ export function MemoryApiView() {
 
           {endpoint === "range" ? (
             <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
-              <Field label="开始日期 from" className="flex-1">
+              <Field label="开始" className="flex-1">
                 <Input value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
               </Field>
-              <Field label="结束日期 to（闭区间最多 90 个自然日）" className="flex-1">
+              <Field label="结束（≤90 天）" className="flex-1">
                 <Input value={toDate} onChange={(e) => setToDate(e.target.value)} />
               </Field>
               <Button onClick={executePreview} loading={loading} className="shrink-0">
                 <Play aria-hidden="true" className="mr-1.5 size-3.5" />
-                实时调试
+                运行
               </Button>
             </div>
           ) : null}
 
           {endpoint === "on-this-day" ? (
             <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
-              <Field label="月日 md (MM-DD)" className="flex-1">
+              <Field label="月日 (MM-DD)" className="flex-1">
                 <Input
                   value={monthDay}
                   onChange={(e) => setMonthDay(e.target.value)}
@@ -157,28 +152,28 @@ export function MemoryApiView() {
               </Field>
               <Button onClick={executePreview} loading={loading} className="shrink-0">
                 <Play aria-hidden="true" className="mr-1.5 size-3.5" />
-                实时调试
+                运行
               </Button>
             </div>
           ) : null}
 
           {endpoint === "search" ? (
             <div className="grid grid-cols-1 gap-basalt-layout sm:grid-cols-[1fr_140px_140px_auto] sm:items-end sm:gap-x-basalt-layout-sm">
-              <Field label="中文 / 英文检索词 q">
+              <Field label="关键词">
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="餐厅 / 公园 / 银杏"
                 />
               </Field>
-              <Field label="分类 category（可选）">
+              <Field label="分类">
                 <Input
                   value={searchCategory}
                   onChange={(e) => setSearchCategory(e.target.value)}
                   placeholder="people / food"
                 />
               </Field>
-              <Field label="城市 / 地点 city（可选）">
+              <Field label="城市">
                 <Input
                   value={searchCity}
                   onChange={(e) => setSearchCity(e.target.value)}
@@ -187,7 +182,7 @@ export function MemoryApiView() {
               </Field>
               <Button onClick={executePreview} loading={loading} className="shrink-0">
                 <Play aria-hidden="true" className="mr-1.5 size-3.5" />
-                实时调试
+                运行
               </Button>
             </div>
           ) : null}

@@ -20,9 +20,14 @@ function getLocalMonthDay(): string {
   return `${m}-${d}`;
 }
 
-export function useMemoriesTimeline() {
+export interface UseMemoriesTimelineOptions {
+  readonly untilDay?: string | null;
+}
+
+export function useMemoriesTimeline(options?: UseMemoriesTimelineOptions) {
+  const untilDay = options?.untilDay ?? null;
   const [days, setDays] = useState<readonly DaySummary[]>([]);
-  const [loadedPolicy, setLoadedPolicy] = useState<TimelinePolicyFilter | null>(null);
+  const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
   const [filteredTotalDays, setFilteredTotalDays] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [stats, setStats] = useState<AlbumStats | null>(null);
@@ -32,6 +37,7 @@ export function useMemoriesTimeline() {
   const [error, setError] = useState<string | null>(null);
 
   const [policyFilter, setPolicyFilter] = useState<TimelinePolicyFilter>("all");
+  const currentScopeKey = `${policyFilter}|${untilDay ?? ""}`;
   const [searchInput, setSearchInput] = useState("");
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -41,25 +47,24 @@ export function useMemoriesTimeline() {
   const timelineSeqRef = useRef(0);
   const failedModeRef = useRef<"reset" | "append" | null>(null);
   const daysLenRef = useRef(0);
-  const loadedPolicyRef = useRef<TimelinePolicyFilter | null>(null);
+  const loadedScopeKeyRef = useRef<string | null>(null);
   daysLenRef.current = days.length;
-  loadedPolicyRef.current = loadedPolicy;
+  loadedScopeKeyRef.current = loadedScopeKey;
 
   const loadTimeline = useCallback(
     async (mode: "reset" | "append" = "reset") => {
-      if (mode === "append" && loadedPolicyRef.current !== policyFilter) {
+      if (mode === "append" && loadedScopeKeyRef.current !== currentScopeKey) {
         return;
       }
       if (mode === "reset") {
         timelineControllerRef.current?.abort();
-        // When switching policy filter, clear previous filter's items/pagination immediately so a
-        // failed fetch can never let `loadMore` mix two different filters.
-        if (loadedPolicyRef.current !== policyFilter) {
+        // When switching policy filter or untilDay scope, clear previous items immediately.
+        if (loadedScopeKeyRef.current !== currentScopeKey) {
           setDays([]);
           setFilteredTotalDays(0);
           setHasMore(false);
-          setLoadedPolicy(null);
-          loadedPolicyRef.current = null;
+          setLoadedScopeKey(null);
+          loadedScopeKeyRef.current = null;
           daysLenRef.current = 0;
         }
       }
@@ -84,6 +89,9 @@ export function useMemoriesTimeline() {
         if (policyFilter !== "all") {
           params.set("sync_policy", policyFilter);
         }
+        if (untilDay) {
+          params.set("until_day", untilDay);
+        }
         const localMd = getLocalMonthDay();
 
         if (mode === "reset") {
@@ -98,8 +106,8 @@ export function useMemoriesTimeline() {
           if (controller.signal.aborted || timelineSeqRef.current !== seq) return;
           failedModeRef.current = null;
           setDays(daysRes.days);
-          setLoadedPolicy(policyFilter);
-          loadedPolicyRef.current = policyFilter;
+          setLoadedScopeKey(currentScopeKey);
+          loadedScopeKeyRef.current = currentScopeKey;
           setFilteredTotalDays(daysRes.filteredTotalDays ?? daysRes.days.length);
           setHasMore(daysRes.hasMore === true);
           setStats(daysRes.stats);
@@ -135,7 +143,7 @@ export function useMemoriesTimeline() {
         }
       }
     },
-    [policyFilter],
+    [currentScopeKey, policyFilter, untilDay],
   );
 
   useEffect(() => {
@@ -188,16 +196,18 @@ export function useMemoriesTimeline() {
   }, [searchInput, policyFilter]);
 
   const canLoadMore =
-    !loading && !loadingMore && !error && hasMore && loadedPolicy === policyFilter;
+    !loading && !loadingMore && !error && hasMore && loadedScopeKey === currentScopeKey;
 
   const retryLoadMore = useCallback(() => {
     if (loading || loadingMore) return;
     const modeToRetry =
       failedModeRef.current ??
-      (daysLenRef.current === 0 || loadedPolicyRef.current !== policyFilter ? "reset" : "append");
+      (daysLenRef.current === 0 || loadedScopeKeyRef.current !== currentScopeKey
+        ? "reset"
+        : "append");
     if (modeToRetry === "append" && !hasMore) return;
     void loadTimeline(modeToRetry);
-  }, [hasMore, loadTimeline, loading, loadingMore, policyFilter]);
+  }, [currentScopeKey, hasMore, loadTimeline, loading, loadingMore]);
 
   return {
     days,

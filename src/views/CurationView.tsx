@@ -82,12 +82,7 @@ function TopicPhotoGrid({
     return (
       <LayerCard>
         <LayerCard.Empty
-          title={readOnly ? "当前无受保护照片" : "当前专题已全部清理完毕"}
-          description={
-            readOnly
-              ? "收藏、已编辑或识别为重要文档票据的照片会自动出现在此保护区。"
-              : "没有需要处理的该类照片。"
-          }
+          title={readOnly ? "无受保护照片" : "当前专题已清空"}
           icon={<Sparkles aria-hidden="true" className="size-5" />}
         />
       </LayerCard>
@@ -622,28 +617,23 @@ export function CurationView() {
   return (
     <div className="space-y-basalt-layout-lg">
       {!compact ? (
-        <PageHeader
-          title="精选整理"
-          description="暗房键盘流连拍多留审片：自由保留 0 / 1 / 多张或全部，支持人脸 1:1 放大与 0ms Blink Diff 对比。"
-          actions={headerActions}
-        />
+        <PageHeader title="连拍审片" actions={headerActions} />
       ) : (
         <div className="flex items-center justify-end">{headerActions}</div>
       )}
 
       <StatGrid columns={4}>
         <StatCard
-          title="待审连拍组"
+          title="待审连拍"
           value={summary?.pendingClusterCount ?? 0}
           loading={loading && !summary}
-          subtitle={`已审完 ${summary?.resolvedClusterCount ?? 0} 组`}
+          subtitle={`已审 ${summary?.resolvedClusterCount ?? 0} 组`}
           icon={<Layers aria-hidden="true" className="size-4" />}
         />
         <StatCard
-          title="已暂存待删"
+          title="待删队列"
           value={summary?.stagedDeleteCount ?? 0}
           loading={loading && !summary}
-          subtitle="仅移入最近删除，可随时恢复"
           icon={<Trash2 aria-hidden="true" className="size-4" />}
           action={
             <Button asChild size="sm" variant="ghost">
@@ -652,17 +642,16 @@ export function CurationView() {
           }
         />
         <StatCard
-          title="预计释放空间"
+          title="预计释放"
           value={formatBytes(summary?.estimatedReclaimableBytes ?? 0)}
           loading={loading && !summary}
-          subtitle="基于已读取的原图体积"
           icon={<Sparkles aria-hidden="true" className="size-4" />}
         />
         <StatCard
-          title="自动保护资产"
+          title="自动保护"
           value={summary?.protectedCount ?? 0}
           loading={loading && !summary}
-          subtitle="收藏 / 已编辑 / 文档票据"
+          subtitle="收藏 / 编辑 / 文档"
           icon={<ShieldCheck aria-hidden="true" className="size-4" />}
         />
       </StatGrid>
@@ -1032,12 +1021,11 @@ export function CurationView() {
         ) : (
           <LayerCard>
             <LayerCard.Empty
-              title="所有连拍组均已完成精选整理"
-              description="你可以前往「待删队列」统一移入系统最近删除，或在上方切换到「美食 / 截图 / 糊片」专题继续整理。"
+              title="连拍组已全部审完"
               icon={<Sparkles aria-hidden="true" className="size-5" />}
               action={
                 <Button asChild size="sm" variant="secondary">
-                  <Link to="/staging">前往待删队列</Link>
+                  <Link to="/staging">去待删队列</Link>
                 </Button>
               }
             />

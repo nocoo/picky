@@ -1,0 +1,490 @@
+import { Button, LayerCard, SegmentControl, Skeleton } from "@nocoo/basalt";
+import { Banner } from "@nocoo/basalt/components/banner";
+import { PageHeader } from "@nocoo/basalt/components/page-header";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@nocoo/basalt/components/select";
+import {
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CircleDashed,
+  Clock,
+  Image,
+  RefreshCw,
+} from "@nocoo/basalt/icons";
+import { useMemo } from "react";
+import { Link } from "react-router";
+import { PhotoFrame } from "../components/PhotoFrame.tsx";
+import {
+  type CalendarDayEntry,
+  type CalendarDayStatus,
+  type CalendarViewMode,
+  WEEKDAY_LABELS,
+  buildMonthGridCells,
+  formatMonthKey,
+  summarizeCalendarEntries,
+} from "../models/calendar.ts";
+import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
+import { useCalendarOverview } from "../viewmodels/useCalendarOverview.ts";
+
+const VIEW_MODE_OPTIONS = [
+  { value: "month", label: "月" },
+  { value: "year", label: "年" },
+] as const;
+
+const MONTH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+
+function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
+  if (status === "done") {
+    return (
+      <span
+        title="已整理"
+        className="inline-flex size-5 items-center justify-center rounded-full bg-basalt-success-solid text-white shadow-sm"
+      >
+        <CheckCircle2 aria-hidden="true" className="size-3.5" />
+      </span>
+    );
+  }
+  if (status === "in_progress") {
+    return (
+      <span
+        title="进行中"
+        className="inline-flex size-5 items-center justify-center rounded-full bg-basalt-warning-solid text-white shadow-sm"
+      >
+        <Clock aria-hidden="true" className="size-3" />
+      </span>
+    );
+  }
+  return (
+    <span
+      title="待整理"
+      className="inline-flex size-5 items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-[2px]"
+    >
+      <CircleDashed aria-hidden="true" className="size-3" />
+    </span>
+  );
+}
+
+function MonthCalendarGrid({
+  year,
+  month,
+  todayKey,
+  entries,
+  loading,
+}: {
+  readonly year: number;
+  readonly month: number;
+  readonly todayKey: string;
+  readonly entries: Readonly<Record<string, CalendarDayEntry>>;
+  readonly loading: boolean;
+}) {
+  const cells = useMemo(() => buildMonthGridCells(year, month, todayKey), [month, todayKey, year]);
+
+  return (
+    <LayerCard className="overflow-hidden">
+      <div className="grid grid-cols-7 border-b border-basalt-border/70 bg-basalt-muted/30">
+        {WEEKDAY_LABELS.map((label) => (
+          <div
+            key={label}
+            className="py-2 text-center text-basalt-xs font-medium text-basalt-muted-foreground"
+          >
+            周{label}
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-7 gap-px bg-basalt-border/50">
+        {cells.map((cell) => {
+          const entry = cell.inCurrentMonth ? entries[cell.dayKey] : undefined;
+          const hasPhotos = Boolean(entry && entry.photoCount > 0);
+
+          if (!cell.inCurrentMonth) {
+            return (
+              <div key={cell.dayKey} className="h-24 bg-basalt-background/60 p-2 md:h-32">
+                <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/40">
+                  {cell.dayNumber}
+                </span>
+              </div>
+            );
+          }
+
+          if (loading && !hasPhotos) {
+            return (
+              <div key={cell.dayKey} className="h-24 bg-basalt-card p-2 md:h-32">
+                <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                  {cell.dayNumber}
+                </span>
+                <Skeleton className="mt-2 h-14 w-full rounded-basalt-sm md:h-20" />
+              </div>
+            );
+          }
+
+          if (!hasPhotos || !entry) {
+            return (
+              <div key={cell.dayKey} className="h-24 bg-basalt-card p-2 md:h-32">
+                <span
+                  className={
+                    cell.isToday
+                      ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-semibold tabular-nums text-basalt-primary-foreground"
+                      : "font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/65"
+                  }
+                >
+                  {cell.dayNumber}
+                </span>
+              </div>
+            );
+          }
+
+          const statusLabel =
+            entry.status === "done"
+              ? "已整理"
+              : entry.status === "in_progress"
+                ? "进行中"
+                : "待整理";
+
+          return (
+            <Link
+              key={cell.dayKey}
+              to={`/photos?day=${encodeURIComponent(cell.dayKey)}`}
+              aria-label={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
+              className="group relative block h-24 overflow-hidden bg-basalt-muted/40 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring md:h-32"
+            >
+              {entry.coverPhoto ? (
+                <div className="pointer-events-none absolute inset-0 z-0">
+                  <PhotoFrame
+                    photo={entry.coverPhoto}
+                    desiredSize="thumb"
+                    compactPlaceholder
+                    className="size-full"
+                    imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                  />
+                </div>
+              ) : null}
+
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-black/45 via-transparent to-black/65"
+              />
+
+              <div className="relative z-10 flex h-full flex-col justify-between p-1.5 md:p-2">
+                <div className="flex items-start justify-between gap-1">
+                  <span
+                    className={
+                      cell.isToday
+                        ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm"
+                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-black/45 px-1.5 font-mono text-basalt-xs font-semibold tabular-nums text-white backdrop-blur-[2px]"
+                    }
+                  >
+                    {cell.dayNumber}
+                  </span>
+                  <StatusCornerIcon status={entry.status} />
+                </div>
+
+                <div className="space-y-0.5">
+                  {entry.storyTitle ? (
+                    <p className="hidden truncate text-basalt-xs font-medium text-white drop-shadow-sm md:block">
+                      {entry.storyTitle}
+                    </p>
+                  ) : null}
+                  <div className="flex items-center gap-1 font-mono text-basalt-xs font-medium tabular-nums text-white/95 drop-shadow-sm">
+                    <Image aria-hidden="true" className="size-3 shrink-0" />
+                    <span>{entry.photoCount}</span>
+                  </div>
+                </div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </LayerCard>
+  );
+}
+
+function YearCalendarGrid({
+  year,
+  todayKey,
+  entries,
+  loading,
+  onSelectMonth,
+}: {
+  readonly year: number;
+  readonly todayKey: string;
+  readonly entries: Readonly<Record<string, CalendarDayEntry>>;
+  readonly loading: boolean;
+  readonly onSelectMonth: (month: number) => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-basalt-layout sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {MONTH_NUMBERS.map((m) => {
+        const monthPrefix = `${formatMonthKey(year, m)}-`;
+        const cells = buildMonthGridCells(year, m, todayKey);
+        const monthStats = summarizeCalendarEntries(entries, monthPrefix);
+        const monthCovers = Object.values(entries)
+          .filter((e) => e.dayKey.startsWith(monthPrefix) && e.coverPhoto !== null)
+          .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
+          .slice(0, 4);
+
+        return (
+          <LayerCard key={m} className="overflow-hidden">
+            <LayerCard.Body className="space-y-basalt-space-lg p-3">
+              <div className="flex items-center justify-between gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onSelectMonth(m)}
+                  className="-ml-1.5 h-auto px-1.5 py-0.5 font-basalt-display text-basalt-base font-semibold text-basalt-foreground hover:text-basalt-primary"
+                >
+                  {m} 月
+                </Button>
+                <div className="flex items-center gap-2 font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                  {monthStats.activeDays > 0 ? (
+                    <>
+                      <span className="inline-flex items-center gap-0.5 text-basalt-success">
+                        <CheckCircle2 aria-hidden="true" className="size-3" />
+                        {monthStats.doneDays}/{monthStats.activeDays}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5">
+                        <Image aria-hidden="true" className="size-3" />
+                        {monthStats.totalPhotos}
+                      </span>
+                    </>
+                  ) : (
+                    <span>—</span>
+                  )}
+                </div>
+              </div>
+
+              {loading && monthCovers.length === 0 ? (
+                <div className="grid grid-cols-4 gap-1">
+                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
+                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
+                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
+                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
+                </div>
+              ) : monthCovers.length > 0 ? (
+                <div className="grid grid-cols-4 gap-1">
+                  {monthCovers.map((item) => (
+                    <Link
+                      key={item.dayKey}
+                      to={`/photos?day=${encodeURIComponent(item.dayKey)}`}
+                      aria-label={`${item.dayKey} · ${item.photoCount} 张`}
+                      className="relative aspect-square overflow-hidden rounded-basalt-sm bg-basalt-muted/40"
+                    >
+                      {item.coverPhoto ? (
+                        <PhotoFrame
+                          photo={item.coverPhoto}
+                          desiredSize="thumb"
+                          compactPlaceholder
+                          className="size-full"
+                          imgClassName="size-full object-cover transition-transform duration-200 hover:scale-105"
+                        />
+                      ) : null}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="space-y-1">
+                <div className="grid grid-cols-7 gap-0.5 text-center text-[11px] text-basalt-muted-foreground/70">
+                  {WEEKDAY_LABELS.map((w) => (
+                    <span key={w}>{w}</span>
+                  ))}
+                </div>
+                <div className="grid grid-cols-7 gap-0.5">
+                  {cells.map((cell) => {
+                    if (!cell.inCurrentMonth) {
+                      return <span key={cell.dayKey} className="h-6" />;
+                    }
+                    const entry = entries[cell.dayKey];
+                    if (!entry || entry.photoCount <= 0) {
+                      return (
+                        <span
+                          key={cell.dayKey}
+                          className={
+                            cell.isToday
+                              ? "flex h-6 items-center justify-center rounded-basalt-sm ring-1 ring-basalt-primary font-mono text-[11px] tabular-nums text-basalt-primary"
+                              : "flex h-6 items-center justify-center font-mono text-[11px] tabular-nums text-basalt-muted-foreground/45"
+                          }
+                        >
+                          {cell.dayNumber}
+                        </span>
+                      );
+                    }
+                    const toneCls =
+                      entry.status === "done"
+                        ? "bg-basalt-success/20 text-basalt-success font-semibold hover:bg-basalt-success/30"
+                        : entry.status === "in_progress"
+                          ? "bg-basalt-warning/25 text-basalt-warning font-semibold hover:bg-basalt-warning/35"
+                          : "bg-basalt-primary/15 text-basalt-foreground font-medium hover:bg-basalt-primary/25";
+                    const statusLabel =
+                      entry.status === "done"
+                        ? "已整理"
+                        : entry.status === "in_progress"
+                          ? "进行中"
+                          : "待整理";
+                    return (
+                      <Link
+                        key={cell.dayKey}
+                        to={`/photos?day=${encodeURIComponent(cell.dayKey)}`}
+                        title={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
+                        aria-label={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
+                        className={`flex h-6 items-center justify-center rounded-basalt-sm font-mono text-[11px] tabular-nums transition-colors ${toneCls} ${
+                          cell.isToday ? "ring-1 ring-basalt-primary" : ""
+                        }`}
+                      >
+                        {cell.dayNumber}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            </LayerCard.Body>
+          </LayerCard>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CalendarView() {
+  const compact = useCompactViewport();
+  const cal = useCalendarOverview();
+
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-basalt-space-md">
+      <SegmentControl
+        appearance="surface"
+        aria-label="日历视图切换"
+        value={cal.mode}
+        onValueChange={(v) => cal.setMode(v as CalendarViewMode)}
+        options={VIEW_MODE_OPTIONS}
+      />
+      <Button size="sm" variant="secondary" onClick={cal.goToday}>
+        今天
+      </Button>
+      <Button size="icon-sm" variant="secondary" aria-label="刷新日历" onClick={cal.refresh}>
+        <RefreshCw aria-hidden="true" className="size-3.5" />
+      </Button>
+    </div>
+  );
+
+  return (
+    <div className="space-y-basalt-layout">
+      {!compact ? (
+        <PageHeader title="照片日历" actions={headerActions} />
+      ) : (
+        <div className="flex items-center justify-end">{headerActions}</div>
+      )}
+
+      <LayerCard
+        padding="sm"
+        className="flex flex-wrap items-center justify-between gap-basalt-space-lg"
+      >
+        <div className="flex flex-wrap items-center gap-basalt-space-md">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            disabled={!cal.canGoPrev}
+            aria-label={cal.mode === "month" ? "上个月" : "上一年"}
+            onClick={cal.goPrev}
+          >
+            <ChevronLeft aria-hidden="true" className="size-4" />
+          </Button>
+
+          <Select value={String(cal.year)} onValueChange={(val) => cal.setYear(Number(val))}>
+            <SelectTrigger size="sm" aria-label="选择年份" className="w-28 font-mono tabular-nums">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {cal.availableYears.map((y) => (
+                <SelectItem key={y} value={String(y)} className="font-mono tabular-nums">
+                  {y} 年
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {cal.mode === "month" ? (
+            <Select value={String(cal.month)} onValueChange={(val) => cal.setMonth(Number(val))}>
+              <SelectTrigger
+                size="sm"
+                aria-label="选择月份"
+                className="w-24 font-mono tabular-nums"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MONTH_NUMBERS.map((m) => (
+                  <SelectItem key={m} value={String(m)} className="font-mono tabular-nums">
+                    {m} 月
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+
+          <Button
+            size="icon-sm"
+            variant="outline"
+            disabled={!cal.canGoNext}
+            aria-label={cal.mode === "month" ? "下个月" : "下一年"}
+            onClick={cal.goNext}
+          >
+            <ChevronRight aria-hidden="true" className="size-4" />
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-basalt-layout-sm text-basalt-xs text-basalt-muted-foreground">
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <CheckCircle2 aria-hidden="true" className="size-3.5 text-basalt-success" />
+            已整理 {cal.stats.doneDays}
+          </span>
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <Clock aria-hidden="true" className="size-3.5 text-basalt-warning" />
+            进行中 {cal.stats.inProgressDays}
+          </span>
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <CircleDashed aria-hidden="true" className="size-3.5" />
+            待整理 {cal.stats.unstartedDays}
+          </span>
+          <span className="inline-flex items-center gap-1 font-mono tabular-nums text-basalt-foreground">
+            <Image aria-hidden="true" className="size-3.5 text-basalt-muted-foreground" />
+            {cal.stats.totalPhotos.toLocaleString()}
+          </span>
+        </div>
+      </LayerCard>
+
+      {cal.error ? (
+        <Banner
+          tone="warning"
+          size="sm"
+          title={cal.error}
+          action={<Banner.Action onClick={cal.refresh}>重试</Banner.Action>}
+        />
+      ) : null}
+
+      {cal.mode === "month" ? (
+        <MonthCalendarGrid
+          year={cal.year}
+          month={cal.month}
+          todayKey={cal.todayKey}
+          entries={cal.entries}
+          loading={cal.loading}
+        />
+      ) : (
+        <YearCalendarGrid
+          year={cal.year}
+          todayKey={cal.todayKey}
+          entries={cal.entries}
+          loading={cal.loading}
+          onSelectMonth={(m) => cal.openMonth(cal.year, m)}
+        />
+      )}
+    </div>
+  );
+}

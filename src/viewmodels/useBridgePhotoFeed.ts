@@ -12,17 +12,19 @@ const DEFAULT_PAGE_SIZE = 60;
 export interface UseBridgePhotoFeedOptions {
   readonly enabled: boolean;
   readonly pageSize?: number;
+  readonly untilDay?: string | null;
 }
 
 export function useBridgePhotoFeed({
   enabled,
   pageSize = DEFAULT_PAGE_SIZE,
+  untilDay = null,
 }: UseBridgePhotoFeedOptions) {
   const { session, bridgeOnline, bridgeHealth, forceOfflinePreview, fetchBridgeFeed } =
     useBridgeSession();
 
   const canFetch = enabled && bridgeOnline && !forceOfflinePreview;
-  const bridgeIdentity = `${session?.bridge.bridgeUrl ?? ""}|${bridgeHealth?.libraryId ?? ""}`;
+  const bridgeIdentity = `${session?.bridge.bridgeUrl ?? ""}|${bridgeHealth?.libraryId ?? ""}|${untilDay ?? ""}`;
 
   const [photos, setPhotos] = useState<readonly AlbumPhoto[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -68,7 +70,13 @@ export function useBridgePhotoFeed({
       setError(null);
 
       try {
-        const res = await fetchBridgeFeed(offset, pageSize, snapshotId, controller.signal);
+        const res = await fetchBridgeFeed(
+          offset,
+          pageSize,
+          snapshotId,
+          controller.signal,
+          untilDay,
+        );
         if (controller.signal.aborted || seqRef.current !== seq) return;
 
         if (mode === "append" && snapshotId && res.snapshotId && res.snapshotId !== snapshotId) {
@@ -141,7 +149,7 @@ export function useBridgePhotoFeed({
         }
       }
     },
-    [bridgeIdentity, canFetch, fetchBridgeFeed, pageSize],
+    [bridgeIdentity, canFetch, fetchBridgeFeed, pageSize, untilDay],
   );
 
   useEffect(() => {

@@ -54,15 +54,19 @@ describe("MemoryApiView stale response race protection", () => {
 
     const { findByText, getByText, queryByText } = render(<MemoryApiView />);
     await findByText(/小朋友/);
+    expect(getByText("只读脱敏（对外）")).toBeTruthy();
 
-    // Switch to display mode (response stays pending)
-    fireEvent.click(getByText("相册昵称（display）"));
+    // Switch to display mode (response stays pending) -> privacy badge immediately warns private names
+    fireEvent.click(getByText("相册昵称"));
+    expect(getByText("含私密昵称（仅本机调试）")).toBeTruthy();
+    expect(queryByText("只读脱敏（对外）")).toBeNull();
     await waitFor(() => {
       expect(delayed.resolve).not.toBeNull();
     });
 
-    // Switch back to external before display finishes
-    fireEvent.click(getByText("对外别名（external · 默认）"));
+    // Switch back to external before display finishes -> badge restores to external safe indicator
+    fireEvent.click(getByText("对外别名"));
+    expect(getByText("只读脱敏（对外）")).toBeTruthy();
     await findByText(/小朋友/);
 
     // Even if the delayed display promise somehow resolves later, UI must stay on external response

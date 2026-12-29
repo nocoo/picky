@@ -3,7 +3,7 @@ import { Banner } from "@nocoo/basalt/components/banner";
 import { Code } from "@nocoo/basalt/components/code";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
-import { Check, Pencil, RefreshCw, ShieldCheck, Users, X } from "@nocoo/basalt/icons";
+import { Check, Pencil, RefreshCw, Users, X } from "@nocoo/basalt/icons";
 import { type FormEvent, useState } from "react";
 import { PeopleSkeletonGrid } from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
@@ -164,29 +164,23 @@ function PersonCard({
       {editing ? (
         <LayerCard.Well>
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-basalt-layout">
-            <Field
-              label="相册展示昵称（display_name）"
-              hint="留空则自动回退至模型角色提示；保存后立即刷新全部故事与中文搜索。"
-            >
+            <Field label="展示昵称">
               <Input
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={person.roleHint ?? "输入亲切昵称，例如「小团子」"}
+                placeholder={person.roleHint ?? "如：小团子"}
                 maxLength={64}
               />
             </Field>
-            <Field
-              label="对外记忆 API 脱敏别名（external_alias）"
-              hint="外部 Agent 调用 /api/v1/memories/* 时默认输出此别名（留空回退至角色提示，永不泄露私人昵称）。"
-            >
+            <Field label="对外脱敏别名">
               <Input
                 value={externalAlias}
                 onChange={(e) => setExternalAlias(e.target.value)}
-                placeholder={person.roleHint ?? "例如「小朋友」「伴侣」"}
+                placeholder={person.roleHint ?? "如：小朋友"}
                 maxLength={64}
               />
             </Field>
-            <Field label="关系标签（relationship）">
+            <Field label="关系">
               <Input
                 value={relationship}
                 onChange={(e) => setRelationship(e.target.value)}
@@ -197,16 +191,10 @@ function PersonCard({
 
             <div className="space-y-basalt-space-sm rounded-basalt-sm border border-basalt-border/60 bg-basalt-secondary/60 p-basalt-card-sm text-basalt-xs text-basalt-muted-foreground">
               <div>
-                相册实时预览：
-                <span className="font-medium text-basalt-foreground">
-                  「和 {previewDisplay} 在公园散步的午后」
-                </span>
+                相册：<span className="font-medium text-basalt-foreground">{previewDisplay}</span>
               </div>
               <div>
-                对外 API 预览：
-                <span className="font-medium text-basalt-foreground">
-                  「和 {previewExternal} 在公园散步的午后」
-                </span>
+                API：<span className="font-medium text-basalt-foreground">{previewExternal}</span>
               </div>
             </div>
 
@@ -217,7 +205,7 @@ function PersonCard({
               </Button>
               <Button size="sm" type="submit" loading={saving}>
                 <Check aria-hidden="true" className="mr-1 size-3.5" />
-                保存并重建索引
+                保存
               </Button>
             </div>
           </form>
@@ -235,31 +223,20 @@ export function PeopleView() {
     <div className="space-y-basalt-layout-lg">
       {!compact ? (
         <PageHeader
-          title="人物与角色映射"
-          description="将大模型识别的通用角色（如「孩子」「家人」）动态映射为您习惯的相册昵称与对外 API 脱敏别名。"
+          title="人物"
           actions={
-            <Button size="sm" variant="secondary" onClick={refresh}>
-              <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
-              刷新
+            <Button size="icon-sm" variant="secondary" aria-label="刷新" onClick={refresh}>
+              <RefreshCw aria-hidden="true" className="size-3.5" />
             </Button>
           }
         />
       ) : (
         <div className="flex items-center justify-end">
-          <Button size="sm" variant="secondary" onClick={refresh}>
-            <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
-            刷新
+          <Button size="icon-sm" variant="secondary" aria-label="刷新" onClick={refresh}>
+            <RefreshCw aria-hidden="true" className="size-3.5" />
           </Button>
         </div>
       )}
-
-      <Banner
-        tone="info"
-        size="sm"
-        icon={<ShieldCheck aria-hidden="true" className="size-4" />}
-        title="双通道动态渲染，改名零重算大模型"
-        description="数据库中的故事与描述均使用 {{p:id}} 占位符存储。修改昵称后会即时生效于全部页面，并原子化更新相册与对外脱敏两套 CJK FTS5 索引。"
-      />
 
       {error ? (
         <Banner
@@ -283,8 +260,7 @@ export function PeopleView() {
         ) : people.length === 0 ? (
           <LayerCard>
             <LayerCard.Empty
-              title="暂无人物记录"
-              description="完成照片同步后，系统会自动汇聚识别到的角色与人物聚类。"
+              title="暂无人物"
               icon={<Users aria-hidden="true" className="size-5" />}
             />
           </LayerCard>

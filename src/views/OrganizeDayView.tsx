@@ -16,12 +16,21 @@ import {
 import { Banner } from "@nocoo/basalt/components/banner";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@nocoo/basalt/components/select";
+import {
   BookOpen,
   Calendar,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  CircleDashed,
+  Clock,
   CloudUpload,
   Eye,
   Heart,
@@ -43,6 +52,7 @@ import {
   formatDayHeading,
   formatTimeOfDay,
 } from "../models/album.ts";
+import { resolveCalendarDayStatus } from "../models/calendar.ts";
 import { MAX_DELETE_JOB_BATCH_SIZE } from "../models/curation.ts";
 import {
   type DayOrganizePhotoVerdict,
@@ -157,7 +167,7 @@ function OrganizePhotoTile({
         {/* Bottom quick action hover bar */}
         {!isProtected && !disabled ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-basalt-foreground/85 via-basalt-foreground/45 to-transparent px-2.5 pt-6 pb-2 text-basalt-xs font-medium text-basalt-background opacity-90 transition-opacity group-hover:opacity-100">
-            {isDelete ? "点击卡片 · 勾回保留" : "点击卡片 · 移入待删"}
+            {isDelete ? "勾回保留" : "移入待删"}
           </div>
         ) : null}
       </button>
@@ -267,7 +277,6 @@ export function OrganizeDayView() {
       {!compact ? (
         <PageHeader
           title={org.activeDayKey ? `每日整理 · ${formatDayHeading(org.activeDayKey)}` : "每日整理"}
-          description="一屏完成 AI 质检筛选、勾回误判、精修每日故事并一键同步云端。"
           actions={
             <div className="flex flex-wrap items-center gap-basalt-space-md">
               <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-basalt-border/70 bg-basalt-card px-3 py-1.5">
@@ -280,7 +289,7 @@ export function OrganizeDayView() {
                   htmlFor="organize-auto-start"
                   className="cursor-pointer select-none text-basalt-sm font-medium text-basalt-foreground"
                 >
-                  进入自动分析
+                  自动分析
                 </label>
               </div>
               <SegmentControl
@@ -306,7 +315,7 @@ export function OrganizeDayView() {
                 ) : (
                   <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
                 )}
-                {org.analysis || org.hasExistingStory ? "重新 AI 分析" : "开始 AI 分析"}
+                {org.analysis || org.hasExistingStory ? "重跑 AI" : "AI 分析"}
               </Button>
             </div>
           }
@@ -339,7 +348,7 @@ export function OrganizeDayView() {
             ) : (
               <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
             )}
-            {org.analysis || org.hasExistingStory ? "重跑 AI" : "开始分析"}
+            {org.analysis || org.hasExistingStory ? "重跑 AI" : "AI 分析"}
           </Button>
         </div>
       )}
@@ -361,28 +370,45 @@ export function OrganizeDayView() {
           </Button>
           <div className="flex items-center gap-basalt-space-md">
             <Calendar aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
-            <select
-              aria-label="选择整理日期"
+            <Select
               disabled={org.committing || org.deletingNow}
               value={org.activeDayKey ?? ""}
-              onChange={(e) => goToDay(e.target.value)}
-              className="rounded-basalt-sm border border-basalt-input bg-basalt-control px-2.5 py-1.5 font-mono text-basalt-sm text-basalt-foreground focus-visible:outline-2 focus-visible:outline-basalt-ring"
+              onValueChange={goToDay}
             >
-              {org.activeDayKey && !org.calendarDays.some((d) => d.dayKey === org.activeDayKey) ? (
-                <option value={org.activeDayKey}>{org.activeDayKey}</option>
-              ) : null}
-              {org.calendarDays.map((day) => {
-                const cloud = org.calendarCloudDays[day.dayKey];
-                const done = Boolean(cloud && cloud.triageStatus === "done");
-                const hasStoryOnly = Boolean(!done && cloud?.storyBody);
-                return (
-                  <option key={day.dayKey} value={day.dayKey}>
-                    {day.dayKey}（{day.photoCount} 张
-                    {done ? " · 已整理" : hasStoryOnly ? " · 进行中" : " · 待整理"}）
-                  </option>
-                );
-              })}
-            </select>
+              <SelectTrigger
+                size="sm"
+                aria-label="选择整理日期"
+                className="min-w-52 font-mono tabular-nums"
+              >
+                <SelectValue placeholder="选择日期" />
+              </SelectTrigger>
+              <SelectContent>
+                {org.activeDayKey &&
+                !org.calendarDays.some((d) => d.dayKey === org.activeDayKey) ? (
+                  <SelectItem value={org.activeDayKey} className="font-mono tabular-nums">
+                    {org.activeDayKey}
+                  </SelectItem>
+                ) : null}
+                {org.calendarDays.map((day) => {
+                  const cloud = org.calendarCloudDays[day.dayKey];
+                  const status = resolveCalendarDayStatus(day.photoCount, cloud);
+                  return (
+                    <SelectItem
+                      key={day.dayKey}
+                      value={day.dayKey}
+                      className="font-mono tabular-nums"
+                    >
+                      {day.dayKey} · {day.photoCount} 张 ·{" "}
+                      {status === "done"
+                        ? "已整理"
+                        : status === "in_progress"
+                          ? "进行中"
+                          : "待整理"}
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
           </div>
           <Button
             size="sm"
@@ -401,35 +427,49 @@ export function OrganizeDayView() {
               onClick={() => void org.loadMoreCalendarDays()}
             >
               {org.calendarLoadingMore ? <Spinner size="sm" className="mr-1" /> : null}
-              载入更早日期
+              更多日期
             </Button>
           ) : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
-          {org.existingCloudDay?.triageStatus === "done" ? (
-            <Badge tone="success" variant="soft">
-              <CheckCircle2 aria-hidden="true" className="mr-1 size-3" />
-              云端已归档
-            </Badge>
-          ) : (
-            <Badge tone="warning" variant="soft">
-              待首次整理
-            </Badge>
-          )}
-          {activeModelMeta ? (
-            <span>
-              {activeModelMeta.label} · {activeModelMeta.description}
-            </span>
-          ) : null}
+          {(() => {
+            const activeStatus = resolveCalendarDayStatus(
+              Math.max(org.photos.length, 1),
+              org.existingCloudDay ?? undefined,
+            );
+            if (activeStatus === "done") {
+              return (
+                <Badge tone="success" variant="soft">
+                  <CheckCircle2 aria-hidden="true" className="mr-1 size-3" />
+                  已整理
+                </Badge>
+              );
+            }
+            if (activeStatus === "in_progress") {
+              return (
+                <Badge tone="warning" variant="soft">
+                  <Clock aria-hidden="true" className="mr-1 size-3" />
+                  进行中
+                </Badge>
+              );
+            }
+            return (
+              <Badge tone="neutral" variant="soft">
+                <CircleDashed aria-hidden="true" className="mr-1 size-3" />
+                待整理
+              </Badge>
+            );
+          })()}
+          {activeModelMeta ? <span className="font-mono">{activeModelMeta.label}</span> : null}
         </div>
       </LayerCard>
 
       {!org.canUseBridge ? (
         <Banner
           tone="warning"
-          title="需要本机 Mac Bridge 在线"
-          description="每日整理需要从本机 Apple Photos 读取当天缩略图并调用本地 AI 引擎与云端同步。请确认 PickyBridge.app 运行中且未开启「模拟离线」。"
+          title="Mac Bridge 离线"
+          description="请确认 PickyBridge.app 在线且未开启模拟离线。"
         />
       ) : null}
 
@@ -445,34 +485,28 @@ export function OrganizeDayView() {
       {org.cloudLoadError ? (
         <Banner
           tone="danger"
-          title="读取云端日期状态失败，已暂停覆盖提交"
-          description={`${org.cloudLoadError}。为防止覆盖已有故事或同步策略，请重新加载确认云端状态后再提交。`}
-          action={<Banner.Action onClick={org.reloadCurrentDay}>重新加载云端状态</Banner.Action>}
+          title="云端状态读取失败"
+          description={org.cloudLoadError}
+          action={<Banner.Action onClick={org.reloadCurrentDay}>重试</Banner.Action>}
         />
       ) : null}
 
       {org.analyzeError ? (
         <Banner
           tone="danger"
-          title="AI 分析未完成"
+          title="AI 分析失败"
           description={org.analyzeError}
-          action={<Banner.Action onClick={org.startAiAnalysis}>重试分析</Banner.Action>}
+          action={<Banner.Action onClick={org.startAiAnalysis}>重试</Banner.Action>}
         />
       ) : null}
 
       {org.analyzing ? (
         <LayerCard padding="sm" className="border-basalt-primary/40 bg-basalt-primary/5">
-          <div className="flex items-center gap-basalt-space-lg">
+          <div className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-foreground">
             <Spinner size="sm" />
-            <div className="min-w-0 flex-1">
-              <p className="text-basalt-sm font-semibold text-basalt-foreground">
-                正在运行混合双引擎分析（共 {org.photos.length} 张照片）...
-              </p>
-              <p className="text-basalt-xs text-basalt-muted-foreground">
-                Apple Vision 特征提取 → Gemini Decision 2 精准质检与连拍去重 →{" "}
-                {activeModelMeta?.label ?? org.storyModel} 生成每日故事
-              </p>
-            </div>
+            <span className="font-medium">
+              AI 分析中 · {org.photos.length} 张 · {activeModelMeta?.label ?? org.storyModel}
+            </span>
           </div>
         </LayerCard>
       ) : null}
@@ -496,7 +530,7 @@ export function OrganizeDayView() {
           }
         >
           <div className="flex flex-col gap-basalt-space-lg md:flex-row md:items-center md:justify-between">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2 text-basalt-sm font-semibold text-basalt-foreground">
                 <CheckCircle2
                   aria-hidden="true"
@@ -508,15 +542,24 @@ export function OrganizeDayView() {
                 />
                 <span>
                   {org.commitResult.cloud.triageStatus === "done"
-                    ? `${org.commitResult.dayKey} 已整理并同步到云端！`
-                    : `${org.commitResult.dayKey} 已保存进度（仍有 ${org.commitResult.cloud.pendingCurationCount} 组待确认）`}
+                    ? `${org.commitResult.dayKey} 已同步`
+                    : `${org.commitResult.dayKey} 已保存（${org.commitResult.cloud.pendingCurationCount} 组待确认）`}
                 </span>
               </div>
-              <p className="text-basalt-xs text-basalt-muted-foreground">
-                本次人工确认保留 {org.commitResult.cloud.appliedKeepIds.length} 张、移入待删队列{" "}
-                {org.commitResult.cloud.appliedDeleteIds.length} 张（上传{" "}
-                {org.commitResult.bridge.uploadedMedia} 份新预览，当日已人工确认保留{" "}
-                {org.commitResult.cloud.humanKeepCount ?? org.commitResult.cloud.keepCount} 张
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                <span className="inline-flex items-center gap-1">
+                  <Check aria-hidden="true" className="size-3 text-basalt-success" />
+                  保留 {org.commitResult.cloud.appliedKeepIds.length}（共{" "}
+                  {org.commitResult.cloud.humanKeepCount ?? org.commitResult.cloud.keepCount}）
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Trash2 aria-hidden="true" className="size-3 text-basalt-danger" />
+                  待删 {org.commitResult.cloud.appliedDeleteIds.length}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <CloudUpload aria-hidden="true" className="size-3" />
+                  上传 {org.commitResult.bridge.uploadedMedia}
+                </span>
                 {(() => {
                   const humanStaged =
                     org.commitResult.cloud.humanStagedDeleteCount ??
@@ -525,40 +568,38 @@ export function OrganizeDayView() {
                     0,
                     org.commitResult.cloud.stagedDeleteCount - humanStaged,
                   );
-                  if (humanStaged === 0 && aiOnlyStaged === 0) return "";
-                  const parts: string[] = [];
-                  if (humanStaged > 0) parts.push(`待删队列共 ${humanStaged} 张`);
-                  if (aiOnlyStaged > 0) parts.push(`AI 建议待删 ${aiOnlyStaged} 张待确认`);
-                  return `、${parts.join("、")}`;
+                  return (
+                    <>
+                      {humanStaged > 0 ? <span>待删队列 {humanStaged}</span> : null}
+                      {aiOnlyStaged > 0 ? <span>AI 待确认 {aiOnlyStaged}</span> : null}
+                    </>
+                  );
                 })()}
-                {(org.commitResult.cloud.undecidedCount ?? 0) > 0
-                  ? `、另有 ${org.commitResult.cloud.undecidedCount} 张待人工确认`
-                  : ""}
-                ）
-                {org.commitResult.cloud.skippedProtectedCount > 0
-                  ? `，跳过受保护照片 ${org.commitResult.cloud.skippedProtectedCount} 张`
-                  : ""}
-                {org.commitResult.cloud.r2PurgePending || org.commitResult.cloud.ftsPending
-                  ? "；后台清理/搜索索引将在云端异步完成。"
-                  : "；首页瀑布流与每日故事已即时更新。"}
-              </p>
+                {(org.commitResult.cloud.undecidedCount ?? 0) > 0 ? (
+                  <span>未确认 {org.commitResult.cloud.undecidedCount}</span>
+                ) : null}
+                {org.commitResult.cloud.skippedProtectedCount > 0 ? (
+                  <span className="inline-flex items-center gap-1">
+                    <Shield aria-hidden="true" className="size-3" />
+                    受保护跳过 {org.commitResult.cloud.skippedProtectedCount}
+                  </span>
+                ) : null}
+              </div>
               {org.commitResult.bridgeSkippedProtectedIds.length > 0 ? (
-                <p className="text-basalt-xs font-medium text-basalt-warning">
-                  有 {org.commitResult.bridgeSkippedProtectedIds.length}{" "}
-                  张原待删照片在本机相册已变为受保护状态，已自动跳过删除且未额外上传云端。
+                <p className="inline-flex items-center gap-1 text-basalt-xs font-medium text-basalt-warning">
+                  <Shield aria-hidden="true" className="size-3.5 shrink-0" />
+                  {org.commitResult.bridgeSkippedProtectedIds.length} 张本机已保护，已跳过
                 </p>
               ) : null}
               {org.commitResult.unconfirmedDeleteJobs.length > 0 ? (
                 <p className="text-basalt-xs font-medium text-basalt-warning">
                   {org.commitResult.lockedReceiptDeleteIds.length > 0
-                    ? `有 ${org.commitResult.unconfirmedDeleteJobs.length} 个未确认删除任务（${org.commitResult.unconfirmedDeleteJobs
+                    ? `未确认任务 ${org.commitResult.unconfirmedDeleteJobs
                         .map((j) => `#${j.jobId}`)
-                        .join(
-                          "、",
-                        )}），其中 ${org.commitResult.lockedReceiptDeleteIds.length} 张照片尚处于任务锁定中，请前往「待删队列」补传回执或对账解锁。`
-                    : `有 ${org.commitResult.unconfirmedDeleteJobs.length} 个删除任务的云端回执尚未同步完成（${org.commitResult.unconfirmedDeleteJobs
+                        .join("、")} · ${org.commitResult.lockedReceiptDeleteIds.length} 张锁定`
+                    : `未确认任务 ${org.commitResult.unconfirmedDeleteJobs
                         .map((j) => `#${j.jobId}`)
-                        .join("、")}），请前往「待删队列」一键补传回执以完结任务。`}
+                        .join("、")} · 待补传回执`}
                 </p>
               ) : null}
               {org.deleteNowStatus ? (
@@ -587,21 +628,21 @@ export function OrganizeDayView() {
                     <Trash2 aria-hidden="true" className="mr-1.5 size-3.5" />
                   )}
                   {org.commitResult.pendingDeleteIds.length > MAX_DELETE_JOB_BATCH_SIZE
-                    ? `立即提交本机删除（本批 ${MAX_DELETE_JOB_BATCH_SIZE} / 共 ${org.commitResult.pendingDeleteIds.length} 张）`
-                    : `立即提交本机删除（${org.commitResult.pendingDeleteIds.length} 张）`}
+                    ? `立即删除（本批 ${MAX_DELETE_JOB_BATCH_SIZE}/${org.commitResult.pendingDeleteIds.length}）`
+                    : `立即删除（${org.commitResult.pendingDeleteIds.length}）`}
                 </Button>
               ) : null}
               {org.commitResult.pendingDeleteIds.length > 0 ||
               org.commitResult.lockedReceiptDeleteIds.length > 0 ||
               org.commitResult.unconfirmedDeleteJobs.length > 0 ? (
                 <Button asChild size="sm" variant="outline">
-                  <Link to="/staging">去待删队列</Link>
+                  <Link to="/staging">待删队列</Link>
                 </Button>
               ) : null}
               <Button asChild size="sm" variant="secondary">
                 <Link to={`/day/${org.commitResult.dayKey}`}>
                   <BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
-                  查看单日剧场
+                  单日剧场
                 </Link>
               </Button>
               {org.nextUnorganizedDayKey ? (
@@ -612,7 +653,7 @@ export function OrganizeDayView() {
                     if (org.nextUnorganizedDayKey) goToDay(org.nextUnorganizedDayKey);
                   }}
                 >
-                  整理下一天
+                  下一天
                   <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
                 </Button>
               ) : null}
@@ -625,18 +666,17 @@ export function OrganizeDayView() {
         <LayerCard>
           <LayerCard.Body className="flex items-center justify-center gap-3 py-16 text-basalt-sm text-basalt-muted-foreground">
             <Spinner size="sm" />
-            <span>正在读取当天 Apple Photos...</span>
+            <span>加载中...</span>
           </LayerCard.Body>
         </LayerCard>
       ) : org.photos.length === 0 ? (
         <LayerCard>
           <LayerCard.Empty
-            title={org.activeDayKey ? `${org.activeDayKey} 暂无照片` : "请选择一个日期开始整理"}
-            description="使用上方日期切换器选择有照片的日期，或从首页瀑布流直接点击任意一天的整理按钮进入。"
+            title={org.activeDayKey ? `${org.activeDayKey} 无照片` : "请选择日期"}
             icon={<Calendar aria-hidden="true" className="size-5" />}
             action={
               <Button asChild size="sm" variant="secondary">
-                <Link to="/">返回照片瀑布流</Link>
+                <Link to="/">返回日历</Link>
               </Button>
             }
           />
@@ -716,12 +756,10 @@ export function OrganizeDayView() {
                   <div className="flex items-center gap-2">
                     <Trash2 aria-hidden="true" className="size-4 text-basalt-danger" />
                     <h2 className="text-basalt-base font-semibold text-basalt-foreground">
-                      AI 建议清理（{deletePhotos.length} 张）
+                      建议清理（{deletePhotos.length}）
                     </h2>
                   </div>
-                  <span className="text-basalt-xs text-basalt-muted-foreground">
-                    点一下误判照片即可立刻勾回保留 · 未勾回的将进入待删队列
-                  </span>
+                  <span className="text-basalt-xs text-basalt-muted-foreground">点击勾回保留</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-basalt-space-lg sm:grid-cols-3 lg:grid-cols-4">
@@ -741,12 +779,7 @@ export function OrganizeDayView() {
             ) : filter === "delete" ? (
               <LayerCard>
                 <LayerCard.Empty
-                  title="当前没有待清理照片"
-                  description={
-                    org.analysis
-                      ? "本天所有照片均已选为保留或受保护。"
-                      : "点击右上角「开始 AI 分析」自动筛查模糊、闭眼和连拍冗余照片，或手动点击照片标删。"
-                  }
+                  title="无待清理照片"
                   icon={<Sparkles aria-hidden="true" className="size-5" />}
                 />
               </LayerCard>
@@ -798,11 +831,11 @@ export function OrganizeDayView() {
               <LayerCard.Body className="space-y-basalt-layout-sm">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-basalt-base font-semibold text-basalt-foreground">
-                    每日故事与云端同步
+                    每日故事
                   </h2>
                   {org.analysis ? (
                     <Badge tone="info" variant="soft">
-                      {(org.analysis.durationMs / 1000).toFixed(1)}s 完成
+                      {(org.analysis.durationMs / 1000).toFixed(1)}s
                     </Badge>
                   ) : null}
                 </div>
@@ -813,19 +846,28 @@ export function OrganizeDayView() {
                     <div className="font-mono text-basalt-lg font-bold tabular-nums text-basalt-success">
                       {org.summaryCounts.keepCount + org.summaryCounts.protectedCount}
                     </div>
-                    <div className="text-basalt-xs text-basalt-muted-foreground">保留同步</div>
+                    <div className="inline-flex items-center gap-1 text-basalt-xs text-basalt-muted-foreground">
+                      <Check aria-hidden="true" className="size-3 text-basalt-success" />
+                      保留
+                    </div>
                   </div>
                   <div>
                     <div className="font-mono text-basalt-lg font-bold tabular-nums text-basalt-danger">
                       {org.summaryCounts.deleteCount}
                     </div>
-                    <div className="text-basalt-xs text-basalt-muted-foreground">入待删队列</div>
+                    <div className="inline-flex items-center gap-1 text-basalt-xs text-basalt-muted-foreground">
+                      <Trash2 aria-hidden="true" className="size-3 text-basalt-danger" />
+                      待删
+                    </div>
                   </div>
                   <div>
                     <div className="font-mono text-basalt-lg font-bold tabular-nums text-basalt-foreground">
                       {org.summaryCounts.protectedCount}
                     </div>
-                    <div className="text-basalt-xs text-basalt-muted-foreground">收藏/文档</div>
+                    <div className="inline-flex items-center gap-1 text-basalt-xs text-basalt-muted-foreground">
+                      <Shield aria-hidden="true" className="size-3" />
+                      保护
+                    </div>
                   </div>
                 </div>
 
@@ -834,14 +876,14 @@ export function OrganizeDayView() {
                     htmlFor="organize-story-title"
                     className="block text-basalt-xs font-medium text-basalt-muted-foreground"
                   >
-                    当日故事标题
+                    标题
                   </label>
                   <Input
                     id="organize-story-title"
                     disabled={org.dayBusy}
                     value={org.storyTitle}
                     onChange={(e) => org.setStoryTitle(e.target.value)}
-                    placeholder="AI 自动生成或手动输入当日标题..."
+                    placeholder="故事标题"
                   />
                 </div>
 
@@ -851,14 +893,14 @@ export function OrganizeDayView() {
                     className="flex items-center gap-1 text-basalt-xs font-medium text-basalt-muted-foreground"
                   >
                     <MapPin aria-hidden="true" className="size-3.5" />
-                    地点概括（可选）
+                    地点
                   </label>
                   <Input
                     id="organize-story-place"
                     disabled={org.dayBusy}
                     value={org.placeSummary}
                     onChange={(e) => org.setPlaceSummary(e.target.value)}
-                    placeholder="如：朝阳公园 · 东区餐厅"
+                    placeholder="地点"
                   />
                 </div>
 
@@ -867,7 +909,7 @@ export function OrganizeDayView() {
                     htmlFor="organize-story-body"
                     className="block text-basalt-xs font-medium text-basalt-muted-foreground"
                   >
-                    每日故事正文（可直接微调文字）
+                    正文
                   </label>
                   <Textarea
                     id="organize-story-body"
@@ -875,14 +917,14 @@ export function OrganizeDayView() {
                     rows={5}
                     value={org.storyBody}
                     onChange={(e) => org.setStoryBody(e.target.value)}
-                    placeholder="运行 AI 分析后将自动生成平实温暖的当日叙述，你也可以随时修改..."
+                    placeholder="当日故事..."
                   />
                 </div>
 
                 {/* Editable Activity & Mood Tags */}
                 <div className="space-y-basalt-space-md">
                   <span className="block text-basalt-xs font-medium text-basalt-muted-foreground">
-                    活动与氛围标签
+                    标签
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     {org.keyActivities.map((tag) => (
@@ -928,7 +970,7 @@ export function OrganizeDayView() {
                           handleAddActivityTag();
                         }
                       }}
-                      placeholder="补充关键词后回车..."
+                      placeholder="添加标签..."
                       className="h-8 text-basalt-xs"
                     />
                     <Button
@@ -951,7 +993,7 @@ export function OrganizeDayView() {
                       onClick={() => setShowScenes((s) => !s)}
                       className="flex w-full cursor-pointer items-center justify-between text-basalt-xs font-semibold text-basalt-foreground"
                     >
-                      <span>AI 场景分段（{org.scenes.length} 章）</span>
+                      <span>场景（{org.scenes.length}）</span>
                       <span className="text-basalt-muted-foreground">
                         {showScenes ? "收起" : "展开"}
                       </span>
@@ -984,7 +1026,7 @@ export function OrganizeDayView() {
                 {/* Sync policy selector */}
                 <div className="space-y-basalt-space-md border-t border-basalt-border/60 pt-basalt-space-lg">
                   <span className="block text-basalt-xs font-medium text-basalt-muted-foreground">
-                    云端同步策略（仅同步保留照片）
+                    同步策略
                   </span>
                   <SegmentControl
                     appearance="surface"
@@ -1003,7 +1045,7 @@ export function OrganizeDayView() {
                     description={org.commitError}
                     action={
                       org.commitVersionConflict ? (
-                        <Banner.Action onClick={org.reloadCurrentDay}>刷新最新状态</Banner.Action>
+                        <Banner.Action onClick={org.reloadCurrentDay}>刷新</Banner.Action>
                       ) : undefined
                     }
                   />
@@ -1026,18 +1068,8 @@ export function OrganizeDayView() {
                   ) : (
                     <CloudUpload aria-hidden="true" className="mr-1.5 size-4" />
                   )}
-                  {org.committing
-                    ? "正在生成并同步到云端..."
-                    : org.userEdited
-                      ? "确认调整并同步云端"
-                      : "接受推荐 · 一键生成并同步云端"}
+                  {org.committing ? "同步中..." : org.userEdited ? "保存并同步" : "一键同步"}
                 </Button>
-
-                <p className="text-center text-basalt-xs text-basalt-muted-foreground">
-                  仅同步 {org.summaryCounts.keepCount + org.summaryCounts.protectedCount}{" "}
-                  张保留照与故事到云端；
-                  {org.summaryCounts.deleteCount} 张待删照转入待删队列，不占 R2 存储
-                </p>
               </LayerCard.Body>
             </LayerCard>
           </aside>

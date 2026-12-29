@@ -46,6 +46,50 @@ describe("bridge-feed model, useBridgePhotoFeed, and useInfiniteScroll", () => {
     expect(photo.cloudSyncTier).toBe("none");
     expect(photo.dayKey).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(photo.monthDay).toBe(photo.dayKey.slice(5));
+
+    // P1-2: Respects authoritative Bridge dayKey & captureTzOffset across midnight cross-TZ boundaries
+    const midnightCrossTz = bridgeFeedAssetToAlbumPhoto({
+      localId: "TZ/L0/001",
+      filename: "MIDNIGHT.HEIC",
+      creationTs: Math.floor(Date.parse("2026-12-14T00:30:00+08:00") / 1000),
+      dayKey: "2026-12-14",
+      captureTzOffset: 28800,
+      pixelWidth: 4032,
+      pixelHeight: 3024,
+      isFavorite: false,
+      isScreenshot: false,
+      isLivePhoto: false,
+      isUserAdjusted: false,
+      canDelete: true,
+      lat: null,
+      lng: null,
+      signedThumbPath: "/assets/TZ/image?size=512&network=0&exp=9999999999&sig=x",
+    });
+    expect(midnightCrossTz.dayKey).toBe("2026-12-14");
+    expect(midnightCrossTz.monthDay).toBe("12-14");
+    expect(midnightCrossTz.captureTzOffset).toBe(28800);
+
+    // P1-2: Preserves valid negative pre-1970 timestamps without clamping to 1970-01-01
+    const pre1970Ts = Math.floor(Date.parse("1965-04-10T12:00:00Z") / 1000);
+    const historical = bridgeFeedAssetToAlbumPhoto({
+      localId: "OLD/L0/001",
+      filename: "1965.JPG",
+      creationTs: pre1970Ts,
+      captureTzOffset: 0,
+      pixelWidth: 2000,
+      pixelHeight: 1500,
+      isFavorite: false,
+      isScreenshot: false,
+      isLivePhoto: false,
+      isUserAdjusted: false,
+      canDelete: true,
+      lat: null,
+      lng: null,
+      signedThumbPath: "/assets/OLD/image?size=512&network=0&exp=9999999999&sig=x",
+    });
+    expect(historical.creationTs).toBe(pre1970Ts);
+    expect(historical.dayKey).toBe("1965-04-10");
+    expect(historical.monthDay).toBe("04-10");
   });
 
   test("useBridgePhotoFeed paginates, deduplicates, recovers from 401 without wiping page 1, and primes PhotoFrame with zero /media/sign calls", async () => {
@@ -1231,8 +1275,8 @@ describe("bridge-feed model, useBridgePhotoFeed, and useInfiniteScroll", () => {
       expect(queryByRole("dialog")).toBeNull();
     });
 
-    // Now click "继续加载" so P2 re-enters the list on page 2 — Lightbox MUST NOT resurrect!
-    const loadMoreBtn = await findByRole("button", { name: /继续加载/ });
+    // Now click "加载更多" so P2 re-enters the list on page 2 — Lightbox MUST NOT resurrect!
+    const loadMoreBtn = await findByRole("button", { name: /加载更多/ });
     fireEvent.click(loadMoreBtn);
     await findByText("IMG_P2.HEIC");
     expect(queryByRole("dialog")).toBeNull();

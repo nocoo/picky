@@ -478,9 +478,9 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("AI 建议清理（1 张）");
+    await findByText("建议清理（1）");
     expect(analyzeCalls).toBe(1);
-    const titleInput = (await findByLabelText("当日故事标题")) as HTMLInputElement;
+    const titleInput = (await findByLabelText("标题")) as HTMLInputElement;
     expect(titleInput.value).toBe("冬日暖阳下的公园散步");
 
     const favBtn = getByLabelText("IMG_FAV.HEIC 受保护，不可标记删除") as HTMLButtonElement;
@@ -491,8 +491,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     await findByText("已勾回保留");
 
     fireEvent.change(titleInput, { target: { value: "修改后的冬日公园故事" } });
-    fireEvent.click(await findByText("确认调整并同步云端"));
-    await findByText("2026-12-28 已整理并同步到云端！");
+    fireEvent.click(await findByText("保存并同步"));
+    await findByText("2026-12-28 已同步");
 
     expect(bridgeCommitBody).not.toBeNull();
     const bCommit = bridgeCommitBody as unknown as {
@@ -555,9 +555,9 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("AI 建议清理（1 张）");
-    fireEvent.click(await findByText("接受推荐 · 一键生成并同步云端"));
-    const delBtn = await findByText("立即提交本机删除（1 张）");
+    await findByText("建议清理（1）");
+    fireEvent.click(await findByText("一键同步"));
+    const delBtn = await findByText("立即删除（1）");
 
     fireEvent.click(delBtn);
     await findByText(/已通过 Protocol v3 将 1 张照片移入 Apple Photos「最近删除」/);
@@ -619,10 +619,10 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(analyzeCalls).toBe(0);
 
-    const titleInput = (await findByLabelText("当日故事标题")) as HTMLInputElement;
+    const titleInput = (await findByLabelText("标题")) as HTMLInputElement;
     fireEvent.change(titleInput, { target: { value: "纯手动编写标题" } });
-    fireEvent.click(await findByText("确认调整并同步云端"));
-    await findByText("2026-12-28 已整理并同步到云端！");
+    fireEvent.click(await findByText("保存并同步"));
+    await findByText("2026-12-28 已同步");
 
     const bCommit = bridgeCommitBody as unknown as {
       reconcileScenes: boolean;
@@ -709,10 +709,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    const titleInput = (await findByLabelText("当日故事标题")) as HTMLInputElement;
-    const bodyInput = (await findByLabelText(
-      "每日故事正文（可直接微调文字）",
-    )) as HTMLTextAreaElement;
+    const titleInput = (await findByLabelText("标题")) as HTMLInputElement;
+    const bodyInput = (await findByLabelText("正文")) as HTMLTextAreaElement;
     // Must hydrate raw {{p:42}}, NEVER rendered private display name "小明"!
     expect(titleInput.value).toBe("带{{p:42}}去公园");
     expect(bodyInput.value).toBe("下午和{{p:42}}在草坪上玩飞盘。");
@@ -723,8 +721,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
 
     // Downgrade sync policy hd_preview -> thumb_only and save
     fireEvent.click(await findByText("仅缩略图"));
-    fireEvent.click(await findByText("确认调整并同步云端"));
-    await findByText("2026-12-28 已整理并同步到云端！");
+    fireEvent.click(await findByText("保存并同步"));
+    await findByText("2026-12-28 已同步");
 
     // Downgrade MUST NOT trigger destructive pre-ingest PATCH /sync-policy (P1-5)
     expect(syncPolicyPatchCalls).toBe(0);
@@ -772,10 +770,10 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await findByText("一键同步"));
     await findByText("检测到并发更新冲突");
-    await findByText("刷新最新状态");
-    expect(queryByText("2026-12-28 已整理并同步到云端！")).toBeNull();
+    await findByText("刷新");
+    expect(queryByText("2026-12-28 已同步")).toBeNull();
   });
 
   test("blocks commit when cloud day load returns 500 error so existing cloud story cannot be overwritten (P2-5)", async () => {
@@ -797,8 +795,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("读取云端日期状态失败，已暂停覆盖提交");
-    const submitBtn = (await findByText("接受推荐 · 一键生成并同步云端")).closest("button")!;
+    await findByText("云端状态读取失败");
+    const submitBtn = (await findByText("一键同步")).closest("button")!;
     expect(submitBtn.disabled).toBe(true);
   });
 
@@ -865,7 +863,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     );
 
     // Anchor neighbors from `?around=2026-06-01` enable prev/next even before offset=60 loads!
-    const loadMoreBtn = await findByText("载入更早日期");
+    const loadMoreBtn = await findByText("更多日期");
     const newerBtn = (await findByText("较新一天")).closest("button")!;
     const olderBtn = (await findByText("较早一天")).closest("button")!;
     expect(newerBtn.disabled).toBe(false);
@@ -875,8 +873,10 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     await waitFor(() => {
       expect(requestedOffsets).toContain(60);
     });
-    const select = (await findByLabelText("选择整理日期")) as unknown as HTMLSelectElement;
-    expect(Array.from(select.options).some((o) => o.value === "2026-06-01")).toBe(true);
+    const selectTrigger = (await findByLabelText("选择整理日期")) as unknown as HTMLButtonElement;
+    await waitFor(() => {
+      expect(selectTrigger.textContent).toContain("2026-06-01 · 4 张");
+    });
   });
 
   test("switching days during in-flight commit unblocks the new day immediately and ignores stale completion (P1-3, P1-9)", async () => {
@@ -902,16 +902,14 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("接受推荐 · 一键生成并同步云端");
-    fireEvent.click(await findByText("接受推荐 · 一键生成并同步云端"));
+    await findByText("一键同步");
+    fireEvent.click(await findByText("一键同步"));
     await waitFor(() => {
       expect(releaseCloudCommit).not.toBeNull();
     });
 
-    const select = document.querySelector(
-      'select[aria-label="选择整理日期"]',
-    ) as unknown as HTMLSelectElement;
-    expect(select.disabled).toBe(true);
+    const selectTrigger = (await findByLabelText("选择整理日期")) as unknown as HTMLButtonElement;
+    expect(selectTrigger.disabled).toBe(true);
 
     // Navigate to 2026-12-27 while 2026-12-28 commit is STILL in flight!
     fireEvent.click(await findByText("switch-day-27"));
@@ -920,7 +918,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     )) as unknown as HTMLButtonElement;
     // P1-3: New day MUST NOT be permanently locked by old day's in-flight commit!
     expect(day27PhotoBtn.disabled).toBe(false);
-    const day27SubmitBtn = (await findByText("接受推荐 · 一键生成并同步云端")).closest("button")!;
+    const day27SubmitBtn = (await findByText("一键同步")).closest("button")!;
     expect(day27SubmitBtn.disabled).toBe(false);
 
     // Resolve the stale 2026-12-28 commit -> MUST NOT pollute 2026-12-27 AND 2026-12-27 stays interactive!
@@ -943,9 +941,9 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       }),
     );
     await new Promise((r) => setTimeout(r, 40));
-    expect(queryByText("2026-12-28 已整理并同步到云端！")).toBeNull();
+    expect(queryByText("2026-12-28 已同步")).toBeNull();
     expect(day27SubmitBtn.disabled).toBe(false);
-    expect(select.disabled).toBe(false);
+    expect(selectTrigger.disabled).toBe(false);
   });
 
   test("Round 4 P1-3, P1-6, P2-5, P3-1, P3-2: delete-in-flight locks same-day mutations while unlocking switched day, merges cloud isFavorite protection, clears old anchor at index 0, and separates hasStory from triageStatus=done", async () => {
@@ -1092,23 +1090,22 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     const newerOnIdx0 = (await findByText("较新一天")).closest("button")!;
     expect(newerOnIdx0.disabled).toBe(true);
 
-    // P3-2: 2026-12-28 is in_progress with storyBody -> calendar option shows 进行中 (not 已整理)
-    const select = (await findByLabelText("选择整理日期")) as unknown as HTMLSelectElement;
-    const opt28 = Array.from(select.options).find((o) => o.value === "2026-12-28");
-    expect(opt28?.textContent).toContain("进行中");
+    // P3-2: 2026-12-28 is in_progress with storyBody -> calendar trigger shows 进行中 (not 已整理)
+    const selectTrigger = (await findByLabelText("选择整理日期")) as unknown as HTMLButtonElement;
+    expect(selectTrigger.textContent).toContain("进行中");
 
     // Commit & start inline delete -> while delete is in flight on 2026-12-28, P1-6 same-day mutex
     // MUST lock photo tiles, story input, analyze button, and commit button!
-    fireEvent.click(await findByText("接受推荐 · 一键生成并同步云端"));
-    fireEvent.click(await findByText("立即提交本机删除（1 张）"));
+    fireEvent.click(await findByText("一键同步"));
+    fireEvent.click(await findByText("立即删除（1）"));
     await waitFor(() => {
       expect(releaseExecuteDelete).not.toBeNull();
     });
     expect(
       (getByLabelText("点击勾回保留 IMG_BLUR.HEIC") as unknown as HTMLButtonElement).disabled,
     ).toBe(true);
-    expect((getByLabelText("当日故事标题") as unknown as HTMLInputElement).disabled).toBe(true);
-    expect((await findByText("重新 AI 分析")).closest("button")!.disabled).toBe(true);
+    expect((getByLabelText("标题") as unknown as HTMLInputElement).disabled).toBe(true);
+    expect((await findByText("重跑 AI")).closest("button")!.disabled).toBe(true);
 
     // P1-3: Switching to 2026-12-27 during in-flight delete MUST immediately unlock 2026-12-27!
     fireEvent.click(await findByText("go-day-27"));
@@ -1116,9 +1113,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       "点击标记清理 IMG_DAY27.HEIC",
     )) as unknown as HTMLButtonElement;
     expect(day27Photo.disabled).toBe(false);
-    expect((await findByText("接受推荐 · 一键生成并同步云端")).closest("button")!.disabled).toBe(
-      false,
-    );
+    expect((await findByText("一键同步")).closest("button")!.disabled).toBe(false);
 
     // Finish stale 2026-12-28 delete -> 2026-12-27 stays completely untouched & unlocked!
     releaseExecuteDelete!(
@@ -1162,21 +1157,21 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("AI 建议清理（1 张）");
+    await findByText("建议清理（1）");
     const tagInput = (await findByLabelText("添加活动标签")) as unknown as HTMLInputElement;
     const addBtn = await findByLabelText("添加标签");
     for (let i = 1; i <= 20; i += 1) {
       fireEvent.change(tagInput, { target: { value: `额外标签${i}` } });
       fireEvent.click(addBtn);
     }
-    fireEvent.click(await findByText("确认调整并同步云端"));
+    fireEvent.click(await findByText("保存并同步"));
     await findByText(/活动标签最多保留 20 个/);
     expect(bridgeCommitCalls).toBe(0);
 
     // Remove 1 tag so total is 20 -> now commit runs with reconcileScenes=false & reconcileClusters=false!
     fireEvent.click(await findByLabelText("移除活动标签 额外标签20"));
-    fireEvent.click(await findByText("确认调整并同步云端"));
-    await findByText("2026-12-28 已整理并同步到云端！");
+    fireEvent.click(await findByText("保存并同步"));
+    await findByText("2026-12-28 已同步");
     expect(bridgeCommitCalls).toBe(1);
     const bCommit = bridgeCommitBody as unknown as {
       reconcileScenes: boolean;
@@ -1254,9 +1249,9 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </MemoryRouter>,
       );
 
-      await view2.findByText("AI 建议清理（1 张）");
-      fireEvent.click(await view2.findByText("接受推荐 · 一键生成并同步云端"));
-      const batchBtn = await view2.findByText("立即提交本机删除（本批 500 / 共 501 张）");
+      await view2.findByText("建议清理（1）");
+      fireEvent.click(await view2.findByText("一键同步"));
+      const batchBtn = await view2.findByText("立即删除（本批 500/501）");
       fireEvent.click(batchBtn);
 
       await view2.findByText(/浏览器本地存储不可用，签名回执已暂存在当前标签页内存中/);
@@ -1267,8 +1262,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       // P2-3: Because batch #1's receipt hit 503 (`pending_sync`), skipped P2 stays locked under
       // job #701 in D1 and is separated into `lockedReceiptDeleteIds`, while ONLY the untried
       // 501st photo (`DEL_498/L0/001`) remains in batch #2 (never hitting 409 DELETE_JOB_IN_FLIGHT)!
-      await view2.findByText(/有 1 个未确认删除任务（#701），其中 1 张照片尚处于任务锁定中/);
-      const batch2Btn = await view2.findByText("立即提交本机删除（1 张）");
+      await view2.findByText(/未确认任务 #701 · 1 张锁定/);
+      const batch2Btn = await view2.findByText("立即删除（1）");
       // Shared recovery store retains signed receipt for `/staging`!
       const shared = readAllSharedRecoveries();
       expect(shared.get(701)?.receipt?.completionProof).toBe("proof-sig-701");
@@ -1298,7 +1293,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       fireEvent.click(batch2Btn);
       await view2.findByText(/已通过 Protocol v3 将 1 张照片移入 Apple Photos/);
       expect(batch2PhotoIds).toEqual(["DEL_498/L0/001"]);
-      expect(view2.queryByText(/立即提交本机删除/)).toBeNull();
+      expect(view2.queryByText(/立即删除/)).toBeNull();
       view2.unmount();
     } finally {
       Storage.prototype.setItem = origSetItem;
@@ -1489,12 +1484,13 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await view.findByText("AI 建议清理（1 张）");
-    fireEvent.click(await view.findByText("接受推荐 · 一键生成并同步云端"));
-    await view.findByText("2026-12-28 已整理并同步到云端！");
+    await view.findByText("建议清理（1）");
+    fireEvent.click(await view.findByText("一键同步"));
+    await view.findByText("2026-12-28 已同步");
 
     // P3-1: Honest post-commit banner (NO misleading "未上传 R2" wording!)
-    await view.findByText(/本次人工确认保留 1 张、移入待删队列 0 张/);
+    await view.findByText(/保留 1（共 1）/);
+    await view.findByText(/待删 0/);
     expect(view.queryByText(/未上传 R2/)).toBeNull();
 
     // Verify exact Worker wire payload!
@@ -1586,8 +1582,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </BridgeSessionProvider>
       </MemoryRouter>,
     );
-    fireEvent.click(await viewDropped.findByText("接受推荐 · 一键生成并同步云端"));
-    await viewDropped.findByText("2026-12-28 已整理并同步到云端！");
+    fireEvent.click(await viewDropped.findByText("一键同步"));
+    await viewDropped.findByText("2026-12-28 已同步");
     expect((capturedDroppedBody as unknown as { reconcile_scenes: boolean }).reconcile_scenes).toBe(
       false,
     );
@@ -1756,14 +1752,15 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await view.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await view.findByText("一键同步"));
     // P3-2: Summary strictly distinguishes humanStagedDeleteCount (2) from AI-only staged (8)!
-    await view.findByText(/待删队列共 2 张、AI 建议待删 8 张待确认/);
+    await view.findByText("待删队列 2");
+    await view.findByText("AI 待确认 8");
 
     // P3-1 + P2-3: Batch #1 (500 photos) hits real Bridge DELETE_FAILED -> submits failed receipt
     // to `/complete` -> 503 -> isolates all 500 claimed photos under #801 and saves recovery!
-    fireEvent.click(await view.findByText("立即提交本机删除（本批 500 / 共 501 张）"));
-    await view.findByText(/有 1 个未确认删除任务（#801），其中 500 张照片尚处于任务锁定中/);
+    fireEvent.click(await view.findByText("立即删除（本批 500/501）"));
+    await view.findByText(/未确认任务 #801 · 500 张锁定/);
     expect(cancelCompleteCalls).toBe(1);
     expect(capturedCancelCompleteBody).not.toBeNull();
     expect((capturedCancelCompleteBody as unknown as { status: string }).status).toBe("failed");
@@ -1772,7 +1769,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     ).toBe("cancel-proof-801");
     expect(readAllSharedRecoveries().get(801)?.receipt?.status).toBe("failed");
     expect(readAllSharedRecoveries().get(801)?.receipt?.completionProof).toBe("cancel-proof-801");
-    const batch2Btn = await view.findByText("立即提交本机删除（1 张）");
+    const batch2Btn = await view.findByText("立即删除（1）");
 
     // Batch #2 hits Bridge 500 (`lock_preserved`) under job #802 -> isolates 501st photo too!
     globalThis.fetch = makeOrganizeFetch({
@@ -1785,11 +1782,11 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       executeDeleteResponse: () => new Response("bridge crash", { status: 500 }),
     });
     fireEvent.click(batch2Btn);
-    await view.findByText(/有 2 个未确认删除任务（#801、#802），其中 501 张照片尚处于任务锁定中/);
+    await view.findByText(/未确认任务 #801、#802 · 501 张锁定/);
     expect(batch2CreateIds).toEqual(["C_500/L0/001"]);
-    expect(view.queryByText(/立即提交本机删除/)).toBeNull();
+    expect(view.queryByText(/立即删除/)).toBeNull();
     // Recovery link remains visible even when pendingDeleteIds is empty!
-    expect(view.queryByText("去待删队列")).not.toBeNull();
+    expect(view.queryByText("待删队列")).not.toBeNull();
 
     // P2-1: Follow-up commit uses authoritative `decisionVersions` (P1=4, P2=5) from commit #1!
     globalThis.fetch = makeOrganizeFetch({
@@ -1798,7 +1795,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
           (body.decisions as Array<{ photo_id: string; expected_version: number }>) ?? [];
       },
     });
-    fireEvent.click(await view.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await view.findByText("一键同步"));
     await waitFor(() => {
       expect(secondCommitDecisions.length).toBeGreaterThan(0);
     });
@@ -2030,17 +2027,17 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await viewR7.findByText("接受推荐 · 一键生成并同步云端"));
-    fireEvent.click(await viewR7.findByText("立即提交本机删除（本批 500 / 共 501 张）"));
+    fireEvent.click(await viewR7.findByText("一键同步"));
+    fireEvent.click(await viewR7.findByText("立即删除（本批 500/501）"));
     // Zero skipped photos, yet job #901 MUST still surface its pending receipt warning!
-    await viewR7.findByText(/有 1 个删除任务的云端回执尚未同步完成（#901）/);
+    await viewR7.findByText(/未确认任务 #901 · 待补传回执/);
     // P2/L0/001 was absent from BOTH `photoIds` AND `protectedIds`, yet workbench refreshed cloud
     // state and immediately marked P2 protected (disabled)!
     const p2ProtBtn = (await viewR7.findByLabelText(
       "IMG_BLUR.HEIC 受保护，不可标记删除",
     )) as HTMLButtonElement;
     expect(p2ProtBtn.disabled).toBe(true);
-    const r7Batch2Btn = await viewR7.findByText("立即提交本机删除（1 张）");
+    const r7Batch2Btn = await viewR7.findByText("立即删除（1）");
 
     // Execute batch #2 (ONLY untried R7_499/L0/001) -> succeeds 200 OK; job #901 warning MUST persist!
     globalThis.fetch = makeOrganizeFetch({
@@ -2057,14 +2054,14 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     fireEvent.click(r7Batch2Btn);
     await viewR7.findByText(/已通过 Protocol v3 将 1 张照片移入 Apple Photos/);
     expect(r7Batch2CreateIds).toEqual(["R7_499/L0/001"]);
-    expect(viewR7.queryByText(/有 1 个删除任务的云端回执尚未同步完成（#901）/)).not.toBeNull();
-    expect(viewR7.queryByText("去待删队列")).not.toBeNull();
+    expect(viewR7.queryByText(/未确认任务 #901 · 待补传回执/)).not.toBeNull();
+    expect(viewR7.queryByText("待删队列")).not.toBeNull();
 
     // P3-1 positive non-concurrent Day-CAS path: editorial/policy/watermarks matched identically,
     // so ONLY `triage_status` ("in_progress") and `reviewed_at` (null) advanced safely with ZERO
     // concurrent-conflict banner!
     expect(viewR7.queryByText("检测到并发更新冲突")).toBeNull();
-    fireEvent.click(await viewR7.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await viewR7.findByText("一键同步"));
     await waitFor(() => {
       expect(r7FollowupCommitBody).not.toBeNull();
     });
@@ -2104,11 +2101,11 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </BridgeSessionProvider>
       </MemoryRouter>,
     );
-    fireEvent.click(await viewSingle503.findByText("接受推荐 · 一键生成并同步云端"));
-    fireEvent.click(await viewSingle503.findByText("立即提交本机删除（1 张）"));
-    await viewSingle503.findByText(/有 1 个删除任务的云端回执尚未同步完成（#904）/);
+    fireEvent.click(await viewSingle503.findByText("一键同步"));
+    fireEvent.click(await viewSingle503.findByText("立即删除（1）"));
+    await viewSingle503.findByText(/未确认任务 #904 · 待补传回执/);
     await viewSingle503.findByText(/Apple Photos 已移入最近删除（任务 #904/);
-    expect(viewSingle503.queryByText("去待删队列")).not.toBeNull();
+    expect(viewSingle503.queryByText("待删队列")).not.toBeNull();
 
     // Simulate another tab completing recovery in `/staging` via storage event (no batch #2!)
     clearSharedRecovery(904);
@@ -2117,7 +2114,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       expect(viewSingle503.queryByText(/#904/)).toBeNull();
     });
     expect(viewSingle503.queryByText(/云端回执同步失败/)).toBeNull();
-    expect(viewSingle503.queryByText("去待删队列")).toBeNull();
+    expect(viewSingle503.queryByText("待删队列")).toBeNull();
     viewSingle503.unmount();
 
     // Round 7 & Round 8 P2-1b: Claim returns 409 EMPTY_DELETE_SET (all photos became protected/keep)
@@ -2220,16 +2217,16 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </BridgeSessionProvider>
       </MemoryRouter>,
     );
-    fireEvent.click(await viewEmpty.findByText("接受推荐 · 一键生成并同步云端"));
-    fireEvent.click(await viewEmpty.findByText("立即提交本机删除（1 张）"));
+    fireEvent.click(await viewEmpty.findByText("一键同步"));
+    fireEvent.click(await viewEmpty.findByText("立即删除（1）"));
     await viewEmpty.findByText(/任务 #903 内的 1 张照片均已受保护或不再待删，云端已自动取消该任务/);
-    expect(viewEmpty.queryByText(/未确认删除任务/)).toBeNull();
-    expect(viewEmpty.queryByText(/立即提交本机删除/)).toBeNull();
+    expect(viewEmpty.queryByText(/未确认任务/)).toBeNull();
+    expect(viewEmpty.queryByText(/立即删除/)).toBeNull();
     expect(readAllSharedRecoveries().has(903)).toBe(false);
 
     // Follow-up organize commit MUST send refreshed `decision: "keep"` and `expected_version: 4` for P2!
     emptyFollowupBody = null;
-    fireEvent.click(await viewEmpty.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await viewEmpty.findByText("一键同步"));
     await waitFor(() => {
       expect(emptyFollowupBody).not.toBeNull();
     });
@@ -2391,14 +2388,14 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </BridgeSessionProvider>
       </MemoryRouter>,
     );
-    fireEvent.click(await viewP11.findByText("接受推荐 · 一键生成并同步云端"));
-    fireEvent.click(await viewP11.findByText("立即提交本机删除（1 张）"));
+    fireEvent.click(await viewP11.findByText("一键同步"));
+    fireEvent.click(await viewP11.findByText("立即删除（1）"));
     await viewP11.findByText(/任务 #905 内的 1 张照片均已受保护或不再待删/);
     // Concurrent story/syncPolicy drift MUST immediately surface the conflict banner!
     await viewP11.findByText("检测到并发更新冲突");
 
     p11FollowupBody = null;
-    fireEvent.click(await viewP11.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await viewP11.findByText("一键同步"));
     await waitFor(() => {
       expect(p11FollowupBody).not.toBeNull();
     });
@@ -2529,10 +2526,10 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </BridgeSessionProvider>
       </MemoryRouter>,
     );
-    fireEvent.click(await viewP21.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await viewP21.findByText("一键同步"));
     // P3-2: Verify P2 photo card IS present in DOM via stable accessible label BEFORE deletion!
     expect(viewP21.queryByLabelText("查看大图 IMG_BLUR.HEIC")).not.toBeNull();
-    fireEvent.click(await viewP21.findByText("立即提交本机删除（2 张）"));
+    fireEvent.click(await viewP21.findByText("立即删除（2）"));
 
     // Wait until delayed `GET /api/days/2026-12-28` is in flight!
     await waitFor(() => {
@@ -2610,14 +2607,14 @@ describe("OrganizeDayView single-screen AI workbench", () => {
 
     // P3-1: Job #906 resolved mid-refresh -> MUST show synced status, ZERO stale error/warning!
     await viewP21.findByText(/任务 #906 的云端回执已由其他页面同步完成/);
-    expect(viewP21.queryByText(/尚未同步完成/)).toBeNull();
+    expect(viewP21.queryByText(/待补传回执/)).toBeNull();
     expect(viewP21.queryByText(/云端回执同步失败/)).toBeNull();
-    expect(viewP21.queryByText("去待删队列")).toBeNull();
+    expect(viewP21.queryByText("待删队列")).toBeNull();
     // P2-1 & P3-2: Missing P2 MUST be evicted from DOM (verified via stable aria-label) & omitted from commit payloads!
     expect(viewP21.queryByLabelText("查看大图 IMG_BLUR.HEIC")).toBeNull();
     p21BridgeCommitBody = null;
     p21CloudCommitBody = null;
-    fireEvent.click(await viewP21.findByText("接受推荐 · 一键生成并同步云端"));
+    fireEvent.click(await viewP21.findByText("一键同步"));
     await waitFor(() => {
       expect(p21CloudCommitBody).not.toBeNull();
     });
@@ -2731,8 +2728,8 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
     try {
-      fireEvent.click(await view907.findByText("接受推荐 · 一键生成并同步云端"));
-      fireEvent.click(await view907.findByText("立即提交本机删除（3 张）"));
+      fireEvent.click(await view907.findByText("一键同步"));
+      fireEvent.click(await view907.findByText("立即删除（3）"));
       await waitFor(() => {
         expect(resolveDelayed907).not.toBeNull();
       });
@@ -2749,21 +2746,105 @@ describe("OrganizeDayView single-screen AI workbench", () => {
 
       // MUST fail closed: unconfirmed warning + 1 locked photo + `/staging` link retained, ZERO
       // false "已由其他页面同步完成", and `P_SKIP` is NOT placed back in `pendingDeleteIds`!
-      await view907.findByText(/有 1 个未确认删除任务（#907），其中 1 张照片尚处于任务锁定中/);
+      await view907.findByText(/未确认任务 #907 · 1 张锁定/);
       expect(view907.queryByText(/已由其他页面同步完成/)).toBeNull();
-      expect(view907.queryByText("去待删队列")).not.toBeNull();
-      expect(view907.queryByText(/立即提交本机删除/)).toBeNull();
+      expect(view907.queryByText("待删队列")).not.toBeNull();
+      expect(view907.queryByText(/立即删除/)).toBeNull();
 
       // Even if a storage event arrives while storage is unreadable, warning MUST NOT be cleared!
       window.dispatchEvent(new StorageEvent("storage", { key: `${JOB_RECOVERY_KEY_PREFIX}907` }));
       await new Promise((r) => setTimeout(r, 20));
-      expect(
-        view907.queryByText(/有 1 个未确认删除任务（#907），其中 1 张照片尚处于任务锁定中/),
-      ).not.toBeNull();
-      expect(view907.queryByText("去待删队列")).not.toBeNull();
+      expect(view907.queryByText(/未确认任务 #907 · 1 张锁定/)).not.toBeNull();
+      expect(view907.queryByText("待删队列")).not.toBeNull();
     } finally {
       Storage.prototype.getItem = origGetItem;
       view907.unmount();
     }
+  });
+
+  test("displays consistent 进行中 status in BOTH Basalt Select trigger and status badge when triageStatus is in_progress without storyBody (P2-4)", async () => {
+    window.localStorage.setItem("picky:organize-auto-start", "0");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const baseFetch = makeOrganizeFetch({
+      cloudDayResponse: () =>
+        Response.json({
+          day: {
+            dayKey: "2026-12-28",
+            monthDay: "12-28",
+            photoCount: 3,
+            pendingCurationCount: 1,
+            syncPolicy: "hd_preview",
+            placeSummary: null,
+            cities: [],
+            storyTitle: null,
+            storyBody: null,
+            rawStoryTitle: null,
+            rawStoryBody: null,
+            keyActivities: [],
+            rawKeyActivities: [],
+            moodTags: [],
+            rawMoodTags: [],
+            highlightIds: [],
+            storyModel: null,
+            storyTier: "standard",
+            storyGeneratedAt: null,
+            triageStatus: "in_progress",
+            reviewedAt: null,
+            highlights: [],
+          },
+          scenes: [],
+          photos: [],
+          burstClusters: [],
+        }),
+    });
+
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/days/by-keys")) {
+        return Response.json({
+          days: {
+            "2026-12-28": {
+              dayKey: "2026-12-28",
+              monthDay: "12-28",
+              photoCount: 3,
+              pendingCurationCount: 1,
+              syncPolicy: "hd_preview",
+              placeSummary: null,
+              cities: [],
+              storyTitle: null,
+              storyBody: null,
+              keyActivities: [],
+              moodTags: [],
+              storyModel: null,
+              storyTier: "standard",
+              storyGeneratedAt: null,
+              triageStatus: "in_progress",
+              reviewedAt: null,
+              highlights: [],
+            },
+          },
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    const { findByLabelText, findAllByText } = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    const selectTrigger = (await findByLabelText("选择整理日期")) as unknown as HTMLButtonElement;
+    await waitFor(() => {
+      expect(selectTrigger.textContent).toContain("进行中");
+    });
+    // Both Select trigger and right-hand status badge show 进行中 (even with storyBody === null!)
+    const inProgressMatches = await findAllByText(/进行中/);
+    expect(inProgressMatches.length).toBeGreaterThanOrEqual(2);
+    expect(nowSec).toBeGreaterThan(0);
   });
 });

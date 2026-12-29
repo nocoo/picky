@@ -94,6 +94,32 @@ function makeStubFetch(overrides?: { live?: Response; dayDetail?: Response }) {
         bridge: { registered: false },
       });
     }
+    if (url.includes("/api/calendar")) {
+      return Response.json({
+        availableYears: [2026],
+        days: [
+          {
+            dayKey: "2026-12-27",
+            monthDay: "12-27",
+            photoCount: 2,
+            pendingCurationCount: 1,
+            syncPolicy: "hd_preview",
+            placeSummary: "朝阳区公园",
+            cities: ["北京"],
+            storyTitle: "带小团子公园散步",
+            storyBody: "午后暖阳下在公园散步。",
+            keyActivities: ["公园散步"],
+            moodTags: ["明媚"],
+            storyModel: "auto/gemini-4-neon",
+            storyTier: "deep",
+            storyGeneratedAt: 1735341000,
+            triageStatus: "unstarted",
+            reviewedAt: null,
+            highlights: [SAMPLE_HIGHLIGHT],
+          },
+        ],
+      });
+    }
     if (url.includes("/api/days/by-keys")) {
       return Response.json({ days: {} });
     }
@@ -229,59 +255,63 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
   });
 
   test("resolvePageChrome builds consistent ancestor breadcrumbs and normalizes trailing slashes", () => {
-    expect(resolvePageChrome("/")).toEqual({ title: "照片瀑布流", breadcrumbs: [] });
+    expect(resolvePageChrome("/")).toEqual({ title: "照片日历", breadcrumbs: [] });
+    expect(resolvePageChrome("/photos")).toEqual({
+      title: "照片瀑布流",
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
+    });
     expect(resolvePageChrome("/stories")).toEqual({
       title: "每日故事",
-      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
     });
     expect(resolvePageChrome("/organize")).toEqual({
       title: "每日整理",
-      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
     });
     expect(resolvePageChrome("/organize/2026-11-28/")).toEqual({
       title: "2026-11-28",
       breadcrumbs: [
-        { href: "/", label: "照片瀑布流" },
+        { href: "/", label: "照片日历" },
         { href: "/organize", label: "每日整理" },
       ],
     });
     expect(resolvePageChrome("/day")).toEqual({
       title: "单日剧场",
       breadcrumbs: [
-        { href: "/", label: "照片瀑布流" },
+        { href: "/", label: "照片日历" },
         { href: "/stories", label: "每日故事" },
       ],
     });
     expect(resolvePageChrome("/day/")).toEqual({
       title: "单日剧场",
       breadcrumbs: [
-        { href: "/", label: "照片瀑布流" },
+        { href: "/", label: "照片日历" },
         { href: "/stories", label: "每日故事" },
       ],
     });
     expect(resolvePageChrome("/day/2026-11-28/")).toEqual({
       title: "2026-11-28",
       breadcrumbs: [
-        { href: "/", label: "照片瀑布流" },
+        { href: "/", label: "照片日历" },
         { href: "/stories", label: "每日故事" },
         { href: "/day", label: "单日剧场" },
       ],
     });
     expect(resolvePageChrome("/people/")).toEqual({
       title: "人物",
-      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
     });
     expect(resolvePageChrome("/curation")).toEqual({
       title: "连拍审片",
-      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
     });
     expect(resolvePageChrome("/staging")).toEqual({
       title: "待删队列",
-      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
     });
     expect(resolvePageChrome("/memories-api")).toEqual({
       title: "记忆 API",
-      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+      breadcrumbs: [{ href: "/", label: "照片日历" }],
     });
   });
 
@@ -519,6 +549,7 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
 
   test("desktop layout places monitoring controls and native sign-out anchor in bottom-left SidebarFooter, keeps top AppHeader minimal, and surfaces 503 alert", async () => {
     mockMatchMedia(false);
+    window.history.pushState({}, "", "/?month=2026-12");
     globalThis.fetch = makeStubFetch({
       live: Response.json(
         {
@@ -566,9 +597,10 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     }
   });
 
-  test("all eight routes enforce strictly one h1 and consistent ancestor breadcrumbs across desktop and mobile", async () => {
+  test("all nine routes enforce strictly one h1 and consistent ancestor breadcrumbs across desktop and mobile", async () => {
     const routes: Array<{ path: string; expectBreadcrumbs: number }> = [
       { path: "/", expectBreadcrumbs: 0 },
+      { path: "/photos", expectBreadcrumbs: 1 },
       { path: "/stories", expectBreadcrumbs: 1 },
       { path: "/organize", expectBreadcrumbs: 1 },
       { path: "/day/2026-01-01", expectBreadcrumbs: 1 },
@@ -595,21 +627,27 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     }
   });
 
-  test("renders default day-grouped waterfall with inline story card on / and supports search on /stories", async () => {
+  test("renders calendar homepage on /, jumps to day-grouped waterfall on /photos, and supports search on /stories", async () => {
     mockMatchMedia(false);
+    window.history.pushState({}, "", "/?month=2026-12");
     globalThis.fetch = makeStubFetch();
     window.localStorage.clear();
 
-    const { findByText, getByLabelText, queryByText } = render(<App />);
-    // Default / renders PhotosView with 按天分组 ON and inline cloud story card + quick organize link
+    const { findByText, findByLabelText, getByLabelText, queryByText } = render(<App />);
+    // Default / renders CalendarView with 2026-12-27 day cell linking to /photos?day=2026-12-27
     await findByText("带小团子公园散步");
-    await findByText("重新整理与编辑故事");
+    const dayLink = await findByLabelText(/2026-12-27 · 2 张/);
+    fireEvent.click(dayLink);
+
+    // Clicking calendar day lands on /photos?day=2026-12-27 in day-grouped mode with inline story card
+    await findByText("编辑故事");
+    fireEvent.click(getByLabelText("回到最新照片"));
 
     // Toggle 按天分组 OFF -> switches to flat continuous gallery
     const groupToggle = getByLabelText("按天分组");
     fireEvent.click(groupToggle);
     await waitFor(() => {
-      expect(queryByText("重新整理与编辑故事")).toBeNull();
+      expect(queryByText("编辑故事")).toBeNull();
     });
 
     // Navigate to /stories via Sidebar and verify full-text search + clear
@@ -638,6 +676,7 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
 
   test("toggles simulated offline preview mode cleanly from bottom-left SidebarFooter", async () => {
     mockMatchMedia(false);
+    window.history.pushState({}, "", "/?month=2026-12");
     globalThis.fetch = makeStubFetch();
 
     const { container, findByText } = render(<App />);
@@ -650,6 +689,7 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
 
   test("compact mobile layout opens and closes navigation drawer and exposes offline toggle inside drawer", async () => {
     mockMatchMedia(true);
+    window.history.pushState({}, "", "/?month=2026-12");
     globalThis.fetch = makeStubFetch();
 
     const { getByLabelText, container, findByText, queryByRole } = render(<App />);

@@ -267,18 +267,16 @@ export function StoriesView() {
       {!compact ? (
         <PageHeader
           title="每日故事"
-          description="按天归档生活故事、场景轨迹与历史上的今天；已同步云端 D1 与 R2，支持随时全文检索。"
           actions={
             <div className="flex items-center gap-basalt-space-md">
               <Button asChild size="sm" variant="default">
                 <Link to="/organize">
                   <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
-                  整理新的一天
+                  每日整理
                 </Link>
               </Button>
-              <Button size="sm" variant="secondary" onClick={refresh}>
-                <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
-                刷新
+              <Button size="icon-sm" variant="secondary" aria-label="刷新" onClick={refresh}>
+                <RefreshCw aria-hidden="true" className="size-3.5" />
               </Button>
             </div>
           }
@@ -290,7 +288,6 @@ export function StoriesView() {
           title="已归档天数"
           value={stats?.totalDays ?? 0}
           loading={loading && !stats}
-          subtitle="按拍摄日聚合故事与场景"
           icon={<Calendar aria-hidden="true" className="size-4" />}
         />
         <StatCard
@@ -305,10 +302,9 @@ export function StoriesView() {
           icon={<Image aria-hidden="true" className="size-4" />}
         />
         <StatCard
-          title="待整理连拍组"
+          title="待审连拍"
           value={stats?.pendingClusters ?? 0}
           loading={loading && !stats}
-          subtitle="相似连拍与专题精选"
           icon={<Sparkles aria-hidden="true" className="size-4" />}
           action={
             <Button asChild size="sm" variant="ghost">
@@ -320,7 +316,6 @@ export function StoriesView() {
           title="待删队列"
           value={stats?.stagedDeletes ?? 0}
           loading={loading && !stats}
-          subtitle="统一移入系统最近删除"
           icon={<Trash2 aria-hidden="true" className="size-4" />}
           action={
             <Button asChild size="sm" variant="ghost">
@@ -343,7 +338,7 @@ export function StoriesView() {
             aria-label="中文全文检索照片与回忆"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="全文检索人物昵称、地点、场景、OCR 或每日故事（支持中文精准词组）..."
+            placeholder="搜索人物、地点、场景、故事..."
             className="pr-9 pl-9"
           />
           {searchInput ? (
@@ -396,12 +391,11 @@ export function StoriesView() {
           ) : searchResult && searchResult.photos.length === 0 ? (
             <LayerCard>
               <LayerCard.Empty
-                title="未找到匹配的回忆"
-                description="尝试更换关键词、调整云端策略筛选，或在「人物」页设置昵称后重试。"
+                title="无匹配结果"
                 icon={<Search aria-hidden="true" className="size-5" />}
                 action={
                   <Button size="sm" variant="secondary" onClick={() => setSearchInput("")}>
-                    返回全部故事
+                    清空搜索
                   </Button>
                 }
               />
@@ -540,17 +534,16 @@ export function StoriesView() {
             ) : days.length === 0 ? (
               <LayerCard>
                 <LayerCard.Empty
-                  title="当前筛选下暂无每日故事"
-                  description="切换云端同步策略筛选，或前往「每日整理」用 AI 一键生成每日故事并同步云端。"
+                  title="暂无每日故事"
                   icon={<Calendar aria-hidden="true" className="size-5" />}
                   action={
                     policyFilter !== "all" ? (
                       <Button size="sm" variant="secondary" onClick={() => setPolicyFilter("all")}>
-                        显示全部日期
+                        显示全部
                       </Button>
                     ) : (
                       <Button asChild size="sm" variant="default">
-                        <Link to="/organize">去整理第一天</Link>
+                        <Link to="/organize">去每日整理</Link>
                       </Button>
                     )
                   }

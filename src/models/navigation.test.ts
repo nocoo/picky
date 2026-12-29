@@ -6,6 +6,7 @@ describe("navigation model", () => {
     const allItems = NAV_GROUPS.flatMap((g) => g.items);
     const paths = allItems.map((item) => item.href);
     expect(paths).toContain("/");
+    expect(paths).toContain("/photos");
     expect(paths).toContain("/stories");
     expect(paths).toContain("/organize");
     expect(paths).toContain("/day");
@@ -13,6 +14,8 @@ describe("navigation model", () => {
     expect(paths).toContain("/curation");
     expect(paths).toContain("/staging");
     expect(paths).toContain("/memories-api");
+    expect(findNavItem("/")?.label).toBe("照片日历");
+    expect(findNavItem("/photos")?.label).toBe("照片瀑布流");
 
     for (const item of allItems) {
       expect(item.label).not.toContain("做题");

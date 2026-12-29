@@ -157,7 +157,7 @@ export function DayTheaterView() {
         <Button asChild size="sm" variant="default">
           <Link to={`/organize/${detail?.day.dayKey ?? dayKey}`}>
             <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
-            AI 整理与编辑故事
+            AI 整理
           </Link>
         </Button>
       ) : null}
@@ -222,13 +222,10 @@ export function DayTheaterView() {
   if (!detail) {
     return (
       <div className="space-y-basalt-layout-lg">
-        {!compact ? (
-          <PageHeader title="单日剧场" description="时间轴、地点轨迹、场景章节与每日还原故事" />
-        ) : null}
+        {!compact ? <PageHeader title="单日剧场" /> : null}
         <LayerCard>
           <LayerCard.Empty
-            title="尚未归档任何日期"
-            description="请先在 Mac 本机运行同步，导入照片与每日故事。"
+            title="暂无归档日期"
             icon={<Calendar aria-hidden="true" className="size-5" />}
           />
         </LayerCard>
@@ -281,9 +278,9 @@ export function DayTheaterView() {
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-col items-start gap-basalt-space-lg lg:items-end">
-            <span className="text-basalt-sm text-basalt-muted-foreground">
-              切换当日云端缓存档位（降级将立即清理 R2 对象）
+          <div className="flex shrink-0 flex-col items-start gap-basalt-space-md lg:items-end">
+            <span className="text-basalt-xs text-basalt-muted-foreground">
+              云端策略 · 降级即时清理 R2
             </span>
             <SegmentControl
               appearance="surface"
