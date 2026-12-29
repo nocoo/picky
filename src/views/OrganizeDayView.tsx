@@ -43,8 +43,9 @@ import {
   WandSparkles,
   X,
 } from "@nocoo/basalt/icons";
-import { useEffect, useMemo, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { MasonryGrid } from "../components/MasonryPhotoCard.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
   type AlbumPhoto,
@@ -54,6 +55,7 @@ import {
 } from "../models/album.ts";
 import { resolveCalendarDayStatus } from "../models/calendar.ts";
 import { MAX_DELETE_JOB_BATCH_SIZE } from "../models/curation.ts";
+import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
 import {
   type DayOrganizePhotoVerdict,
   type OrganizePhotoDecision,
@@ -96,6 +98,29 @@ function OrganizePhotoTile({
   const isProtected = decision === "protected";
   const isRescued = !isDelete && !isProtected && verdict?.recommendedAction === "delete";
   const timeStr = formatTimeOfDay(photo.creationTs, photo.captureTzOffset);
+  const metadataRatio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
+  const [measuredRatio, setMeasuredRatio] = useState<{
+    readonly localId: string;
+    readonly ratio: number;
+  } | null>(null);
+  const aspectRatio =
+    measuredRatio?.localId === photo.localId ? measuredRatio.ratio : metadataRatio;
+
+  const handleImageLoad = useCallback(
+    (event: SyntheticEvent<HTMLImageElement>) => {
+      const { naturalWidth, naturalHeight } = event.currentTarget;
+      if (naturalWidth <= 0 || naturalHeight <= 0) return;
+      const actualRatio = computeMasonryAspectRatio(naturalWidth, naturalHeight);
+      if (Math.abs(actualRatio - metadataRatio) > 0.03) {
+        setMeasuredRatio((prev) =>
+          prev?.localId === photo.localId && Math.abs(prev.ratio - actualRatio) <= 0.01
+            ? prev
+            : { localId: photo.localId, ratio: actualRatio },
+        );
+      }
+    },
+    [metadataRatio, photo.localId],
+  );
 
   const ringClass = isDelete
     ? "ring-2 ring-basalt-danger/80 bg-basalt-danger/5"
@@ -119,7 +144,8 @@ function OrganizePhotoTile({
               ? `点击勾回保留 ${photo.filename}`
               : `点击标记清理 ${photo.filename}`
         }
-        className={`relative block aspect-[4/3] w-full overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring ${
+        style={{ aspectRatio: String(aspectRatio) }}
+        className={`relative block w-full overflow-hidden bg-basalt-muted/40 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring ${
           isProtected || disabled ? "cursor-default" : "cursor-pointer"
         }`}
       >
@@ -128,7 +154,8 @@ function OrganizePhotoTile({
           desiredSize="thumb"
           compactPlaceholder
           className="size-full"
-          imgClassName={`size-full object-cover transition-opacity ${isDelete ? "opacity-65" : "opacity-100"}`}
+          imgClassName={`size-full object-contain transition-opacity ${isDelete ? "opacity-65" : "opacity-100"}`}
+          onImageLoad={handleImageLoad}
         />
 
         {/* Top-left decision status pill */}
@@ -166,7 +193,7 @@ function OrganizePhotoTile({
 
         {/* Bottom quick action hover bar */}
         {!isProtected && !disabled ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-basalt-foreground/85 via-basalt-foreground/45 to-transparent px-2.5 pt-6 pb-2 text-basalt-xs font-medium text-basalt-background opacity-90 transition-opacity group-hover:opacity-100">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-basalt-foreground/85 via-basalt-foreground/45 to-transparent px-2.5 pt-5 pb-1.5 text-basalt-xs font-medium text-basalt-background opacity-0 transition-opacity group-hover:opacity-100">
             {isDelete ? "勾回保留" : "移入待删"}
           </div>
         ) : null}
@@ -762,10 +789,13 @@ export function OrganizeDayView() {
                   <span className="text-basalt-xs text-basalt-muted-foreground">点击勾回保留</span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-basalt-space-lg sm:grid-cols-3 lg:grid-cols-4">
-                  {deletePhotos.map((photo) => (
+                <MasonryGrid
+                  items={deletePhotos}
+                  variant="action"
+                  getKey={(photo) => photo.localId}
+                  getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
+                  renderItem={(photo) => (
                     <OrganizePhotoTile
-                      key={photo.localId}
                       photo={photo}
                       decision="stage_delete"
                       verdict={org.verdictById.get(photo.localId)}
@@ -773,8 +803,8 @@ export function OrganizeDayView() {
                       onToggle={() => org.togglePhotoDecision(photo.localId)}
                       onInspect={() => setInspectPhotoId(photo.localId)}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               </section>
             ) : filter === "delete" ? (
               <LayerCard>
@@ -803,15 +833,19 @@ export function OrganizeDayView() {
                   ) : null}
                 </div>
 
-                <div className="grid grid-cols-2 gap-basalt-space-lg sm:grid-cols-3 lg:grid-cols-4">
-                  {(filter === "protected"
-                    ? protectedPhotos
-                    : filter === "keep"
-                      ? keepPhotos
-                      : [...keepPhotos, ...protectedPhotos]
-                  ).map((photo) => (
+                <MasonryGrid
+                  items={
+                    filter === "protected"
+                      ? protectedPhotos
+                      : filter === "keep"
+                        ? keepPhotos
+                        : [...keepPhotos, ...protectedPhotos]
+                  }
+                  variant="action"
+                  getKey={(photo) => photo.localId}
+                  getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
+                  renderItem={(photo) => (
                     <OrganizePhotoTile
-                      key={photo.localId}
                       photo={photo}
                       decision={org.decisions[photo.localId] ?? "keep"}
                       verdict={org.verdictById.get(photo.localId)}
@@ -819,8 +853,8 @@ export function OrganizeDayView() {
                       onToggle={() => org.togglePhotoDecision(photo.localId)}
                       onInspect={() => setInspectPhotoId(photo.localId)}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               </section>
             ) : null}
           </div>

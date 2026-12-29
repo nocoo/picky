@@ -3,6 +3,7 @@ import {
   type CSSProperties,
   type FocusEvent,
   type ReactNode,
+  type SyntheticEvent,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -377,7 +378,30 @@ export function MasonryPhotoCard({
   footer,
   showSourceBadge = true,
 }: MasonryPhotoCardProps) {
-  const aspectRatio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
+  const metadataRatio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
+  const [measuredRatio, setMeasuredRatio] = useState<{
+    readonly localId: string;
+    readonly ratio: number;
+  } | null>(null);
+
+  const aspectRatio =
+    measuredRatio?.localId === photo.localId ? measuredRatio.ratio : metadataRatio;
+
+  const handleImageLoad = useCallback(
+    (event: SyntheticEvent<HTMLImageElement>) => {
+      const { naturalWidth, naturalHeight } = event.currentTarget;
+      if (naturalWidth <= 0 || naturalHeight <= 0) return;
+      const actualRatio = computeMasonryAspectRatio(naturalWidth, naturalHeight);
+      if (Math.abs(actualRatio - metadataRatio) > 0.03) {
+        setMeasuredRatio((prev) =>
+          prev?.localId === photo.localId && Math.abs(prev.ratio - actualRatio) <= 0.01
+            ? prev
+            : { localId: photo.localId, ratio: actualRatio },
+        );
+      }
+    },
+    [metadataRatio, photo.localId],
+  );
 
   const mediaBlock = (
     <div
@@ -388,8 +412,9 @@ export function MasonryPhotoCard({
         photo={photo}
         desiredSize="thumb"
         className="size-full"
-        imgClassName="size-full object-cover"
+        imgClassName="size-full object-contain"
         showSourceBadge={showSourceBadge}
+        onImageLoad={handleImageLoad}
       />
       {topLeftBadges ? (
         <div className="pointer-events-none absolute top-basalt-space-md left-basalt-space-md flex flex-wrap items-center gap-basalt-space-sm">

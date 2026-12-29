@@ -27,7 +27,11 @@ import {
   formatSyncPolicyLabel,
   syncPolicyTone,
 } from "../models/album.ts";
-import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
+import {
+  computeMasonryAspectRatio,
+  distributeMiniWaterfallColumns,
+  photoMasonryWeight,
+} from "../models/masonry.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import {
   type TimelinePolicyFilter,
@@ -54,10 +58,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
 
   if (highlights.length === 1 && highlights[0]) {
     const hero = highlights[0];
-    const ratio = Math.min(
-      1.55,
-      Math.max(0.85, computeMasonryAspectRatio(hero.pixelWidth, hero.pixelHeight)),
-    );
+    const ratio = computeMasonryAspectRatio(hero.pixelWidth, hero.pixelHeight);
     return (
       <div
         className="w-full overflow-hidden bg-basalt-muted/40"
@@ -67,79 +68,58 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
           photo={hero}
           desiredSize="preview"
           className="size-full"
-          imgClassName="size-full object-cover"
+          imgClassName="size-full object-contain"
         />
       </div>
     );
   }
 
-  if (highlights.length === 2) {
-    return (
-      <div className="grid aspect-[16/10] w-full grid-cols-2 gap-0.5 overflow-hidden bg-basalt-border/40">
-        {highlights.map((photo) => (
-          <PhotoFrame
-            key={photo.localId}
-            photo={photo}
-            desiredSize="thumb"
-            className="size-full"
-            imgClassName="size-full object-cover"
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (highlights.length === 3) {
-    return (
-      <div className="grid aspect-[16/11] w-full grid-cols-[1.35fr_1fr] grid-rows-2 gap-0.5 overflow-hidden bg-basalt-border/40">
-        {highlights.map((photo, idx) => (
-          <PhotoFrame
-            key={photo.localId}
-            photo={photo}
-            desiredSize="thumb"
-            compactPlaceholder
-            className={idx === 0 ? "row-span-2 size-full" : "size-full"}
-            imgClassName="size-full object-cover"
-          />
-        ))}
-      </div>
-    );
-  }
-
+  const columns = distributeMiniWaterfallColumns(highlights, 2);
   return (
-    <div className="grid aspect-[4/3] w-full grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden bg-basalt-border/40">
-      {highlights.map((photo) => (
-        <PhotoFrame
-          key={photo.localId}
-          photo={photo}
-          desiredSize="thumb"
-          compactPlaceholder
-          className="size-full"
-          imgClassName="size-full object-cover"
-        />
+    <div className="grid w-full grid-cols-2 items-start gap-1 bg-basalt-muted/25 p-1">
+      {columns.map((col, colIdx) => (
+        <div key={colIdx} className="flex flex-col gap-1">
+          {col.map((photo) => {
+            const ratio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
+            return (
+              <div
+                key={photo.localId}
+                className="w-full overflow-hidden rounded-basalt-xs bg-basalt-muted/40"
+                style={{ aspectRatio: String(ratio) }}
+              >
+                <PhotoFrame
+                  photo={photo}
+                  desiredSize="thumb"
+                  compactPlaceholder
+                  className="size-full"
+                  imgClassName="size-full object-contain"
+                />
+              </div>
+            );
+          })}
+        </div>
       ))}
     </div>
   );
 }
 
 function dayCardWeight(day: DaySummary): number {
-  const count = Math.min(4, day.highlights.length);
+  const highlights = day.highlights.slice(0, 4);
   let coverHeight = 0.45;
-  if (count === 1 && day.highlights[0]) {
-    const ratio = Math.min(
-      1.55,
-      Math.max(
-        0.85,
-        computeMasonryAspectRatio(day.highlights[0].pixelWidth, day.highlights[0].pixelHeight),
+  if (highlights.length === 1 && highlights[0]) {
+    coverHeight =
+      1 / computeMasonryAspectRatio(highlights[0].pixelWidth, highlights[0].pixelHeight);
+  } else if (highlights.length >= 2) {
+    const columns = distributeMiniWaterfallColumns(highlights, 2);
+    coverHeight = Math.max(
+      ...columns.map((col) =>
+        col.reduce(
+          (sum, photo) =>
+            sum + 0.5 / computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight),
+          0,
+        ),
       ),
     );
-    coverHeight = 1 / ratio;
-  } else if (count === 2) {
-    coverHeight = 10 / 16;
-  } else if (count === 3) {
-    coverHeight = 11 / 16;
-  } else if (count >= 4) {
-    coverHeight = 3 / 4;
   }
   const bodyWeight = 0.45 + (day.storyBody ? 0.28 : 0) + (day.placeSummary ? 0.1 : 0);
   return coverHeight + bodyWeight;
@@ -485,13 +465,13 @@ export function StoriesView() {
                     <Link to={`/day/${day.dayKey}`} className="block">
                       <LayerCard.Body className="flex items-center gap-basalt-layout-sm">
                         {day.highlights[0] ? (
-                          <div className="size-16 shrink-0 overflow-hidden rounded-basalt-sm bg-basalt-muted/40">
+                          <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-basalt-sm bg-basalt-muted/40">
                             <PhotoFrame
                               photo={day.highlights[0]}
                               desiredSize="thumb"
                               compactPlaceholder
                               className="size-full"
-                              imgClassName="size-full object-cover"
+                              imgClassName="size-full object-contain"
                             />
                           </div>
                         ) : null}

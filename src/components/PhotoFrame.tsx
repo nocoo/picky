@@ -69,7 +69,7 @@ export function PhotoFrame({
   allowNetwork = false,
   alt,
   className = "",
-  imgClassName = "size-full object-cover",
+  imgClassName = "size-full object-contain",
   showSourceBadge = false,
   compactPlaceholder = false,
   loading = "eager",

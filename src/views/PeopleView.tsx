@@ -8,6 +8,7 @@ import { type FormEvent, useState } from "react";
 import { PeopleSkeletonGrid } from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import { type PersonRecord, formatRelationshipLabel } from "../models/album.ts";
+import { computeMasonryAspectRatio, distributeMiniWaterfallColumns } from "../models/masonry.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import { type PersonEditPayload, usePeopleDirectory } from "../viewmodels/usePeopleDirectory.ts";
 
@@ -103,6 +104,7 @@ function PersonCard({
                 desiredSize="thumb"
                 compactPlaceholder
                 className="size-full"
+                imgClassName="size-full object-contain"
               />
             ) : (
               <div className="flex size-full items-center justify-center bg-basalt-muted/40 text-basalt-muted-foreground">
@@ -142,15 +144,28 @@ function PersonCard({
 
         {!editing ? (
           samples.length > 0 ? (
-            <div className="grid grid-cols-4 gap-basalt-space-md">
-              {samples.map((photo) => (
-                <PhotoFrame
-                  key={photo.localId}
-                  photo={photo}
-                  desiredSize="thumb"
-                  compactPlaceholder
-                  className="aspect-square rounded-basalt-sm"
-                />
+            <div className="grid grid-cols-2 items-start gap-basalt-space-md">
+              {distributeMiniWaterfallColumns(samples, 2).map((col, colIdx) => (
+                <div key={colIdx} className="flex flex-col gap-basalt-space-md">
+                  {col.map((photo) => {
+                    const ratio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
+                    return (
+                      <div
+                        key={photo.localId}
+                        className="w-full overflow-hidden rounded-basalt-sm bg-basalt-muted/40"
+                        style={{ aspectRatio: String(ratio) }}
+                      >
+                        <PhotoFrame
+                          photo={photo}
+                          desiredSize="thumb"
+                          compactPlaceholder
+                          className="size-full"
+                          imgClassName="size-full object-contain"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
               ))}
             </div>
           ) : (

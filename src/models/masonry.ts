@@ -70,6 +70,9 @@ export function computeMasonryPositions(
   return { placements, totalHeight };
 }
 
+export const MIN_MASONRY_ASPECT_RATIO = 0.42;
+export const MAX_MASONRY_ASPECT_RATIO = 2.4;
+
 export function computeMasonryAspectRatio(
   pixelWidth: number | null | undefined,
   pixelHeight: number | null | undefined,
@@ -80,7 +83,10 @@ export function computeMasonryAspectRatio(
     pixelWidth > 0 &&
     pixelHeight > 0
   ) {
-    return Math.min(1.65, Math.max(0.66, pixelWidth / pixelHeight));
+    return Math.min(
+      MAX_MASONRY_ASPECT_RATIO,
+      Math.max(MIN_MASONRY_ASPECT_RATIO, pixelWidth / pixelHeight),
+    );
   }
   return 4 / 3;
 }
@@ -90,4 +96,33 @@ export function photoMasonryWeight(
   extra = 0.42,
 ): number {
   return 1 / computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight) + extra;
+}
+
+/**
+ * Distributes a small set of photos (e.g. 2-4 cover highlights or person samples) into balanced
+ * shortest-height waterfall columns while preserving each photo's full portrait/landscape aspect.
+ */
+export function distributeMiniWaterfallColumns<
+  T extends Pick<AlbumPhoto, "pixelWidth" | "pixelHeight">,
+>(items: readonly T[], columnCount = 2): readonly (readonly T[])[] {
+  const safeCols = Math.max(1, Math.min(columnCount, items.length || 1));
+  const columns: T[][] = Array.from({ length: safeCols }, () => []);
+  const heights = new Array<number>(safeCols).fill(0);
+
+  for (const item of items) {
+    let shortestCol = 0;
+    let shortestHeight = heights[0] ?? 0;
+    for (let c = 1; c < safeCols; c += 1) {
+      const h = heights[c] ?? 0;
+      if (h < shortestHeight) {
+        shortestHeight = h;
+        shortestCol = c;
+      }
+    }
+    columns[shortestCol]?.push(item);
+    const ratio = computeMasonryAspectRatio(item.pixelWidth, item.pixelHeight);
+    heights[shortestCol] = shortestHeight + 1 / ratio;
+  }
+
+  return columns;
 }

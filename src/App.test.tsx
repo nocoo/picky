@@ -10,6 +10,7 @@ import {
 import {
   computeMasonryAspectRatio,
   computeMasonryPositions,
+  distributeMiniWaterfallColumns,
   resolveContainerColumnCount,
 } from "./models/masonry.ts";
 import { resolvePageChrome } from "./models/navigation.ts";
@@ -318,9 +319,25 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
   test("masonry container-width column resolver, shortest-column placement, ResizeObserver lifecycle, stable refs, and focus preservation work accurately", () => {
     expect(computeMasonryAspectRatio(4032, 3024)).toBeCloseTo(4 / 3, 2);
     expect(computeMasonryAspectRatio(3024, 4032)).toBeCloseTo(0.75, 2);
-    expect(computeMasonryAspectRatio(1000, 4000)).toBe(0.66);
-    expect(computeMasonryAspectRatio(4000, 1000)).toBe(1.65);
+    expect(computeMasonryAspectRatio(1179, 2556)).toBeCloseTo(1179 / 2556, 3);
+    expect(computeMasonryAspectRatio(1920, 1080)).toBeCloseTo(16 / 9, 2);
+    expect(computeMasonryAspectRatio(1000, 4000)).toBe(0.42);
+    expect(computeMasonryAspectRatio(4000, 1000)).toBe(2.4);
     expect(computeMasonryAspectRatio(0, 0)).toBeCloseTo(4 / 3, 2);
+
+    const miniCols = distributeMiniWaterfallColumns(
+      [
+        { id: "tall", pixelWidth: 1179, pixelHeight: 2556 },
+        { id: "wide1", pixelWidth: 4032, pixelHeight: 3024 },
+        { id: "wide2", pixelWidth: 4032, pixelHeight: 3024 },
+        { id: "sq", pixelWidth: 2000, pixelHeight: 2000 },
+      ],
+      2,
+    );
+    expect(miniCols.length).toBe(2);
+    // Tall portrait (h=2.17) fills col 0, while wide1 (0.75) + wide2 (0.75) + sq (1.0) balance col 1 (2.50)
+    expect(miniCols[0]?.map((p) => p.id)).toEqual(["tall"]);
+    expect(miniCols[1]?.map((p) => p.id)).toEqual(["wide1", "wide2", "sq"]);
 
     // 6-column HiDPI-crisp density on desktop (980px/1140px -> 6 cols), 3 cols at 560px narrow, 2 cols on 358px mobile, 1 col on ultra-narrow 280px
     expect(resolveContainerColumnCount("action", 280)).toBe(1);

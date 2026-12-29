@@ -35,7 +35,7 @@ import {
   computeFittedLoupeTransform,
   formatClusterKindLabel,
 } from "../models/curation.ts";
-import { photoMasonryWeight } from "../models/masonry.ts";
+import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import { useCurationWorkbench } from "../viewmodels/useCurationWorkbench.ts";
 
@@ -910,15 +910,22 @@ export function CurationView() {
                 </div>
               </div>
 
-              {/* Filmstrip Multi-Keep Selector */}
+              {/* Filmstrip Multi-Keep Waterfall */}
               <LayerCard.Body className="border-t border-basalt-border">
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-basalt-space-lg">
-                  {members.map((member, idx) => {
+                <MasonryGrid
+                  items={members}
+                  variant="action"
+                  getKey={(member) => member.photoId}
+                  getWeight={(member) => photoMasonryWeight(member.photo, 0.35)}
+                  renderItem={(member, idx) => {
                     const isKept = member.isProtected || keepIds.has(member.photoId);
                     const isFocused = idx === safeFocusedIndex;
+                    const aspectRatio = computeMasonryAspectRatio(
+                      member.photo.pixelWidth,
+                      member.photo.pixelHeight,
+                    );
                     return (
                       <div
-                        key={member.photoId}
                         className={`overflow-hidden rounded-basalt-sm border-2 transition-colors ${
                           isFocused
                             ? "border-basalt-primary"
@@ -934,13 +941,15 @@ export function CurationView() {
                             setFocusedIndex(idx);
                             setBlinkActive(false);
                           }}
-                          className="relative block aspect-[4/3] w-full focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring disabled:opacity-60"
+                          style={{ aspectRatio: String(aspectRatio) }}
+                          className="relative block w-full bg-basalt-muted/40 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring disabled:opacity-60"
                         >
                           <PhotoFrame
                             photo={member.photo}
                             desiredSize="thumb"
                             compactPlaceholder
                             className="size-full"
+                            imgClassName="size-full object-contain"
                           />
                           <span className="absolute top-basalt-space-sm left-basalt-space-sm rounded-basalt-xs bg-basalt-card/95 px-1.5 py-0.5 font-mono text-basalt-xs font-semibold text-basalt-foreground">
                             {idx + 1}
@@ -973,8 +982,8 @@ export function CurationView() {
                         </div>
                       </div>
                     );
-                  })}
-                </div>
+                  }}
+                />
               </LayerCard.Body>
 
               {/* Action & Shortcut Bar */}
