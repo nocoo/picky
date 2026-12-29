@@ -10,6 +10,10 @@ private final class TestIsolatedPhotoLibrary: PhotoLibraryPort, @unchecked Senda
     func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
         AssetFeedPage(totalCount: 0, snapshotId: "", items: [])
     }
+    func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord] { [] }
+    func fetchDayCalendar(offset: Int, limit: Int, around: String?) -> DayCalendarPage {
+        DayCalendarPage(totalDays: 0, items: [])
+    }
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia {
         throw BridgeMediaError.notFound
     }
@@ -169,12 +173,27 @@ enum PickyBridgeMain {
             }
 
             let ledgerURL = stateURL.deletingLastPathComponent().appendingPathComponent("delete-ledger.json")
+            let prepareLedgerURL = stateURL.deletingLastPathComponent().appendingPathComponent("staged-prepare-ledger.json")
             let port = UInt16(env["PICKY_BRIDGE_PORT"] ?? "7073") ?? 7073
+            let magpieBase = env["PICKY_MAGPIE_URL"] ?? "http://127.0.0.1:3425/v1"
+            let prepareLedger: StagedPrepareLedger? = isTestMode
+                ? nil
+                : try StagedPrepareLedger(fileURL: prepareLedgerURL)
+            let liveOrganizer: LiveDayOrganizer? = isTestMode
+                ? nil
+                : LiveDayOrganizer(
+                    decision2: LiveDecision2Transport(),
+                    magpie: LiveMagpieChatTransport(baseUrl: magpieBase),
+                    cloudSync: regConfig.map { LiveCloudIngestTransport(config: $0) },
+                    prepareLedger: prepareLedger
+                )
+            let dayOrganizer: DayOrganizerService? = liveOrganizer
             let router = BridgeRouter(
                 deviceId: state.deviceId,
                 bridgeSecret: state.bridgeSecret,
                 photoLibrary: adapter,
                 grantVerifier: regConfig.map { CloudDeleteGrantVerifier(config: $0) },
+                dayOrganizer: dayOrganizer,
                 ledgerURL: ledgerURL
             )
             guard router.hasExclusiveLedgerLock else {
@@ -189,6 +208,11 @@ enum PickyBridgeMain {
 
             if let regConfig {
                 try await registerWithCloud(config: regConfig)
+            }
+            if let liveOrganizer {
+                Task.detached(priority: .utility) {
+                    await liveOrganizer.sweepExpiredPreparedMedia(includeCrashedUploads: true)
+                }
             }
 
             try await server.waitUntilStopped()

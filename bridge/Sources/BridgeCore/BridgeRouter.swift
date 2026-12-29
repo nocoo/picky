@@ -321,7 +321,7 @@ private final class DeleteExecutionLedger: @unchecked Sendable {
 }
 
 public final class BridgeRouter: Sendable {
-    public static let version = "0.4.0"
+    public static let version = "0.5.0"
     public static let deleteProtocolVersion = 3
     public static let mediaUrlTTLSec: Int64 = 300
     public static let reconcileProofTTLSec: Int64 = 30
@@ -330,6 +330,7 @@ public final class BridgeRouter: Sendable {
     private let bridgeSecret: String
     private let photoLibrary: PhotoLibraryPort
     private let grantVerifier: DeleteGrantVerifier?
+    private let dayOrganizer: DayOrganizerService?
     private let clockMs: @Sendable () -> Int64
     private let deleteLedger: DeleteExecutionLedger
 
@@ -346,6 +347,7 @@ public final class BridgeRouter: Sendable {
         bridgeSecret: String,
         photoLibrary: PhotoLibraryPort,
         grantVerifier: DeleteGrantVerifier? = nil,
+        dayOrganizer: DayOrganizerService? = nil,
         ledgerURL: URL? = nil,
         clockMs: (@Sendable () -> Int64)? = nil,
         clock: (@Sendable () -> Int64)? = nil
@@ -354,6 +356,7 @@ public final class BridgeRouter: Sendable {
         self.bridgeSecret = bridgeSecret
         self.photoLibrary = photoLibrary
         self.grantVerifier = grantVerifier
+        self.dayOrganizer = dayOrganizer
         if let clockMs {
             self.clockMs = clockMs
         } else if let clock {
@@ -415,6 +418,7 @@ public final class BridgeRouter: Sendable {
                     "deviceId": deviceId,
                     "libraryId": libId,
                     "canConsumeGrant": grantVerifier != nil,
+                    "canOrganize": dayOrganizer != nil,
                     "photosAuthorized": authStatus == .authorized || authStatus == .limited,
                     "authorizationStatus": authStatus.rawValue,
                     "assetCount": photoLibrary.totalAssetCount(),
@@ -456,6 +460,56 @@ public final class BridgeRouter: Sendable {
                 return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
             }
             return handleAssetFeed(request, corsHeaders: corsHeaders)
+        }
+
+        if request.path.hasPrefix("/assets/day/") {
+            guard request.method == "GET" else {
+                var h = corsHeaders
+                h["Allow"] = "GET"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            let rawDay = String(request.path.dropFirst("/assets/day/".count))
+            let dayKey = rawDay.removingPercentEncoding ?? rawDay
+            return handleAssetDay(dayKey: dayKey, corsHeaders: corsHeaders)
+        }
+
+        if request.path == "/days/calendar" {
+            guard request.method == "GET" else {
+                var h = corsHeaders
+                h["Allow"] = "GET"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            return handleDaysCalendar(request, corsHeaders: corsHeaders)
+        }
+
+        if request.path == "/organize/analyze" {
+            guard request.method == "POST" else {
+                var h = corsHeaders
+                h["Allow"] = "POST"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            return await handleOrganizeAnalyze(request, corsHeaders: corsHeaders)
+        }
+
+        if request.path == "/organize/commit" {
+            guard request.method == "POST" else {
+                var h = corsHeaders
+                h["Allow"] = "POST"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            return await handleOrganizeCommit(request, corsHeaders: corsHeaders)
         }
 
         if request.path == "/assets/recent" {
@@ -675,6 +729,246 @@ public final class BridgeRouter: Sendable {
         h["Content-Type"] = "application/json; charset=utf-8"
         h["Cache-Control"] = "no-store"
         return HTTPResponseData(status: 200, headers: h, body: body)
+    }
+
+    private struct AssetDayResponsePayload: Encodable {
+        let dayKey: String
+        let libraryId: String?
+        let totalCount: Int
+        let signExp: Int64
+        let items: [AssetFeedItemPayload]
+    }
+
+    private func handleAssetDay(dayKey: String, corsHeaders: [String: String]) -> HTTPResponseData {
+        guard LiveDayOrganizer.isValidDayKey(dayKey) else {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Invalid day key (expected YYYY-MM-DD)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+        let assets = photoLibrary.fetchAssets(forDay: dayKey)
+        let exp = clock() + Self.mediaUrlTTLSec
+        let items = assets.map { asset -> AssetFeedItemPayload in
+            let signed = makeSignedMediaPath(
+                localId: asset.localId,
+                size: .px512,
+                allowNetwork: false,
+                exp: exp
+            )
+            return AssetFeedItemPayload(
+                localId: asset.localId,
+                filename: asset.filename,
+                creationTs: asset.creationTs,
+                pixelWidth: asset.pixelWidth,
+                pixelHeight: asset.pixelHeight,
+                isFavorite: asset.isFavorite,
+                isScreenshot: asset.isScreenshot,
+                isLivePhoto: asset.isLivePhoto,
+                isUserAdjusted: asset.isUserAdjusted,
+                canDelete: asset.canDelete,
+                lat: asset.lat,
+                lng: asset.lng,
+                signedThumbPath: signed.path
+            )
+        }
+        let payload = AssetDayResponsePayload(
+            dayKey: dayKey,
+            libraryId: photoLibrary.libraryIdentifier(),
+            totalCount: items.count,
+            signExp: exp,
+            items: items
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let body = (try? encoder.encode(payload)) ?? Data("{\"dayKey\":\"\",\"totalCount\":0,\"signExp\":0,\"items\":[]}".utf8)
+        var h = corsHeaders
+        h["Content-Type"] = "application/json; charset=utf-8"
+        h["Cache-Control"] = "no-store"
+        return HTTPResponseData(status: 200, headers: h, body: body)
+    }
+
+    private struct DayCalendarItemPayload: Encodable {
+        let dayKey: String
+        let photoCount: Int
+        let coverLocalId: String
+        let coverSignedThumbPath: String
+        let latestTs: Double
+    }
+
+    private struct DayCalendarResponsePayload: Encodable {
+        let totalDays: Int
+        let offset: Int
+        let limit: Int
+        let hasMore: Bool
+        let nextOffset: Int
+        let aroundIndex: Int?
+        let newerDayKey: String?
+        let olderDayKey: String?
+        let signExp: Int64
+        let items: [DayCalendarItemPayload]
+    }
+
+    private func handleDaysCalendar(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {
+        let offset = max(0, Int(request.query["offset"] ?? "0") ?? 0)
+        let limit = min(max(Int(request.query["limit"] ?? "60") ?? 60, 1), 120)
+        let rawAround = request.query["around"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let around = (rawAround?.isEmpty == false) ? rawAround : nil
+        let page = photoLibrary.fetchDayCalendar(offset: offset, limit: limit, around: around)
+        let exp = clock() + Self.mediaUrlTTLSec
+        let items = page.items.map { day -> DayCalendarItemPayload in
+            let signed = makeSignedMediaPath(
+                localId: day.coverLocalId,
+                size: .px512,
+                allowNetwork: false,
+                exp: exp
+            )
+            return DayCalendarItemPayload(
+                dayKey: day.dayKey,
+                photoCount: day.photoCount,
+                coverLocalId: day.coverLocalId,
+                coverSignedThumbPath: signed.path,
+                latestTs: day.latestTs
+            )
+        }
+        let nextOffset = min(page.totalDays, offset + items.count)
+        let payload = DayCalendarResponsePayload(
+            totalDays: page.totalDays,
+            offset: offset,
+            limit: limit,
+            hasMore: nextOffset < page.totalDays && !items.isEmpty,
+            nextOffset: nextOffset,
+            aroundIndex: page.aroundIndex,
+            newerDayKey: page.newerDayKey,
+            olderDayKey: page.olderDayKey,
+            signExp: exp,
+            items: items
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let body = (try? encoder.encode(payload)) ?? Data("{\"totalDays\":0,\"offset\":0,\"limit\":60,\"hasMore\":false,\"nextOffset\":0,\"signExp\":0,\"items\":[]}".utf8)
+        var h = corsHeaders
+        h["Content-Type"] = "application/json; charset=utf-8"
+        h["Cache-Control"] = "no-store"
+        return HTTPResponseData(status: 200, headers: h, body: body)
+    }
+
+    private struct OrganizeAnalyzePayload: Decodable {
+        let dayKey: String
+        let storyModel: String?
+    }
+
+    private func handleOrganizeAnalyze(_ request: HTTPRequestData, corsHeaders: [String: String]) async -> HTTPResponseData {
+        guard let dayOrganizer else {
+            return HTTPResponseData.error(
+                code: "ORGANIZER_UNAVAILABLE",
+                message: "Bridge organizer service is not configured",
+                status: 503,
+                extraHeaders: corsHeaders
+            )
+        }
+        guard let payload = try? JSONDecoder().decode(OrganizeAnalyzePayload.self, from: request.body),
+              LiveDayOrganizer.isValidDayKey(payload.dayKey)
+        else {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Payload must include valid dayKey (YYYY-MM-DD)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+        do {
+            let analysis = try await dayOrganizer.analyzeDay(
+                dayKey: payload.dayKey,
+                storyModel: payload.storyModel,
+                photoLibrary: photoLibrary
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let body = try encoder.encode(analysis)
+            var h = corsHeaders
+            h["Content-Type"] = "application/json; charset=utf-8"
+            h["Cache-Control"] = "no-store"
+            return HTTPResponseData(status: 200, headers: h, body: body)
+        } catch let err as DayOrganizeError {
+            return mapOrganizeError(err, corsHeaders: corsHeaders)
+        } catch {
+            return HTTPResponseData.error(
+                code: "ORGANIZE_FAILED",
+                message: error.localizedDescription,
+                status: 500,
+                extraHeaders: corsHeaders
+            )
+        }
+    }
+
+    private func handleOrganizeCommit(_ request: HTTPRequestData, corsHeaders: [String: String]) async -> HTTPResponseData {
+        guard let dayOrganizer else {
+            return HTTPResponseData.error(
+                code: "ORGANIZER_UNAVAILABLE",
+                message: "Bridge organizer service is not configured",
+                status: 503,
+                extraHeaders: corsHeaders
+            )
+        }
+        guard let payload = try? JSONDecoder().decode(DayOrganizeCommitRequest.self, from: request.body),
+              LiveDayOrganizer.isValidDayKey(payload.dayKey)
+        else {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Invalid organize commit payload",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+        do {
+            let result = try await dayOrganizer.commitDay(
+                request: payload,
+                photoLibrary: photoLibrary,
+                deviceId: deviceId,
+                bridgeSecret: bridgeSecret
+            )
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let body = try encoder.encode(result)
+            var h = corsHeaders
+            h["Content-Type"] = "application/json; charset=utf-8"
+            h["Cache-Control"] = "no-store"
+            return HTTPResponseData(status: 200, headers: h, body: body)
+        } catch let err as DayOrganizeError {
+            return mapOrganizeError(err, corsHeaders: corsHeaders)
+        } catch {
+            return HTTPResponseData.error(
+                code: "ORGANIZE_COMMIT_FAILED",
+                message: error.localizedDescription,
+                status: 500,
+                extraHeaders: corsHeaders
+            )
+        }
+    }
+
+    private func mapOrganizeError(_ error: DayOrganizeError, corsHeaders: [String: String]) -> HTTPResponseData {
+        switch error {
+        case .invalidDayKey:
+            return HTTPResponseData.error(code: "BAD_REQUEST", message: "Invalid dayKey", status: 400, extraHeaders: corsHeaders)
+        case .badRequest(let msg):
+            return HTTPResponseData.error(code: "BAD_REQUEST", message: msg, status: 400, extraHeaders: corsHeaders)
+        case .noPhotosForDay:
+            return HTTPResponseData.error(code: "NOT_FOUND", message: "当天没有找到照片", status: 404, extraHeaders: corsHeaders)
+        case .missingCredentials(let msg):
+            return HTTPResponseData.error(code: "MISSING_CREDENTIALS", message: msg, status: 503, extraHeaders: corsHeaders)
+        case .aiServiceFailed(let msg):
+            return HTTPResponseData.error(code: "AI_SERVICE_FAILED", message: msg, status: 502, extraHeaders: corsHeaders)
+        case .cloudSyncFailed(let msg):
+            return HTTPResponseData.error(code: "CLOUD_SYNC_FAILED", message: msg, status: 502, extraHeaders: corsHeaders)
+        case .libraryUnavailable:
+            return HTTPResponseData.error(code: "LIBRARY_UNAVAILABLE", message: "Apple Photos library unavailable", status: 409, extraHeaders: corsHeaders)
+        case .libraryMismatch(let msg):
+            return HTTPResponseData.error(code: "LIBRARY_MISMATCH", message: msg, status: 409, extraHeaders: corsHeaders)
+        case .snapshotDrift(let msg):
+            return HTTPResponseData.error(code: "SNAPSHOT_DRIFT", message: msg, status: 409, extraHeaders: corsHeaders)
+        }
     }
 
     private func handleMediaSign(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {

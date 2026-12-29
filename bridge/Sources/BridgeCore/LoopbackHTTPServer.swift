@@ -169,9 +169,28 @@ public final class LoopbackHTTPServer: @unchecked Sendable {
             switch Self.parseHTTPRequest(accumulated) {
             case .parsed(let parsed):
                 timeoutTask.cancel()
-                Task {
+                let handlerTask = Task {
                     let response = await self.router.handle(parsed)
+                    guard !Task.isCancelled else {
+                        connection.cancel()
+                        return
+                    }
                     self.send(response: response, over: connection)
+                }
+                // Cancel in-flight work (e.g. long AI organize analysis) if the client aborts/closes
+                // the HTTP connection before the response is sent.
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .cancelled, .failed:
+                        handlerTask.cancel()
+                    default:
+                        break
+                    }
+                }
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, eof, recvErr in
+                    if eof || recvErr != nil {
+                        handlerTask.cancel()
+                    }
                 }
             case .invalid(let status, let message):
                 timeoutTask.cancel()

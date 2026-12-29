@@ -88,6 +88,56 @@ struct BridgeAuthTests {
                 nowSec: 1_735_430_399
             )
         )
+        // Golden organize-prepare-v1 proof minted by worker/src/crypto.ts signBridgeOrganizePrepareProof()
+        let goldenPrepareSig = "P05uiSTxDBz-5XWPHKcKB_iwes1rb3gkp15lfCe9Wug"
+        #expect(
+            BridgeAuth.verifyOrganizePrepareProof(
+                prepareId: "prep-golden-1",
+                deviceId: "mac-golden",
+                libraryId: "LIB-GOLDEN/L0/040",
+                dayKey: "2026-12-28",
+                exp: 1_800_000_300,
+                stagedMedia: [
+                    BridgeAuth.OrganizePrepareStagedClaim(
+                        photoId: "B/L0/001",
+                        thumbKey: "thumbs/2026-12-28/b.jpg",
+                        previewKey: nil,
+                        preserveThumb: false,
+                        preservePreview: true
+                    ),
+                    BridgeAuth.OrganizePrepareStagedClaim(
+                        photoId: "A/L0/001",
+                        thumbKey: "thumbs/2026-12-28/a.jpg",
+                        previewKey: "previews/2026-12-28/a.jpg",
+                        preserveThumb: false,
+                        preservePreview: false
+                    ),
+                ],
+                seedPhotos: [
+                    BridgeAuth.OrganizePrepareSeedPhotoClaim(
+                        localId: "B/L0/001",
+                        assetHash: "hb",
+                        dayKey: "2026-12-28",
+                        isFavorite: 1,
+                        adjustmentsState: 0,
+                        canDelete: 1,
+                        syncedAt: 1_800_000_000
+                    ),
+                    BridgeAuth.OrganizePrepareSeedPhotoClaim(
+                        localId: "A/L0/001",
+                        assetHash: "ha",
+                        dayKey: "2026-12-28",
+                        isFavorite: 0,
+                        adjustmentsState: 0,
+                        canDelete: 1,
+                        syncedAt: 1_800_000_000
+                    ),
+                ],
+                signature: goldenPrepareSig,
+                secret: "golden-secret-key",
+                nowSec: 1_800_000_000
+            )
+        )
     }
 
     @Test("prevents tampering and expiry on 5-minute media HMAC URLs")

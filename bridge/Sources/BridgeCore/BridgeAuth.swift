@@ -257,6 +257,114 @@ public enum BridgeAuth {
         )
         return constantTimeEqual(signature, expected)
     }
+
+    public struct OrganizePrepareStagedClaim: Sendable, Equatable {
+        public let photoId: String
+        public let thumbKey: String?
+        public let previewKey: String?
+        public let preserveThumb: Bool
+        public let preservePreview: Bool
+
+        public init(
+            photoId: String,
+            thumbKey: String?,
+            previewKey: String?,
+            preserveThumb: Bool,
+            preservePreview: Bool
+        ) {
+            self.photoId = photoId
+            self.thumbKey = thumbKey
+            self.previewKey = previewKey
+            self.preserveThumb = preserveThumb
+            self.preservePreview = preservePreview
+        }
+    }
+
+    public struct OrganizePrepareSeedPhotoClaim: Sendable, Equatable {
+        public let localId: String
+        public let assetHash: String
+        public let dayKey: String
+        public let isFavorite: Int
+        public let adjustmentsState: Int
+        public let canDelete: Int
+        public let syncedAt: Int64
+
+        public init(
+            localId: String,
+            assetHash: String,
+            dayKey: String,
+            isFavorite: Int,
+            adjustmentsState: Int,
+            canDelete: Int,
+            syncedAt: Int64
+        ) {
+            self.localId = localId
+            self.assetHash = assetHash
+            self.dayKey = dayKey
+            self.isFavorite = isFavorite
+            self.adjustmentsState = adjustmentsState
+            self.canDelete = canDelete
+            self.syncedAt = syncedAt
+        }
+    }
+
+    public static func signOrganizePrepareProof(
+        prepareId: String,
+        deviceId: String,
+        libraryId: String,
+        dayKey: String,
+        exp: Int64,
+        stagedMedia: [OrganizePrepareStagedClaim],
+        seedPhotos: [OrganizePrepareSeedPhotoClaim],
+        secret: String
+    ) -> String {
+        let sortedStaged = stagedMedia
+            .map { "\($0.photoId)|\($0.thumbKey ?? "")|\($0.previewKey ?? "")|\($0.preserveThumb ? 1 : 0)|\($0.preservePreview ? 1 : 0)" }
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            .joined(separator: "\n")
+        let sortedSeed = seedPhotos
+            .map { "\($0.localId)|\($0.assetHash)|\($0.dayKey)|\($0.isFavorite)|\($0.adjustmentsState)|\($0.canDelete)|\($0.syncedAt)" }
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+            .joined(separator: "\n")
+        let stagedHash = sha256Base64Url(sortedStaged)
+        let seedHash = sha256Base64Url(sortedSeed)
+        let canonical = "organize-prepare-v1|\(prepareId)|\(deviceId)|\(libraryId)|\(dayKey)|\(exp)|\(stagedHash)|\(seedHash)"
+        return hmacSha256Base64Url(message: canonical, secret: secret)
+    }
+
+    public static func verifyOrganizePrepareProof(
+        prepareId: String,
+        deviceId: String,
+        libraryId: String,
+        dayKey: String,
+        exp: Int64,
+        stagedMedia: [OrganizePrepareStagedClaim],
+        seedPhotos: [OrganizePrepareSeedPhotoClaim],
+        signature: String,
+        secret: String,
+        nowSec: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        guard !prepareId.isEmpty,
+              !deviceId.isEmpty,
+              !libraryId.isEmpty,
+              !dayKey.isEmpty,
+              !signature.isEmpty,
+              exp > nowSec
+        else {
+            return false
+        }
+        let expected = signOrganizePrepareProof(
+            prepareId: prepareId,
+            deviceId: deviceId,
+            libraryId: libraryId,
+            dayKey: dayKey,
+            exp: exp,
+            stagedMedia: stagedMedia,
+            seedPhotos: seedPhotos,
+            secret: secret
+        )
+        return constantTimeEqual(signature, expected)
+    }
 }
 
 public struct CloudRegistrationConfig: Sendable, Equatable {

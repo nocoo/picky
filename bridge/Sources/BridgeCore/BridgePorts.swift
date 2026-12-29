@@ -39,6 +39,7 @@ public struct PhotoAssetRecord: Codable, Sendable, Equatable {
     public let canDelete: Bool
     public let lat: Double?
     public let lng: Double?
+    public let burstId: String?
 
     public init(
         localId: String,
@@ -52,7 +53,8 @@ public struct PhotoAssetRecord: Codable, Sendable, Equatable {
         isUserAdjusted: Bool,
         canDelete: Bool,
         lat: Double?,
-        lng: Double?
+        lng: Double?,
+        burstId: String? = nil
     ) {
         self.localId = localId
         self.filename = filename
@@ -66,6 +68,7 @@ public struct PhotoAssetRecord: Codable, Sendable, Equatable {
         self.canDelete = canDelete
         self.lat = lat
         self.lng = lng
+        self.burstId = burstId
     }
 }
 
@@ -112,6 +115,42 @@ public struct AssetFeedPage: Sendable, Equatable {
     }
 }
 
+public struct DayCalendarSummary: Codable, Sendable, Equatable {
+    public let dayKey: String
+    public let photoCount: Int
+    public let coverLocalId: String
+    public let latestTs: Double
+
+    public init(dayKey: String, photoCount: Int, coverLocalId: String, latestTs: Double) {
+        self.dayKey = dayKey
+        self.photoCount = photoCount
+        self.coverLocalId = coverLocalId
+        self.latestTs = latestTs
+    }
+}
+
+public struct DayCalendarPage: Sendable, Equatable {
+    public let totalDays: Int
+    public let items: [DayCalendarSummary]
+    public let aroundIndex: Int?
+    public let newerDayKey: String?
+    public let olderDayKey: String?
+
+    public init(
+        totalDays: Int,
+        items: [DayCalendarSummary],
+        aroundIndex: Int? = nil,
+        newerDayKey: String? = nil,
+        olderDayKey: String? = nil
+    ) {
+        self.totalDays = totalDays
+        self.items = items
+        self.aroundIndex = aroundIndex
+        self.newerDayKey = newerDayKey
+        self.olderDayKey = olderDayKey
+    }
+}
+
 public protocol PhotoLibraryPort: Sendable {
     func authorizationStatus() -> PhotoAuthStatus
     func libraryIdentifier() -> String?
@@ -119,6 +158,8 @@ public protocol PhotoLibraryPort: Sendable {
     func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord]
     func fetchRecentAssets(days: Int) -> [PhotoAssetRecord]
     func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage
+    func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord]
+    func fetchDayCalendar(offset: Int, limit: Int, around: String?) -> DayCalendarPage
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia
     func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult
 }

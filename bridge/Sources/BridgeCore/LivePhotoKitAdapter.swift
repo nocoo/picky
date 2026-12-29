@@ -74,10 +74,31 @@ private final class FeedSnapshotCache: @unchecked Sendable {
     }
 }
 
+private final class DayCalendarCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cachedDays: [DayCalendarSummary] = []
+    private var builtAt: Date?
+    private let ttl: TimeInterval = 60
+
+    func resolve(build: () -> [DayCalendarSummary]) -> [DayCalendarSummary] {
+        let now = Date()
+        return lock.withLock {
+            if let builtAt, now.timeIntervalSince(builtAt) < ttl, !cachedDays.isEmpty {
+                return cachedDays
+            }
+            let fresh = build()
+            cachedDays = fresh
+            builtAt = now
+            return fresh
+        }
+    }
+}
+
 public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
     private let thumbTranscodeGate = TranscodeConcurrencyGate(limit: 4)
     private let originalTranscodeGate = TranscodeConcurrencyGate(limit: 2)
     private let feedSnapshotCache = FeedSnapshotCache()
+    private let dayCalendarCache = DayCalendarCache()
 
     public init() {}
 
@@ -182,6 +203,111 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             records.append(Self.toRecord(result.object(at: idx)))
         }
         return AssetFeedPage(totalCount: total, snapshotId: resolved.id, items: records)
+    }
+
+    public func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord] {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited,
+              LiveDayOrganizer.isValidDayKey(dayKey)
+        else {
+            return []
+        }
+        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return [] }
+        let cal = Calendar.autoupdatingCurrent
+        var comps = DateComponents()
+        comps.calendar = cal
+        comps.timeZone = cal.timeZone
+        comps.year = parts[0]
+        comps.month = parts[1]
+        comps.day = parts[2]
+        guard let startDate = cal.date(from: comps),
+              let endDate = cal.date(byAdding: .day, value: 1, to: startDate)
+        else {
+            return []
+        }
+
+        let opts = PHFetchOptions()
+        opts.includeAllBurstAssets = true
+        opts.predicate = NSPredicate(
+            format: "mediaType == %d AND creationDate >= %@ AND creationDate < %@",
+            PHAssetMediaType.image.rawValue,
+            startDate as NSDate,
+            endDate as NSDate
+        )
+        opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        let result = PHAsset.fetchAssets(with: opts)
+        var records: [PhotoAssetRecord] = []
+        records.reserveCapacity(result.count)
+        result.enumerateObjects { asset, _, _ in
+            records.append(Self.toRecord(asset))
+        }
+        return records
+    }
+
+    public func fetchDayCalendar(offset: Int, limit: Int, around: String? = nil) -> DayCalendarPage {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
+            return DayCalendarPage(totalDays: 0, items: [])
+        }
+        let allDays = dayCalendarCache.resolve {
+            let opts = PHFetchOptions()
+            opts.includeAllBurstAssets = true
+            opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+            opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            let result = PHAsset.fetchAssets(with: opts)
+            let cal = Calendar.autoupdatingCurrent
+            var orderedKeys: [String] = []
+            var counts: [String: Int] = [:]
+            var covers: [String: String] = [:]
+            var latestTsByDay: [String: Double] = [:]
+
+            result.enumerateObjects { asset, _, _ in
+                guard let dt = asset.creationDate else { return }
+                let c = cal.dateComponents([.year, .month, .day], from: dt)
+                guard let y = c.year, let m = c.month, let d = c.day else { return }
+                let key = String(format: "%04d-%02d-%02d", y, m, d)
+                if counts[key] == nil {
+                    orderedKeys.append(key)
+                    covers[key] = asset.localIdentifier
+                    latestTsByDay[key] = dt.timeIntervalSince1970
+                    counts[key] = 1
+                } else {
+                    counts[key]! += 1
+                }
+            }
+            return orderedKeys.compactMap { key in
+                guard let count = counts[key], let cover = covers[key], let ts = latestTsByDay[key] else {
+                    return nil
+                }
+                return DayCalendarSummary(dayKey: key, photoCount: count, coverLocalId: cover, latestTs: ts)
+            }
+        }
+        let total = allDays.count
+        let clampedOffset = min(max(0, offset), total)
+        let end = min(clampedOffset + max(0, limit), total)
+        let slice = clampedOffset < end ? Array(allDays[clampedOffset..<end]) : []
+
+        var aroundIndex: Int? = nil
+        var newerDayKey: String? = nil
+        var olderDayKey: String? = nil
+        if let around, LiveDayOrganizer.isValidDayKey(around) {
+            if let idx = allDays.firstIndex(where: { $0.dayKey == around }) {
+                aroundIndex = idx
+                newerDayKey = idx > 0 ? allDays[idx - 1].dayKey : nil
+                olderDayKey = idx + 1 < total ? allDays[idx + 1].dayKey : nil
+            } else {
+                // Day has no local photos; find nearest newer & older days relative to `around`.
+                newerDayKey = allDays.last(where: { $0.dayKey > around })?.dayKey
+                olderDayKey = allDays.first(where: { $0.dayKey < around })?.dayKey
+            }
+        }
+
+        return DayCalendarPage(
+            totalDays: total,
+            items: slice,
+            aroundIndex: aroundIndex,
+            newerDayKey: newerDayKey,
+            olderDayKey: olderDayKey
+        )
     }
 
     public func renderImage(
@@ -462,7 +588,8 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             isUserAdjusted: isUserAdjusted,
             canDelete: asset.canPerform(.delete),
             lat: asset.location?.coordinate.latitude,
-            lng: asset.location?.coordinate.longitude
+            lng: asset.location?.coordinate.longitude,
+            burstId: asset.burstIdentifier
         )
     }
 }

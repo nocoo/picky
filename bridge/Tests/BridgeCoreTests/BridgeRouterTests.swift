@@ -57,6 +57,60 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
         return AssetFeedPage(totalCount: ordered.count, snapshotId: resolvedId, items: slice)
     }
 
+    func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord] {
+        let cal = Calendar.autoupdatingCurrent
+        return Array(assets.values)
+            .filter { asset in
+                let c = cal.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: asset.creationTs))
+                guard let y = c.year, let m = c.month, let d = c.day else { return false }
+                return String(format: "%04d-%02d-%02d", y, m, d) == dayKey
+            }
+            .sorted { $0.creationTs < $1.creationTs }
+    }
+
+    func fetchDayCalendar(offset: Int, limit: Int, around: String? = nil) -> DayCalendarPage {
+        let cal = Calendar.autoupdatingCurrent
+        let sorted = Array(assets.values).sorted { $0.creationTs > $1.creationTs }
+        var orderedKeys: [String] = []
+        var counts: [String: Int] = [:]
+        var covers: [String: String] = [:]
+        var latestTs: [String: Double] = [:]
+        for asset in sorted {
+            let c = cal.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: asset.creationTs))
+            guard let y = c.year, let m = c.month, let d = c.day else { continue }
+            let key = String(format: "%04d-%02d-%02d", y, m, d)
+            if counts[key] == nil {
+                orderedKeys.append(key)
+                covers[key] = asset.localId
+                latestTs[key] = asset.creationTs
+                counts[key] = 1
+            } else {
+                counts[key]! += 1
+            }
+        }
+        let all = orderedKeys.compactMap { k -> DayCalendarSummary? in
+            guard let c = counts[k], let cov = covers[k], let ts = latestTs[k] else { return nil }
+            return DayCalendarSummary(dayKey: k, photoCount: c, coverLocalId: cov, latestTs: ts)
+        }
+        let start = min(max(0, offset), all.count)
+        let end = min(start + max(0, limit), all.count)
+        var aroundIndex: Int? = nil
+        var newerDayKey: String? = nil
+        var olderDayKey: String? = nil
+        if let around, let idx = all.firstIndex(where: { $0.dayKey == around }) {
+            aroundIndex = idx
+            newerDayKey = idx > 0 ? all[idx - 1].dayKey : nil
+            olderDayKey = idx + 1 < all.count ? all[idx + 1].dayKey : nil
+        }
+        return DayCalendarPage(
+            totalDays: all.count,
+            items: start < end ? Array(all[start..<end]) : [],
+            aroundIndex: aroundIndex,
+            newerDayKey: newerDayKey,
+            olderDayKey: olderDayKey
+        )
+    }
+
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia {
         guard let data = imageBytesByKey["\(localId):\(size.rawValue)"] else {
             throw BridgeMediaError.notFound
