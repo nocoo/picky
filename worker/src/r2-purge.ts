@@ -5,6 +5,24 @@ export interface R2PurgeDrainResult {
   readonly failed: boolean;
 }
 
+/**
+ * Dual indexed NOT EXISTS predicate verifying an R2 object key is unreferenced by any photo row.
+ * Splitting thumb/preview checks lets SQLite use BOTH partial covering indexes
+ * (`idx_photos_r2_thumb_key` and `idx_photos_r2_preview_key`) instead of scanning `photos`.
+ */
+export function sqlKeyUnreferencedInPhotos(keyExpr: string): string {
+  return `(
+    NOT EXISTS (
+      SELECT 1 FROM photos p_ref_t
+      WHERE p_ref_t.r2_thumb_key IS NOT NULL AND p_ref_t.r2_thumb_key = ${keyExpr}
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM photos p_ref_p
+      WHERE p_ref_p.r2_preview_key IS NOT NULL AND p_ref_p.r2_preview_key = ${keyExpr}
+    )
+  )`;
+}
+
 interface PendingPurgeRow {
   object_key: string;
   mutation_id: string;
@@ -32,10 +50,7 @@ export async function drainR2PurgeQueue(
         `SELECT q.object_key, q.mutation_id
          FROM r2_purge_queue q
          WHERE q.purged_at IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM photos p
-             WHERE p.r2_thumb_key = q.object_key OR p.r2_preview_key = q.object_key
-           )
+           AND ${sqlKeyUnreferencedInPhotos("q.object_key")}
          ORDER BY q.queued_at ASC
          LIMIT ?`,
       )
@@ -89,10 +104,7 @@ export async function drainR2PurgeQueue(
       `SELECT COUNT(*) AS cnt
        FROM r2_purge_queue q
        WHERE q.purged_at IS NULL
-         AND NOT EXISTS (
-           SELECT 1 FROM photos p
-           WHERE p.r2_thumb_key = q.object_key OR p.r2_preview_key = q.object_key
-         )`,
+         AND ${sqlKeyUnreferencedInPhotos("q.object_key")}`,
     )
     .first<{ cnt: number }>();
   const remainingCount = remainingRow?.cnt ?? 0;

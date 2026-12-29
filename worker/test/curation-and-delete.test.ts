@@ -4236,7 +4236,7 @@ describe("M5 Darkroom Curation Queue, Fail-Closed Protection, and Cross-Device D
       await db
         .prepare("SELECT pending_quiz_count, triage_status FROM days WHERE day_key = '2026-12-30'")
         .first<{ pending_quiz_count: number; triage_status: string }>(),
-    ).toEqual({ pending_quiz_count: 1, triage_status: "unstarted" });
+    ).toEqual({ pending_quiz_count: 1, triage_status: "in_progress" });
   });
 
   it("Round 7 P1-1..P2-5 regressions: signed executedAt dialog-window protection, cross-library ingest conflict rejection, reconcile post-proof restore baseline, dual executing jobs sentinel non-deadlock, missing pre-0008 baseline fail-closed, fractional synced_at, restored cluster member re-open, and explicit protection queued job recalculation", async () => {

@@ -12,7 +12,12 @@ import {
   estimateMaxIngestParamBytes,
 } from "../schemas/ingest-schema.ts";
 import type { Env } from "../types.ts";
-import { SQL_IS_NOT_PROTECTED } from "./curation.ts";
+import {
+  SQL_AI_ANALYSIS_UPSERT_CONFLICT_WHERE,
+  SQL_DAY_PENDING_ACTIVE_CLUSTERS,
+  SQL_IS_NOT_PROTECTED,
+  buildDayStatusSql,
+} from "./curation.ts";
 
 export { IngestBatchSchema, MAX_ATOMIC_STATEMENTS };
 
@@ -655,6 +660,13 @@ export async function handleBridgeIngest(
     }
 
     // Queue replaced active R2 keys ONLY when this snapshot is genuinely monotonic & non-stale.
+    // P1-1 / P1-4 / P1-6: Per-slot preserve_existing_thumb / preserve_existing_preview respect
+    // target day sync_policy FIRST (so moving a photo onto a `none`/`thumb_only` day ALWAYS
+    // strips disallowed media, while preserving allowed slots during organize prepare or cache miss).
+    const preserveThumbFlag = photo.preserve_existing_thumb ? 1 : 0;
+    const preservePreviewFlag = photo.preserve_existing_preview ? 1 : 0;
+    const preserveMetaFlag = photo.preserve_existing_metadata ? 1 : 0;
+
     statements.push(
       db
         .prepare(
@@ -670,10 +682,15 @@ export async function handleBridgeIngest(
                  AND (? <= pss.deleted_at OR ? != 'active')
              )
              AND p.r2_thumb_key IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM photos other
+               WHERE other.local_id != p.local_id
+                 AND (other.r2_thumb_key = p.r2_thumb_key OR other.r2_preview_key = p.r2_thumb_key)
+             )
              AND p.r2_thumb_key IS NOT (
                CASE (SELECT sync_policy FROM days WHERE day_key = ?)
                  WHEN 'none' THEN NULL
-                 ELSE ?
+                 ELSE CASE WHEN ? = 1 AND ? = 'active' THEN p.r2_thumb_key ELSE ? END
                END
              )
            ON CONFLICT(object_key) DO UPDATE SET
@@ -689,6 +706,8 @@ export async function handleBridgeIngest(
           photo.synced_at,
           photo.asset_status,
           photo.day_key,
+          preserveThumbFlag,
+          photo.asset_status,
           photo.r2_thumb_key,
         ),
     );
@@ -708,11 +727,16 @@ export async function handleBridgeIngest(
                  AND (? <= pss.deleted_at OR ? != 'active')
              )
              AND p.r2_preview_key IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM photos other
+               WHERE other.local_id != p.local_id
+                 AND (other.r2_thumb_key = p.r2_preview_key OR other.r2_preview_key = p.r2_preview_key)
+             )
              AND p.r2_preview_key IS NOT (
                CASE (SELECT sync_policy FROM days WHERE day_key = ?)
                  WHEN 'none' THEN NULL
                  WHEN 'thumb_only' THEN NULL
-                 ELSE ?
+                 ELSE CASE WHEN ? = 1 AND ? = 'active' THEN p.r2_preview_key ELSE ? END
                END
              )
            ON CONFLICT(object_key) DO UPDATE SET
@@ -728,6 +752,8 @@ export async function handleBridgeIngest(
           photo.synced_at,
           photo.asset_status,
           photo.day_key,
+          preservePreviewFlag,
+          photo.asset_status,
           photo.r2_preview_key,
         ),
     );
@@ -803,13 +829,13 @@ export async function handleBridgeIngest(
              ?, ?
            )
            ON CONFLICT(local_id) DO UPDATE SET
-             cloud_id = excluded.cloud_id,
+             cloud_id = CASE WHEN ? = 1 THEN COALESCE(excluded.cloud_id, photos.cloud_id) ELSE excluded.cloud_id END,
              asset_hash = excluded.asset_hash,
              filename = excluded.filename,
-             uti = excluded.uti,
-             orig_bytes = excluded.orig_bytes,
+             uti = CASE WHEN ? = 1 THEN COALESCE(excluded.uti, photos.uti) ELSE excluded.uti END,
+             orig_bytes = CASE WHEN ? = 1 THEN COALESCE(excluded.orig_bytes, photos.orig_bytes) ELSE excluded.orig_bytes END,
              creation_ts = excluded.creation_ts,
-             capture_tz_offset = excluded.capture_tz_offset,
+             capture_tz_offset = CASE WHEN ? = 1 THEN photos.capture_tz_offset ELSE excluded.capture_tz_offset END,
              day_key = excluded.day_key,
              month_day = excluded.month_day,
              pixel_width = excluded.pixel_width,
@@ -829,18 +855,49 @@ export async function handleBridgeIngest(
                WHEN ? IS NULL THEN photos.adjustments_state
                ELSE ?
              END,
-             burst_id = excluded.burst_id,
+             burst_id = CASE WHEN ? = 1 THEN COALESCE(excluded.burst_id, photos.burst_id) ELSE excluded.burst_id END,
              can_delete = CASE
                WHEN ? IS NULL THEN photos.can_delete
                ELSE ?
              END,
-             lat = excluded.lat,
-             lng = excluded.lng,
-             geo_cell_key = excluded.geo_cell_key,
-             place_label = excluded.place_label,
-             cloud_sync_tier = CASE WHEN ${staleDeleteCond} THEN 'none' ELSE excluded.cloud_sync_tier END,
-             r2_thumb_key = CASE WHEN ${staleDeleteCond} THEN NULL ELSE excluded.r2_thumb_key END,
-             r2_preview_key = CASE WHEN ${staleDeleteCond} THEN NULL ELSE excluded.r2_preview_key END,
+             lat = CASE WHEN ? = 1 THEN COALESCE(excluded.lat, photos.lat) ELSE excluded.lat END,
+             lng = CASE WHEN ? = 1 THEN COALESCE(excluded.lng, photos.lng) ELSE excluded.lng END,
+             geo_cell_key = CASE WHEN ? = 1 THEN COALESCE(excluded.geo_cell_key, photos.geo_cell_key) ELSE excluded.geo_cell_key END,
+             place_label = CASE WHEN ? = 1 THEN COALESCE(excluded.place_label, photos.place_label) ELSE excluded.place_label END,
+             cloud_sync_tier = CASE
+               WHEN ${staleDeleteCond} THEN 'none'
+               WHEN (
+                 CASE
+                   WHEN ? = 1 AND excluded.asset_status = 'active'
+                     AND COALESCE((SELECT sync_policy FROM days WHERE day_key = excluded.day_key), 'inherit') NOT IN ('none', 'thumb_only')
+                     THEN photos.r2_preview_key
+                   ELSE excluded.r2_preview_key
+                 END
+               ) IS NOT NULL THEN 'hd_preview'
+               WHEN (
+                 CASE
+                   WHEN ? = 1 AND excluded.asset_status = 'active'
+                     AND COALESCE((SELECT sync_policy FROM days WHERE day_key = excluded.day_key), 'inherit') != 'none'
+                     THEN photos.r2_thumb_key
+                   ELSE excluded.r2_thumb_key
+                 END
+               ) IS NOT NULL THEN 'thumb_only'
+               ELSE 'none'
+             END,
+             r2_thumb_key = CASE
+               WHEN ${staleDeleteCond} THEN NULL
+               WHEN ? = 1 AND excluded.asset_status = 'active'
+                 AND COALESCE((SELECT sync_policy FROM days WHERE day_key = excluded.day_key), 'inherit') != 'none'
+                 THEN photos.r2_thumb_key
+               ELSE excluded.r2_thumb_key
+             END,
+             r2_preview_key = CASE
+               WHEN ${staleDeleteCond} THEN NULL
+               WHEN ? = 1 AND excluded.asset_status = 'active'
+                 AND COALESCE((SELECT sync_policy FROM days WHERE day_key = excluded.day_key), 'inherit') NOT IN ('none', 'thumb_only')
+                 THEN photos.r2_preview_key
+               ELSE excluded.r2_preview_key
+             END,
              asset_status = CASE WHEN ${staleDeleteCond} THEN 'deleted' ELSE excluded.asset_status END,
              synced_at = CASE WHEN ${staleDeleteCond} THEN photos.synced_at ELSE excluded.synced_at END
            WHERE excluded.synced_at >= photos.synced_at
@@ -879,12 +936,25 @@ export async function handleBridgeIngest(
           photo.r2_preview_key,
           photo.asset_status,
           photo.synced_at,
+          preserveMetaFlag,
+          preserveMetaFlag,
+          preserveMetaFlag,
+          preserveMetaFlag,
           rawFavorite,
           rawFavorite,
           rawAdjustments,
           rawAdjustments,
+          preserveMetaFlag,
           updateCanDelete,
           updateCanDelete,
+          preserveMetaFlag,
+          preserveMetaFlag,
+          preserveMetaFlag,
+          preserveMetaFlag,
+          preservePreviewFlag,
+          preserveThumbFlag,
+          preserveThumbFlag,
+          preservePreviewFlag,
         ),
     );
 
@@ -1081,6 +1151,7 @@ export async function handleBridgeIngest(
     if (ai.effective_category === "document") {
       newlyProtectedPhotoIds.add(ai.photo_id);
     }
+    const preserveCaptionFlag = ai.preserve_existing_caption ? 1 : 0;
     statements.push(
       db
         .prepare(
@@ -1100,18 +1171,11 @@ export async function handleBridgeIngest(
              pflaw_prob = excluded.pflaw_prob,
              qual_score = excluded.qual_score,
              triage_at = excluded.triage_at,
-             caption_zh = excluded.caption_zh,
-             scene_tags_json = excluded.scene_tags_json,
-             caption_model = excluded.caption_model,
-             captioned_at = excluded.captioned_at
-           WHERE excluded.triage_at > photo_ai_analysis.triage_at
-              OR (
-                excluded.triage_at = photo_ai_analysis.triage_at
-                AND (
-                  COALESCE(photo_ai_analysis.effective_category, '') != 'document'
-                  OR excluded.effective_category = 'document'
-                )
-              )`,
+             caption_zh = CASE WHEN ? = 1 THEN COALESCE(excluded.caption_zh, photo_ai_analysis.caption_zh) ELSE excluded.caption_zh END,
+             scene_tags_json = CASE WHEN ? = 1 THEN COALESCE(excluded.scene_tags_json, photo_ai_analysis.scene_tags_json) ELSE excluded.scene_tags_json END,
+             caption_model = CASE WHEN ? = 1 THEN COALESCE(excluded.caption_model, photo_ai_analysis.caption_model) ELSE excluded.caption_model END,
+             captioned_at = CASE WHEN ? = 1 THEN COALESCE(excluded.captioned_at, photo_ai_analysis.captioned_at) ELSE excluded.captioned_at END
+           WHERE ${SQL_AI_ANALYSIS_UPSERT_CONFLICT_WHERE}`,
         )
         .bind(
           ai.photo_id,
@@ -1128,6 +1192,10 @@ export async function handleBridgeIngest(
           ai.caption_model,
           ai.captioned_at,
           ...(effectiveLibraryId !== null ? [ai.photo_id, effectiveLibraryId] : []),
+          preserveCaptionFlag,
+          preserveCaptionFlag,
+          preserveCaptionFlag,
+          preserveCaptionFlag,
         ),
     );
   }
@@ -1511,7 +1579,7 @@ export async function handleBridgeIngest(
              )
            ON CONFLICT(library_id, day_key, scope) DO UPDATE SET
              snapshot_at = MAX(ingest_day_watermarks.snapshot_at, excluded.snapshot_at),
-             updated_at = excluded.updated_at`,
+             updated_at = MAX(ingest_day_watermarks.updated_at + 1, excluded.updated_at)`,
         )
         .bind(
           watermarkLibScope,
@@ -1950,7 +2018,7 @@ export async function handleBridgeIngest(
            GROUP BY bc.day_key
            ON CONFLICT(library_id, day_key, scope) DO UPDATE SET
              snapshot_at = MAX(ingest_day_watermarks.snapshot_at, excluded.snapshot_at),
-             updated_at = excluded.updated_at`,
+             updated_at = MAX(ingest_day_watermarks.updated_at + 1, excluded.updated_at)`,
         )
         .bind(
           watermarkLibScope,
@@ -2714,7 +2782,7 @@ export async function handleBridgeIngest(
                )}
              ON CONFLICT(library_id, day_key, scope) DO UPDATE SET
                snapshot_at = MAX(ingest_day_watermarks.snapshot_at, excluded.snapshot_at),
-               updated_at = excluded.updated_at`,
+               updated_at = MAX(ingest_day_watermarks.updated_at + 1, excluded.updated_at)`,
           )
           .bind(
             watermarkLibScope,
@@ -2819,7 +2887,7 @@ export async function handleBridgeIngest(
                )}
              ON CONFLICT(library_id, day_key, scope) DO UPDATE SET
                snapshot_at = MAX(ingest_day_watermarks.snapshot_at, excluded.snapshot_at),
-               updated_at = excluded.updated_at`,
+               updated_at = MAX(ingest_day_watermarks.updated_at + 1, excluded.updated_at)`,
           )
           .bind(
             watermarkLibScope,
@@ -2842,13 +2910,12 @@ export async function handleBridgeIngest(
   // photo moves, cluster re-opens, and reconciliations complete, including in-transaction prior
   // day_keys captured in ingest_affected_days_scratch!
   if (affectedDayKeysForRecalc.size > 0) {
-    const clusterHasActive = `EXISTS (
-      SELECT 1 FROM burst_cluster_members m
-      JOIN photos p ON p.local_id = m.photo_id
-      WHERE m.cluster_id = bc.id AND p.asset_status = 'active' AND p.day_key = bc.day_key
-    )`;
     const reconciledClusterDaysJson = JSON.stringify(Array.from(reconciledClusterDayKeys));
     const affectedDaysJson = JSON.stringify(Array.from(affectedDayKeysForRecalc));
+    const { triageStatusExpr, reviewedAtExpr } = buildDayStatusSql({
+      ingestDoneGateSql:
+        "EXISTS (SELECT 1 FROM burst_clusters bc WHERE bc.day_key = days.day_key) OR days.day_key IN (SELECT value FROM json_each(?)) OR triage_status = 'done'",
+    });
     statements.push(
       db
         .prepare(
@@ -2863,23 +2930,12 @@ export async function handleBridgeIngest(
                END,
                pending_quiz_count = CASE
                  WHEN EXISTS (SELECT 1 FROM burst_clusters bc WHERE bc.day_key = days.day_key)
-                   THEN (SELECT COUNT(*) FROM burst_clusters bc WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending' AND ${clusterHasActive})
+                   THEN ${SQL_DAY_PENDING_ACTIVE_CLUSTERS}
                  WHEN days.day_key IN (SELECT value FROM json_each(?)) OR triage_status = 'done' THEN 0
                  ELSE pending_quiz_count
                END,
-               triage_status = CASE
-                 WHEN NOT EXISTS (SELECT 1 FROM burst_clusters bc WHERE bc.day_key = days.day_key) THEN
-                   CASE WHEN days.day_key IN (SELECT value FROM json_each(?)) THEN 'done' ELSE triage_status END
-                 WHEN (SELECT COUNT(*) FROM burst_clusters bc WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending' AND ${clusterHasActive}) = 0 THEN 'done'
-                 WHEN (SELECT COUNT(*) FROM burst_clusters bc WHERE bc.day_key = days.day_key AND bc.cluster_status = 'resolved' AND ${clusterHasActive}) > 0 THEN 'in_progress'
-                 ELSE 'unstarted'
-               END,
-               reviewed_at = CASE
-                 WHEN NOT EXISTS (SELECT 1 FROM burst_clusters bc WHERE bc.day_key = days.day_key) THEN
-                   CASE WHEN days.day_key IN (SELECT value FROM json_each(?)) THEN COALESCE(reviewed_at, ?) ELSE reviewed_at END
-                 WHEN (SELECT COUNT(*) FROM burst_clusters bc WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending' AND ${clusterHasActive}) = 0 THEN COALESCE(reviewed_at, ?)
-                 ELSE NULL
-               END
+               triage_status = ${triageStatusExpr},
+               reviewed_at = ${reviewedAtExpr}
            WHERE day_key IN (SELECT value FROM json_each(?))
               OR day_key IN (SELECT day_key FROM ingest_affected_days_scratch WHERE mutation_id = ?)`,
         )
@@ -2889,7 +2945,6 @@ export async function handleBridgeIngest(
           reconciledClusterDaysJson,
           reconciledClusterDaysJson,
           reconciledClusterDaysJson,
-          now,
           now,
           affectedDaysJson,
           mutationId,

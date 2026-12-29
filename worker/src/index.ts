@@ -3,6 +3,7 @@ import { authenticateBridge, authenticateMemoryApi, authenticateUser } from "./a
 import { errorJson } from "./errors.ts";
 import {
   handleGetDayDetail,
+  handleGetDaysByKeys,
   handleGetPhotoDetail,
   handleListDays,
   handleListPeople,
@@ -29,8 +30,13 @@ import {
 } from "./routes/delete-jobs.ts";
 import { drainDirtyMemoryFts } from "./fts-index.ts";
 import { handleBridgeGetSyncPolicies, handleBridgeIngest } from "./routes/ingest.ts";
-import { handleBridgeMediaUpload, handleGetMedia } from "./routes/media.ts";
+import {
+  handleBridgeMediaAbandon,
+  handleBridgeMediaUpload,
+  handleGetMedia,
+} from "./routes/media.ts";
 import { handleMemoryApiRoute } from "./routes/memories-api.ts";
+import { handleOrganizeCommit } from "./routes/organize-commit.ts";
 import { handleBridgeRegister, handleGetSession } from "./routes/session.ts";
 import type { Env } from "./types.ts";
 
@@ -39,6 +45,7 @@ const USER_MEDIA_PREFIX = "/api/media/";
 const MEMORIES_V1_PREFIX = "/api/v1/memories/";
 const MEMORIES_PREVIEW_PREFIX = "/api/memories-preview/";
 const DAY_POLICY_RE = /^\/api\/days\/([^/]+)\/sync-policy$/;
+const DAY_ORGANIZE_COMMIT_RE = /^\/api\/days\/([^/]+)\/organize-commit$/;
 const DAY_DETAIL_RE = /^\/api\/days\/([^/]+)$/;
 const PHOTO_FAVORITE_RE = /^\/api\/photos\/([^/]+)\/favorite$/;
 const PHOTO_DETAIL_RE = /^\/api\/photos\/([^/]+)$/;
@@ -180,6 +187,10 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
       if (id === null) return errorJson("BAD_REQUEST", "Malformed delete job ID", 400);
       return handleCompleteDeleteJob(request, env, id, "bridge_poll", ctx);
     }
+    if (pathname === "/api/bridge/media/abandon") {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      return handleBridgeMediaAbandon(request, env);
+    }
     if (pathname.startsWith(BRIDGE_MEDIA_PREFIX)) {
       if (method !== "PUT") return methodNotAllowed(method, pathname, "PUT");
       return handleBridgeMediaUpload(request, env, pathname.slice(BRIDGE_MEDIA_PREFIX.length));
@@ -215,6 +226,10 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
     if (pathname === "/api/days") {
       if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
       return handleListDays(request, env);
+    }
+    if (pathname === "/api/days/by-keys") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleGetDaysByKeys(request, env);
     }
     if (pathname === "/api/on-this-day") {
       if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
@@ -306,6 +321,13 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
       const day = safeDecodeSegment(policyMatch[1]);
       if (day === null) return errorJson("BAD_REQUEST", "Malformed day key", 400);
       return handleUpdateDaySyncPolicy(request, env, day, ctx);
+    }
+    const organizeCommitMatch = DAY_ORGANIZE_COMMIT_RE.exec(pathname);
+    if (organizeCommitMatch?.[1]) {
+      if (method !== "POST") return methodNotAllowed(method, pathname, "POST");
+      const day = safeDecodeSegment(organizeCommitMatch[1]);
+      if (day === null) return errorJson("BAD_REQUEST", "Malformed day key", 400);
+      return handleOrganizeCommit(request, env, day, ctx);
     }
     const dayMatch = DAY_DETAIL_RE.exec(pathname);
     if (dayMatch?.[1]) {

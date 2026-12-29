@@ -62,20 +62,32 @@ export async function handleUpdateDaySyncPolicy(
     statements.push(
       env.DB.prepare(
         `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT r2_thumb_key, ?, ?, NULL FROM photos WHERE day_key = ? AND r2_thumb_key IS NOT NULL
+         SELECT p.r2_thumb_key, ?, ?, NULL FROM photos p
+         WHERE p.day_key = ? AND p.r2_thumb_key IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM photos other
+             WHERE other.day_key != ?
+               AND (other.r2_thumb_key = p.r2_thumb_key OR other.r2_preview_key = p.r2_thumb_key)
+           )
          ON CONFLICT(object_key) DO UPDATE SET
            mutation_id = excluded.mutation_id,
            queued_at = excluded.queued_at,
            purged_at = NULL`,
-      ).bind(purgeMutationId, now, dayKey),
+      ).bind(purgeMutationId, now, dayKey, dayKey),
       env.DB.prepare(
         `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT r2_preview_key, ?, ?, NULL FROM photos WHERE day_key = ? AND r2_preview_key IS NOT NULL
+         SELECT p.r2_preview_key, ?, ?, NULL FROM photos p
+         WHERE p.day_key = ? AND p.r2_preview_key IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM photos other
+             WHERE other.day_key != ?
+               AND (other.r2_thumb_key = p.r2_preview_key OR other.r2_preview_key = p.r2_preview_key)
+           )
          ON CONFLICT(object_key) DO UPDATE SET
            mutation_id = excluded.mutation_id,
            queued_at = excluded.queued_at,
            purged_at = NULL`,
-      ).bind(purgeMutationId, now, dayKey),
+      ).bind(purgeMutationId, now, dayKey, dayKey),
       env.DB.prepare(
         `UPDATE photos
          SET cloud_sync_tier = 'none', r2_thumb_key = NULL, r2_preview_key = NULL
@@ -86,12 +98,18 @@ export async function handleUpdateDaySyncPolicy(
     statements.push(
       env.DB.prepare(
         `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT r2_preview_key, ?, ?, NULL FROM photos WHERE day_key = ? AND r2_preview_key IS NOT NULL
+         SELECT p.r2_preview_key, ?, ?, NULL FROM photos p
+         WHERE p.day_key = ? AND p.r2_preview_key IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM photos other
+             WHERE other.day_key != ?
+               AND (other.r2_thumb_key = p.r2_preview_key OR other.r2_preview_key = p.r2_preview_key)
+           )
          ON CONFLICT(object_key) DO UPDATE SET
            mutation_id = excluded.mutation_id,
            queued_at = excluded.queued_at,
            purged_at = NULL`,
-      ).bind(purgeMutationId, now, dayKey),
+      ).bind(purgeMutationId, now, dayKey, dayKey),
       env.DB.prepare(
         `UPDATE photos
          SET cloud_sync_tier = CASE WHEN r2_thumb_key IS NOT NULL THEN 'thumb_only' ELSE 'none' END,

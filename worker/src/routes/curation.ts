@@ -139,6 +139,96 @@ export const SQL_CLUSTER_HAS_ACTIVE_MEMBER = `EXISTS (
     AND p.day_key = bc.day_key
 )`;
 
+export const SQL_PHOTO_NOT_USER_DECIDED =
+  "(td.photo_id IS NULL OR td.decided_by != 'user' OR td.decision NOT IN ('keep', 'stage_delete'))";
+
+export const SQL_DAY_ALL_NON_PROTECTED_USER_DECIDED = `NOT EXISTS (
+  SELECT 1
+  FROM photos p
+  LEFT JOIN photo_ai_analysis ai ON ai.photo_id = p.local_id
+  LEFT JOIN photo_protection_overrides ppo ON ppo.photo_id = p.local_id
+  LEFT JOIN photo_safety_state pss ON pss.photo_id = p.local_id
+  LEFT JOIN triage_decisions td ON td.photo_id = p.local_id
+  WHERE p.day_key = days.day_key
+    AND p.asset_status = 'active'
+    AND ${SQL_IS_NOT_PROTECTED}
+    AND ${SQL_PHOTO_NOT_USER_DECIDED}
+)`;
+
+export const SQL_DAY_HAS_USER_PROGRESS = `(
+  EXISTS (
+    SELECT 1 FROM burst_clusters bc
+    WHERE bc.day_key = days.day_key
+      AND bc.cluster_status = 'resolved'
+      AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
+  )
+  OR EXISTS (
+    SELECT 1 FROM photos p
+    JOIN triage_decisions td ON td.photo_id = p.local_id
+    WHERE p.day_key = days.day_key
+      AND td.decided_by = 'user'
+      AND td.decision IN ('keep', 'stage_delete', 'deleted')
+  )
+)`;
+
+export const SQL_DAY_PENDING_ACTIVE_CLUSTERS = `(
+  SELECT COUNT(*) FROM burst_clusters bc
+  WHERE bc.day_key = days.day_key
+    AND bc.cluster_status = 'pending'
+    AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
+)`;
+
+export const SQL_DAY_IS_COMPLETE = `(
+  ${SQL_DAY_PENDING_ACTIVE_CLUSTERS} = 0
+  AND ${SQL_DAY_ALL_NON_PROTECTED_USER_DECIDED}
+)`;
+
+export const SQL_AI_ANALYSIS_UPSERT_CONFLICT_WHERE = `(
+  excluded.triage_at > photo_ai_analysis.triage_at
+  OR (
+    excluded.triage_at = photo_ai_analysis.triage_at
+    AND (
+      COALESCE(photo_ai_analysis.effective_category, '') != 'document'
+      OR excluded.effective_category = 'document'
+    )
+  )
+)`;
+
+/**
+ * Shared day completion invariant (`SQL_DAY_IS_COMPLETE`) combined with explicit entry-specific
+ * initialization rules across organize-commit, curation, delete-jobs, and ingest:
+ * - Default (curation / delete-jobs): `done` iff complete; `in_progress` iff any human progress exists; else `unstarted`.
+ * - `alwaysStarted: true` (active user organize-commit): committing an organize session always transitions the day
+ *   at least to `in_progress` (or `done` when complete), never returning to `unstarted`.
+ * - `ingestDoneGateSql` (passive background ingest): prevents passive sync from marking a burst-less all-protected
+ *   day `done` before burst clusters exist, clusters were reconciled, or the day was already `done`.
+ */
+export function buildDayStatusSql(options?: {
+  readonly alwaysStarted?: boolean;
+  readonly ingestDoneGateSql?: string;
+}): {
+  readonly triageStatusExpr: string;
+  readonly reviewedAtExpr: string;
+} {
+  const doneCond = options?.ingestDoneGateSql
+    ? `(${SQL_DAY_IS_COMPLETE} AND (${options.ingestDoneGateSql}))`
+    : SQL_DAY_IS_COMPLETE;
+  const inProgressCond = options?.alwaysStarted
+    ? `(${SQL_DAY_HAS_USER_PROGRESS} OR 1 = 1)`
+    : SQL_DAY_HAS_USER_PROGRESS;
+  return {
+    triageStatusExpr: `CASE
+      WHEN ${doneCond} THEN 'done'
+      WHEN ${inProgressCond} THEN 'in_progress'
+      ELSE 'unstarted'
+    END`,
+    reviewedAtExpr: `CASE
+      WHEN ${doneCond} THEN COALESCE(reviewed_at, ?)
+      ELSE NULL
+    END`,
+  };
+}
+
 const SQL_TOPIC_DECISION_ORDER = `CASE COALESCE(td.decision, 'pending')
   WHEN 'pending' THEN 0
   WHEN 'stage_delete' THEN 1
@@ -714,34 +804,12 @@ export async function handleSubmitTriageDecisions(request: Request, env: Env): P
   }
 
   const now = Math.floor(Date.now() / 1000);
+  const { triageStatusExpr, reviewedAtExpr } = buildDayStatusSql();
   const dayRecalcWhere = (extraGate: string) => `
     UPDATE days
-    SET pending_quiz_count = (
-          SELECT COUNT(*) FROM burst_clusters bc
-          WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending'
-            AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-        ),
-        triage_status = CASE
-          WHEN (
-            SELECT COUNT(*) FROM burst_clusters bc
-            WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending'
-              AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-          ) = 0 THEN 'done'
-          WHEN (
-            SELECT COUNT(*) FROM burst_clusters bc
-            WHERE bc.day_key = days.day_key AND bc.cluster_status = 'resolved'
-              AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-          ) > 0 THEN 'in_progress'
-          ELSE 'unstarted'
-        END,
-        reviewed_at = CASE
-          WHEN (
-            SELECT COUNT(*) FROM burst_clusters bc
-            WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending'
-              AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-          ) = 0 THEN ?
-          ELSE NULL
-        END
+    SET pending_quiz_count = ${SQL_DAY_PENDING_ACTIVE_CLUSTERS},
+        triage_status = ${triageStatusExpr},
+        reviewed_at = ${reviewedAtExpr}
     WHERE day_key = ? ${extraGate}`;
 
   // Special case: cluster-only transition with decisions: [] (all-protected cluster or reopen).

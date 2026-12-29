@@ -1,5 +1,5 @@
 import { errorJson } from "../errors.ts";
-import { drainR2PurgeQueue } from "../r2-purge.ts";
+import { drainR2PurgeQueue, sqlKeyUnreferencedInPhotos } from "../r2-purge.ts";
 import { MAX_PREVIEW_UPLOAD_BYTES, validateMediaKey } from "../schemas/ingest-schema.ts";
 import type { Env } from "../types.ts";
 
@@ -150,6 +150,61 @@ export async function handleBridgeMediaUpload(
     size: body.bytes.byteLength,
     contentType,
     etag: stored?.httpEtag ?? null,
+  });
+}
+
+/**
+ * Enqueues unreferenced uploaded R2 keys for immediate deletion when a Bridge organize/sync
+ * batch aborts after uploading previews, guaranteeing zero orphaned R2 objects without ever
+ * touching keys referenced by live photos.
+ */
+export async function handleBridgeMediaAbandon(request: Request, env: Env): Promise<Response> {
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return errorJson("BAD_REQUEST", "Invalid JSON payload", 400);
+  }
+  const rawKeys = (rawBody as { keys?: unknown })?.keys;
+  if (!Array.isArray(rawKeys) || rawKeys.length === 0 || rawKeys.length > 200) {
+    return errorJson("BAD_REQUEST", "keys must be a non-empty array of <= 200 media keys", 400);
+  }
+  const validKeys: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawKeys) {
+    if (typeof item !== "string") {
+      return errorJson("BAD_REQUEST", "Each key must be a string", 400);
+    }
+    const norm = validateMediaKey(item);
+    if (!norm) {
+      return errorJson("BAD_REQUEST", `Invalid media key: ${item}`, 400);
+    }
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      validKeys.push(norm);
+    }
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const mutationId = crypto.randomUUID();
+  await env.DB.prepare(
+    `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
+     SELECT j.value, ?, ?, NULL
+     FROM json_each(?) j
+     WHERE ${sqlKeyUnreferencedInPhotos("j.value")}
+     ON CONFLICT(object_key) DO UPDATE SET
+       mutation_id = excluded.mutation_id,
+       queued_at = excluded.queued_at,
+       purged_at = NULL`,
+  )
+    .bind(mutationId, now, JSON.stringify(validKeys))
+    .run();
+
+  const purge = await drainR2PurgeQueue(env.DB, env.MEDIA);
+  return Response.json({
+    queued: validKeys.length,
+    purged: purge.purgedCount,
+    remaining: purge.remainingCount,
   });
 }
 

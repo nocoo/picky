@@ -359,7 +359,7 @@ describe("M3 Bridge ingest, atomic transactions, FTS5, and per-day sync-policy",
     await db.prepare("UPDATE people SET display_name = ? WHERE id = 1").bind("糖糖").run();
     await db
       .prepare(
-        "UPDATE triage_decisions SET decision = 'keep', decided_by = 'user', decided_at = 2000000000 WHERE photo_id = 'P2/L0/001'",
+        "UPDATE triage_decisions SET decision = 'keep', decided_by = 'user', decided_at = 2000000000 WHERE photo_id IN ('P1/L0/001', 'P2/L0/001')",
       )
       .run();
     await db

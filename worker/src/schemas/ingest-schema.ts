@@ -145,10 +145,19 @@ const PhotoItemSchema = v.pipe(
     cloud_sync_tier: v.optional(v.picklist(["none", "thumb_only", "hd_preview"]), "none"),
     r2_thumb_key: nullablePrefixedMediaKey("thumbs/"),
     r2_preview_key: nullablePrefixedMediaKey("previews/"),
+    preserve_existing_thumb: v.optional(v.boolean(), false),
+    preserve_existing_preview: v.optional(v.boolean(), false),
+    preserve_existing_metadata: v.optional(v.boolean(), false),
     asset_status: v.optional(v.picklist(["active", "deleted", "missing"]), "active"),
     synced_at: v.number(),
   }),
   v.check((p) => {
+    if (p.preserve_existing_thumb && (p.asset_status !== "active" || p.r2_thumb_key !== null)) {
+      return false;
+    }
+    if (p.preserve_existing_preview && (p.asset_status !== "active" || p.r2_preview_key !== null)) {
+      return false;
+    }
     if (p.cloud_sync_tier === "none") {
       return p.r2_thumb_key === null && p.r2_preview_key === null;
     }
@@ -156,7 +165,7 @@ const PhotoItemSchema = v.pipe(
       return p.r2_thumb_key !== null && p.r2_preview_key === null;
     }
     return p.r2_preview_key !== null;
-  }, "Photo r2_thumb_key/r2_preview_key must strictly match cloud_sync_tier"),
+  }, "Photo media keys and preserve_existing_* flags must strictly match cloud_sync_tier and active asset_status"),
 );
 
 const VisionSignalItemSchema = v.object({
@@ -186,6 +195,7 @@ const AiAnalysisItemSchema = v.object({
   scene_tags_json: nullableBoundedStr(8192),
   caption_model: nullableBoundedStr(128),
   captioned_at: NullableNumber,
+  preserve_existing_caption: v.optional(v.boolean(), false),
 });
 
 const FaceItemSchema = v.object({

@@ -246,6 +246,81 @@ export async function verifyBridgeReconcileProof(
   return constantTimeEqual(signature, expected);
 }
 
+export interface BridgeOrganizePrepareStagedItem {
+  readonly photoId: string;
+  readonly thumbKey: string | null;
+  readonly previewKey: string | null;
+  readonly preserveThumb: boolean;
+  readonly preservePreview: boolean;
+}
+
+export interface BridgeOrganizePrepareSeedPhotoItem {
+  readonly localId: string;
+  readonly assetHash: string;
+  readonly dayKey: string;
+  readonly isFavorite: number;
+  readonly adjustmentsState: number;
+  readonly canDelete: number;
+  readonly syncedAt: number;
+}
+
+export interface BridgeOrganizePrepareProofClaims {
+  readonly prepareId: string;
+  readonly deviceId: string;
+  readonly libraryId: string;
+  readonly dayKey: string;
+  readonly exp: number;
+  readonly stagedMedia: readonly BridgeOrganizePrepareStagedItem[];
+  readonly seedPhotos: readonly BridgeOrganizePrepareSeedPhotoItem[];
+}
+
+export async function signBridgeOrganizePrepareProof(
+  claims: BridgeOrganizePrepareProofClaims,
+  bridgeSecret: string,
+): Promise<string> {
+  const sortedStaged = claims.stagedMedia
+    .map(
+      (m) =>
+        `${m.photoId}|${m.thumbKey ?? ""}|${m.previewKey ?? ""}|${m.preserveThumb ? 1 : 0}|${m.preservePreview ? 1 : 0}`,
+    )
+    .sort(compareUtf8Lex)
+    .join("\n");
+  const sortedSeed = claims.seedPhotos
+    .map(
+      (p) =>
+        `${p.localId}|${p.assetHash}|${p.dayKey}|${p.isFavorite}|${p.adjustmentsState}|${p.canDelete}|${p.syncedAt}`,
+    )
+    .sort(compareUtf8Lex)
+    .join("\n");
+  const [stagedHash, seedHash] = await Promise.all([
+    sha256Base64Url(sortedStaged),
+    sha256Base64Url(sortedSeed),
+  ]);
+  const canonical = `organize-prepare-v1|${claims.prepareId}|${claims.deviceId}|${claims.libraryId}|${claims.dayKey}|${claims.exp}|${stagedHash}|${seedHash}`;
+  return hmacSha256(canonical, bridgeSecret);
+}
+
+export async function verifyBridgeOrganizePrepareProof(
+  claims: BridgeOrganizePrepareProofClaims,
+  signature: string,
+  bridgeSecret: string,
+  nowSec: number = Math.floor(Date.now() / 1000),
+): Promise<boolean> {
+  if (
+    !claims.prepareId ||
+    !claims.deviceId ||
+    !claims.libraryId ||
+    !claims.dayKey ||
+    !Number.isSafeInteger(claims.exp) ||
+    claims.exp <= nowSec ||
+    !signature
+  ) {
+    return false;
+  }
+  const expected = await signBridgeOrganizePrepareProof(claims, bridgeSecret);
+  return constantTimeEqual(signature, expected);
+}
+
 export async function verifyBridgeSessionToken(
   token: string,
   bridgeSecret: string,

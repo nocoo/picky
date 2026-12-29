@@ -652,6 +652,81 @@ export async function handleListDays(request: Request, env: Env): Promise<Respon
   });
 }
 
+export async function handleGetDaysByKeys(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const rawKeys = url.searchParams.get("keys") ?? "";
+  const parsedKeys = Array.from(
+    new Set(
+      rawKeys
+        .split(",")
+        .map((k) => k.trim())
+        .filter((k) => k.length > 0),
+    ),
+  );
+  if (parsedKeys.length === 0) {
+    return Response.json({ days: {} });
+  }
+  if (parsedKeys.length > 60) {
+    return errorJson("BAD_REQUEST", "At most 60 day keys may be requested at once", 400);
+  }
+  for (const key of parsedKeys) {
+    if (!isValidCalendarDate(key)) {
+      return errorJson("BAD_REQUEST", `Invalid day key: ${key}`, 400);
+    }
+  }
+
+  const keysJson = JSON.stringify(parsedKeys);
+  const [peopleData, daysRes, countsRes] = await Promise.all([
+    loadAllPeople(env.DB),
+    env.DB.prepare(
+      `SELECT day_key, month_day, photo_count, pending_quiz_count, sync_policy, place_summary,
+              cities_json, story_title, story_body, key_activities_json, mood_tags_json,
+              highlight_ids_json, story_model, story_tier, story_generated_at, triage_status, reviewed_at
+       FROM days
+       WHERE day_key IN (SELECT value FROM json_each(?))`,
+    )
+      .bind(keysJson)
+      .all<DayDbRow>(),
+    env.DB.prepare(
+      `SELECT day_key, COUNT(*) AS cnt
+       FROM photos
+       WHERE day_key IN (SELECT value FROM json_each(?)) AND asset_status = 'active'
+       GROUP BY day_key`,
+    )
+      .bind(keysJson)
+      .all<{ day_key: string; cnt: number }>(),
+  ]);
+
+  const activeCountByDay = new Map<string, number>();
+  for (const row of countsRes.results) {
+    activeCountByDay.set(row.day_key, Number(row.cnt ?? 0));
+  }
+
+  const byKey: Record<string, ReturnType<typeof mapDaySummary>> = {};
+  for (const row of daysRes.results) {
+    byKey[row.day_key] = mapDaySummary(
+      row,
+      peopleData.byId,
+      "display",
+      [],
+      activeCountByDay.get(row.day_key),
+    );
+  }
+
+  return Response.json({ days: byKey });
+}
+
+export function sqlDayWatermarkVersionExpr(scope: "scenes" | "clusters", dayExpr: string): string {
+  return `COALESCE((
+    SELECT GROUP_CONCAT(
+      w.library_id || ':' || CAST(w.snapshot_at AS TEXT) || ':' || CAST(w.updated_at AS TEXT),
+      ';' ORDER BY w.library_id ASC
+    )
+    FROM ingest_day_watermarks w
+    WHERE w.day_key = ${dayExpr} AND w.scope = '${scope}'
+  ), '')`;
+}
+
 export async function handleGetDayDetail(env: Env, dayKey: string): Promise<Response> {
   if (!isValidCalendarDate(dayKey)) {
     return errorJson("BAD_REQUEST", "Invalid day key (expected YYYY-MM-DD)", 400);
@@ -678,18 +753,21 @@ export async function handleGetDayDetail(env: Env, dayKey: string): Promise<Resp
     facesRes,
     clustersRes,
     membersRes,
+    watermarksRes,
     prevRow,
     nextRow,
   ] = await Promise.all([
     loadAllPeople(env.DB),
     env.DB.prepare(
-      `SELECT ${PHOTO_SELECT_COLUMNS}
+      `SELECT ${PHOTO_SELECT_COLUMNS},
+              COALESCE(tv.version, 1) AS decision_version
        ${PHOTO_FROM_JOINS}
+       LEFT JOIN triage_decision_versions tv ON tv.photo_id = p.local_id
        WHERE p.day_key = ? AND p.asset_status != 'deleted'
        ORDER BY p.creation_ts ASC, p.local_id ASC`,
     )
       .bind(dayKey)
-      .all<PhotoJoinedRow>(),
+      .all<PhotoJoinedRow & { decision_version?: number }>(),
     env.DB.prepare(
       `SELECT id, day_key, seq_index, start_ts, end_ts, center_lat, center_lng,
               place_label, scene_title, story_snippet, decision_tip, cover_photo_id, photo_count
@@ -732,6 +810,13 @@ export async function handleGetDayDetail(env: Env, dayKey: string): Promise<Resp
     )
       .bind(dayKey)
       .all<BurstMemberRow>(),
+    env.DB.prepare(
+      `SELECT
+         ${sqlDayWatermarkVersionExpr("scenes", "?")} AS scenes_version,
+         ${sqlDayWatermarkVersionExpr("clusters", "?")} AS clusters_version`,
+    )
+      .bind(dayKey, dayKey)
+      .first<{ scenes_version: string; clusters_version: string }>(),
     env.DB.prepare("SELECT day_key FROM days WHERE day_key < ? ORDER BY day_key DESC LIMIT 1")
       .bind(dayKey)
       .first<{ day_key: string }>(),
@@ -759,9 +844,10 @@ export async function handleGetDayDetail(env: Env, dayKey: string): Promise<Resp
     facesByPhoto.set(f.photo_id, list);
   }
 
-  const photos = photosRes.results.map((row) =>
-    mapPhotoRow(row, peopleData.byId, "display", facesByPhoto.get(row.local_id) ?? []),
-  );
+  const photos = photosRes.results.map((row) => ({
+    ...mapPhotoRow(row, peopleData.byId, "display", facesByPhoto.get(row.local_id) ?? []),
+    decisionVersion: Number(row.decision_version ?? 1),
+  }));
   const photoById = new Map<string, AlbumPhotoDto>();
   for (const p of photos) {
     photoById.set(p.localId, p);
@@ -799,6 +885,9 @@ export async function handleGetDayDetail(env: Env, dayKey: string): Promise<Resp
       sceneTitle: renderOptionalText(sc.scene_title, peopleData.byId, "display"),
       storySnippet: renderOptionalText(sc.story_snippet, peopleData.byId, "display"),
       decisionTip: renderOptionalText(sc.decision_tip, peopleData.byId, "display"),
+      rawSceneTitle: sc.scene_title,
+      rawStorySnippet: sc.story_snippet,
+      rawDecisionTip: sc.decision_tip,
       coverPhotoId: validCoverPhotoId,
       photoCount: scenePhotos.length,
       photos: scenePhotos,
@@ -864,8 +953,31 @@ export async function handleGetDayDetail(env: Env, dayKey: string): Promise<Resp
     highlights.push(...photos.slice(0, 4));
   }
 
+  const scenesVersion = watermarksRes?.scenes_version ?? "";
+  const clustersVersion = watermarksRes?.clusters_version ?? "";
+
   return Response.json({
-    day: mapDaySummary(dayRow, peopleData.byId, "display", highlights, photos.length),
+    day: {
+      ...mapDaySummary(dayRow, peopleData.byId, "display", highlights, photos.length),
+      rawStoryTitle: dayRow.story_title,
+      rawStoryBody: dayRow.story_body,
+      rawKeyActivities: parseJsonStringArray(dayRow.key_activities_json),
+      rawMoodTags: parseJsonStringArray(dayRow.mood_tags_json),
+      highlightIds,
+      dayCas: {
+        existed: true,
+        syncPolicy: dayRow.sync_policy,
+        triageStatus: dayRow.triage_status,
+        storyGeneratedAt: dayRow.story_generated_at,
+        reviewedAt: dayRow.reviewed_at,
+        storyTitle: dayRow.story_title,
+        storyBody: dayRow.story_body,
+        scenesVersion,
+        clustersVersion,
+        sceneCount: scenesRes.results.length,
+        clusterCount: clustersRes.results.length,
+      },
+    },
     scenes,
     unassignedPhotos,
     photos,

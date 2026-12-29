@@ -9,7 +9,7 @@ import {
 } from "../crypto.ts";
 import { errorJson } from "../errors.ts";
 import { drainDirtyMemoryFts } from "../fts-index.ts";
-import { drainR2PurgeQueue } from "../r2-purge.ts";
+import { drainR2PurgeQueue, sqlKeyUnreferencedInPhotos } from "../r2-purge.ts";
 import type { AccessUser, Env } from "../types.ts";
 import {
   PHOTO_FROM_JOINS,
@@ -19,9 +19,10 @@ import {
   mapPhotoRow,
 } from "./album.ts";
 import {
-  SQL_CLUSTER_HAS_ACTIVE_MEMBER,
+  SQL_DAY_PENDING_ACTIVE_CLUSTERS,
   SQL_IS_NOT_PROTECTED,
   SQL_IS_PROTECTED,
+  buildDayStatusSql,
   isPhotoProtectedRow,
 } from "./curation.ts";
 
@@ -216,6 +217,7 @@ function buildAffectedDaysRecalcStmt(
 ): D1PreparedStatement {
   // P2-6: Derive affected days from in-transaction photo rows and recalculate photo_count,
   // pending_quiz_count, triage_status, and reviewed_at under the same completion CAS gate.
+  const { triageStatusExpr, reviewedAtExpr } = buildDayStatusSql();
   return db
     .prepare(
       `UPDATE days
@@ -223,32 +225,9 @@ function buildAffectedDaysRecalcStmt(
              SELECT COUNT(*) FROM photos p
              WHERE p.day_key = days.day_key AND p.asset_status != 'deleted'
            ),
-           pending_quiz_count = (
-             SELECT COUNT(*) FROM burst_clusters bc
-             WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending'
-               AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-           ),
-           triage_status = CASE
-             WHEN (
-               SELECT COUNT(*) FROM burst_clusters bc
-               WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending'
-                 AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-             ) = 0 THEN 'done'
-             WHEN (
-               SELECT COUNT(*) FROM burst_clusters bc
-               WHERE bc.day_key = days.day_key AND bc.cluster_status = 'resolved'
-                 AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-             ) > 0 THEN 'in_progress'
-             ELSE 'unstarted'
-           END,
-           reviewed_at = CASE
-             WHEN (
-               SELECT COUNT(*) FROM burst_clusters bc
-               WHERE bc.day_key = days.day_key AND bc.cluster_status = 'pending'
-                 AND ${SQL_CLUSTER_HAS_ACTIVE_MEMBER}
-             ) = 0 THEN COALESCE(reviewed_at, ?)
-             ELSE NULL
-           END
+           pending_quiz_count = ${SQL_DAY_PENDING_ACTIVE_CLUSTERS},
+           triage_status = ${triageStatusExpr},
+           reviewed_at = ${reviewedAtExpr}
        WHERE day_key IN (
          SELECT DISTINCT p.day_key FROM photos p
          WHERE p.local_id IN (SELECT value FROM json_each(?))
@@ -2173,9 +2152,11 @@ export async function handleCompleteDeleteJob(
 
   if (deletedIds.length > 0) {
     statements.push(
+      // P2-1: Capture candidate old R2 keys BEFORE clearing photos, then enqueue into
+      // r2_purge_queue AFTER UPDATE photos ONLY when zero live rows still reference each key.
       env.DB.prepare(
-        `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT p.r2_thumb_key, ?, ?, NULL
+        `INSERT OR IGNORE INTO ingest_triage_changed_scratch (mutation_id, photo_id)
+         SELECT ?, 'k:' || p.r2_thumb_key
          FROM photos p
          JOIN triage_decisions td ON td.photo_id = p.local_id
          WHERE p.local_id IN (SELECT value FROM json_each(?))
@@ -2184,15 +2165,11 @@ export async function handleCompleteDeleteJob(
            AND td.decision = 'stage_delete'
            AND EXISTS (
              SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
-           )
-         ON CONFLICT(object_key) DO UPDATE SET
-           mutation_id = excluded.mutation_id,
-           queued_at = excluded.queued_at,
-           purged_at = NULL`,
-      ).bind(purgeMutationId, now, deletedIdsJson, jobId, jobId, completionMutationId),
+           )`,
+      ).bind(purgeMutationId, deletedIdsJson, jobId, jobId, completionMutationId),
       env.DB.prepare(
-        `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT p.r2_preview_key, ?, ?, NULL
+        `INSERT OR IGNORE INTO ingest_triage_changed_scratch (mutation_id, photo_id)
+         SELECT ?, 'k:' || p.r2_preview_key
          FROM photos p
          JOIN triage_decisions td ON td.photo_id = p.local_id
          WHERE p.local_id IN (SELECT value FROM json_each(?))
@@ -2201,12 +2178,8 @@ export async function handleCompleteDeleteJob(
            AND td.decision = 'stage_delete'
            AND EXISTS (
              SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
-           )
-         ON CONFLICT(object_key) DO UPDATE SET
-           mutation_id = excluded.mutation_id,
-           queued_at = excluded.queued_at,
-           purged_at = NULL`,
-      ).bind(purgeMutationId, now, deletedIdsJson, jobId, jobId, completionMutationId),
+           )`,
+      ).bind(purgeMutationId, deletedIdsJson, jobId, jobId, completionMutationId),
       env.DB.prepare(
         `UPDATE photos
          SET asset_status = 'deleted',
@@ -2242,6 +2215,24 @@ export async function handleCompleteDeleteJob(
              SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
            )`,
       ).bind(deletedIdsJson, jobId, jobId, jobId, completionMutationId),
+      env.DB.prepare(
+        `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
+         SELECT SUBSTR(s.photo_id, 3), ?, ?, NULL
+         FROM ingest_triage_changed_scratch s
+         WHERE s.mutation_id = ?
+           AND s.photo_id LIKE 'k:%'
+           AND EXISTS (
+             SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
+           )
+           AND ${sqlKeyUnreferencedInPhotos("SUBSTR(s.photo_id, 3)")}
+         ON CONFLICT(object_key) DO UPDATE SET
+           mutation_id = excluded.mutation_id,
+           queued_at = excluded.queued_at,
+           purged_at = NULL`,
+      ).bind(purgeMutationId, now, purgeMutationId, jobId, completionMutationId),
+      env.DB.prepare("DELETE FROM ingest_triage_changed_scratch WHERE mutation_id = ?").bind(
+        purgeMutationId,
+      ),
       // P1-1 + P1-2: Anchor deleted_at to signed millisecond-precision post-PhotoKit executedAtSec
       // (and consumed_at / baseline floor) so same-second pre-delete snapshots can NEVER resurrect
       // freshly deleted photos, while post-delete restores succeed cleanly.
@@ -3210,9 +3201,11 @@ export async function handleReconcileDeleteJob(
 
   if (deletedIds.length > 0) {
     statements.push(
+      // P2-1: Capture candidate old R2 keys BEFORE clearing photos, then enqueue into
+      // r2_purge_queue AFTER UPDATE photos ONLY when zero live rows still reference each key.
       env.DB.prepare(
-        `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT p.r2_thumb_key, ?, ?, NULL
+        `INSERT OR IGNORE INTO ingest_triage_changed_scratch (mutation_id, photo_id)
+         SELECT ?, 'k:' || p.r2_thumb_key
          FROM photos p
          JOIN triage_decisions td ON td.photo_id = p.local_id
          WHERE p.local_id IN (SELECT value FROM json_each(?))
@@ -3220,15 +3213,11 @@ export async function handleReconcileDeleteJob(
            AND td.delete_job_id = ?
            AND EXISTS (
              SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
-           )
-         ON CONFLICT(object_key) DO UPDATE SET
-           mutation_id = excluded.mutation_id,
-           queued_at = excluded.queued_at,
-           purged_at = NULL`,
-      ).bind(purgeMutationId, now, deletedIdsJson, jobId, jobId, completionMutationId),
+           )`,
+      ).bind(purgeMutationId, deletedIdsJson, jobId, jobId, completionMutationId),
       env.DB.prepare(
-        `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
-         SELECT p.r2_preview_key, ?, ?, NULL
+        `INSERT OR IGNORE INTO ingest_triage_changed_scratch (mutation_id, photo_id)
+         SELECT ?, 'k:' || p.r2_preview_key
          FROM photos p
          JOIN triage_decisions td ON td.photo_id = p.local_id
          WHERE p.local_id IN (SELECT value FROM json_each(?))
@@ -3236,12 +3225,8 @@ export async function handleReconcileDeleteJob(
            AND td.delete_job_id = ?
            AND EXISTS (
              SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
-           )
-         ON CONFLICT(object_key) DO UPDATE SET
-           mutation_id = excluded.mutation_id,
-           queued_at = excluded.queued_at,
-           purged_at = NULL`,
-      ).bind(purgeMutationId, now, deletedIdsJson, jobId, jobId, completionMutationId),
+           )`,
+      ).bind(purgeMutationId, deletedIdsJson, jobId, jobId, completionMutationId),
       env.DB.prepare(
         `UPDATE photos
          SET asset_status = 'deleted',
@@ -3256,6 +3241,24 @@ export async function handleReconcileDeleteJob(
              SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
            )`,
       ).bind(deletedIdsJson, jobId, jobId, completionMutationId),
+      env.DB.prepare(
+        `INSERT INTO r2_purge_queue (object_key, mutation_id, queued_at, purged_at)
+         SELECT SUBSTR(s.photo_id, 3), ?, ?, NULL
+         FROM ingest_triage_changed_scratch s
+         WHERE s.mutation_id = ?
+           AND s.photo_id LIKE 'k:%'
+           AND EXISTS (
+             SELECT 1 FROM delete_job_leases WHERE job_id = ? AND completion_mutation_id = ?
+           )
+           AND ${sqlKeyUnreferencedInPhotos("SUBSTR(s.photo_id, 3)")}
+         ON CONFLICT(object_key) DO UPDATE SET
+           mutation_id = excluded.mutation_id,
+           queued_at = excluded.queued_at,
+           purged_at = NULL`,
+      ).bind(purgeMutationId, now, purgeMutationId, jobId, completionMutationId),
+      env.DB.prepare("DELETE FROM ingest_triage_changed_scratch WHERE mutation_id = ?").bind(
+        purgeMutationId,
+      ),
       env.DB.prepare(
         `INSERT INTO photo_safety_state (photo_id, explicit_protected, deleted_at, updated_at)
          SELECT
