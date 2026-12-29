@@ -268,6 +268,7 @@ struct DayOrganizerTests {
             magpie: magpie,
             cloudSync: cloud,
             vision: vision,
+            contextEnricher: DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider()),
             clock: { clockBox.now() }
         )
 
@@ -403,6 +404,7 @@ struct DayOrganizerTests {
             magpie: StubMagpieTransport(content: partialBadScenesMagpie),
             cloudSync: cloud,
             vision: StubVisionExtractor(),
+            contextEnricher: DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider()),
             clock: { now }
         )
         let partialAnalysis = try await organizerPartial.analyzeDay(dayKey: "2026-12-28", storyModel: nil, photoLibrary: lib)
@@ -438,6 +440,7 @@ struct DayOrganizerTests {
             magpie: StubMagpieTransport(shouldFail: true),
             cloudSync: cloud,
             vision: StubVisionExtractor(),
+            contextEnricher: DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider()),
             clock: { now }
         )
 
@@ -633,6 +636,7 @@ struct DayOrganizerTests {
             magpie: StubMagpieTransport(content: magpie30),
             cloudSync: cloudA,
             vision: StubVisionExtractor(),
+            contextEnricher: DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider()),
             prepareLedger: ledgerA,
             clock: { clockA.now() }
         )
@@ -658,6 +662,7 @@ struct DayOrganizerTests {
             magpie: StubMagpieTransport(content: magpieB),
             cloudSync: cloudA,
             vision: StubVisionExtractor(),
+            contextEnricher: DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider()),
             clock: { now }
         )
         let analysisB = try await orgB.analyzeDay(dayKey: "2026-12-29", storyModel: nil, photoLibrary: libB)

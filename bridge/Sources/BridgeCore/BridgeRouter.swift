@@ -331,6 +331,7 @@ public final class BridgeRouter: Sendable {
     private let photoLibrary: PhotoLibraryPort
     private let grantVerifier: DeleteGrantVerifier?
     private let dayOrganizer: DayOrganizerService?
+    private let dayContextEnricher: DayContextEnricher
     private let clockMs: @Sendable () -> Int64
     private let deleteLedger: DeleteExecutionLedger
 
@@ -348,6 +349,7 @@ public final class BridgeRouter: Sendable {
         photoLibrary: PhotoLibraryPort,
         grantVerifier: DeleteGrantVerifier? = nil,
         dayOrganizer: DayOrganizerService? = nil,
+        dayContextEnricher: DayContextEnricher = DayContextEnricher(),
         ledgerURL: URL? = nil,
         clockMs: (@Sendable () -> Int64)? = nil,
         clock: (@Sendable () -> Int64)? = nil
@@ -357,6 +359,7 @@ public final class BridgeRouter: Sendable {
         self.photoLibrary = photoLibrary
         self.grantVerifier = grantVerifier
         self.dayOrganizer = dayOrganizer
+        self.dayContextEnricher = dayContextEnricher
         if let clockMs {
             self.clockMs = clockMs
         } else if let clock {
@@ -486,6 +489,20 @@ public final class BridgeRouter: Sendable {
                 return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
             }
             return handleDaysCalendar(request, corsHeaders: corsHeaders)
+        }
+
+        if request.path.hasPrefix("/days/") && request.path.hasSuffix("/context") {
+            guard request.method == "GET" else {
+                var h = corsHeaders
+                h["Allow"] = "GET"
+                return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
+            }
+            guard verifyBearer(request) != nil else {
+                return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid bridge session token", status: 401, extraHeaders: corsHeaders)
+            }
+            let inner = String(request.path.dropFirst("/days/".count).dropLast("/context".count))
+            let dayKey = inner.removingPercentEncoding ?? inner
+            return await handleDayContext(dayKey: dayKey, corsHeaders: corsHeaders)
         }
 
         if request.path == "/organize/analyze" {
@@ -646,6 +663,7 @@ public final class BridgeRouter: Sendable {
         let isScreenshot: Bool
         let isLivePhoto: Bool
         let isUserAdjusted: Bool
+        let burstId: String?
         let canDelete: Bool
         let lat: Double?
         let lng: Double?
@@ -722,6 +740,7 @@ public final class BridgeRouter: Sendable {
                 isScreenshot: asset.isScreenshot,
                 isLivePhoto: asset.isLivePhoto,
                 isUserAdjusted: asset.isUserAdjusted,
+                burstId: asset.burstId,
                 canDelete: asset.canDelete,
                 lat: asset.lat,
                 lng: asset.lng,
@@ -788,6 +807,7 @@ public final class BridgeRouter: Sendable {
                 isScreenshot: asset.isScreenshot,
                 isLivePhoto: asset.isLivePhoto,
                 isUserAdjusted: asset.isUserAdjusted,
+                burstId: asset.burstId,
                 canDelete: asset.canDelete,
                 lat: asset.lat,
                 lng: asset.lng,
@@ -804,6 +824,33 @@ public final class BridgeRouter: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let body = (try? encoder.encode(payload)) ?? Data("{\"dayKey\":\"\",\"totalCount\":0,\"signExp\":0,\"items\":[]}".utf8)
+        var h = corsHeaders
+        h["Content-Type"] = "application/json; charset=utf-8"
+        h["Cache-Control"] = "no-store"
+        return HTTPResponseData(status: 200, headers: h, body: body)
+    }
+
+    private func handleDayContext(dayKey: String, corsHeaders: [String: String]) async -> HTTPResponseData {
+        guard LiveDayOrganizer.isValidDayKey(dayKey) else {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Invalid day key (expected YYYY-MM-DD)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+        let assets = photoLibrary.fetchAssets(forDay: dayKey)
+        let context = await dayContextEnricher.enrich(dayKey: dayKey, assets: assets)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let body = try? encoder.encode(context) else {
+            return HTTPResponseData.error(
+                code: "INTERNAL_ERROR",
+                message: "Failed to encode day context",
+                status: 500,
+                extraHeaders: corsHeaders
+            )
+        }
         var h = corsHeaders
         h["Content-Type"] = "application/json; charset=utf-8"
         h["Cache-Control"] = "no-store"

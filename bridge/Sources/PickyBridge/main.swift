@@ -179,12 +179,16 @@ enum PickyBridgeMain {
             let prepareLedger: StagedPrepareLedger? = isTestMode
                 ? nil
                 : try StagedPrepareLedger(fileURL: prepareLedgerURL)
+            let dayContextEnricher = isTestMode
+                ? DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider())
+                : DayContextEnricher()
             let liveOrganizer: LiveDayOrganizer? = isTestMode
                 ? nil
                 : LiveDayOrganizer(
                     decision2: LiveDecision2Transport(),
                     magpie: LiveMagpieChatTransport(baseUrl: magpieBase),
                     cloudSync: regConfig.map { LiveCloudIngestTransport(config: $0) },
+                    contextEnricher: dayContextEnricher,
                     prepareLedger: prepareLedger
                 )
             let dayOrganizer: DayOrganizerService? = liveOrganizer
@@ -194,6 +198,7 @@ enum PickyBridgeMain {
                 photoLibrary: adapter,
                 grantVerifier: regConfig.map { CloudDeleteGrantVerifier(config: $0) },
                 dayOrganizer: dayOrganizer,
+                dayContextEnricher: dayContextEnricher,
                 ledgerURL: ledgerURL
             )
             guard router.hasExclusiveLedgerLock else {

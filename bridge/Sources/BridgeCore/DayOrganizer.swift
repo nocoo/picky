@@ -548,6 +548,7 @@ public struct DayOrganizeAnalysis: Codable, Sendable, Equatable {
     public let clusters: [DayOrganizeClusterDraft]
     public let scenes: [DayOrganizeSceneDraft]
     public let story: DayOrganizeStoryDraft
+    public let dayContext: DayContextInfo?
 
     public init(
         dayKey: String,
@@ -563,7 +564,8 @@ public struct DayOrganizeAnalysis: Codable, Sendable, Equatable {
         verdicts: [DayOrganizePhotoVerdict],
         clusters: [DayOrganizeClusterDraft],
         scenes: [DayOrganizeSceneDraft],
-        story: DayOrganizeStoryDraft
+        story: DayOrganizeStoryDraft,
+        dayContext: DayContextInfo? = nil
     ) {
         self.dayKey = dayKey
         self.libraryId = libraryId
@@ -579,6 +581,7 @@ public struct DayOrganizeAnalysis: Codable, Sendable, Equatable {
         self.clusters = clusters
         self.scenes = scenes
         self.story = story
+        self.dayContext = dayContext
     }
 }
 
@@ -1192,6 +1195,7 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
     private let magpie: MagpieChatTransport
     private let cloudSync: CloudIngestTransport?
     private let vision: VisionSignalExtractor
+    private let contextEnricher: DayContextEnricher
     private let analyzeGate = AnalyzeConcurrencyGate(limit: 1)
     private let prepareLedger: StagedPrepareLedger
     private let clock: @Sendable () -> Int64
@@ -1203,6 +1207,7 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         magpie: MagpieChatTransport = LiveMagpieChatTransport(),
         cloudSync: CloudIngestTransport? = nil,
         vision: VisionSignalExtractor = LiveVisionSignalExtractor(),
+        contextEnricher: DayContextEnricher = DayContextEnricher(),
         prepareLedger: StagedPrepareLedger? = nil,
         clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970) }
     ) {
@@ -1210,6 +1215,7 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         self.magpie = magpie
         self.cloudSync = cloudSync
         self.vision = vision
+        self.contextEnricher = contextEnricher
         self.prepareLedger = prepareLedger ?? (try! StagedPrepareLedger(fileURL: nil))
         self.clock = clock
     }
@@ -1290,6 +1296,13 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         guard !assets.isEmpty else {
             throw DayOrganizeError.noPhotosForDay
         }
+
+        // Kick off GPS reverse geocoding, solar/lunar context, and historical weather concurrently with Stage 1.
+        // Use an unstructured child handle cancelled in defer so early errors/cancellation never block release of analyzeGate!
+        let contextTask = Task { [contextEnricher] in
+            await contextEnricher.enrich(dayKey: dayKey, assets: assets)
+        }
+        defer { contextTask.cancel() }
 
         var warnings: [String] = []
 
@@ -1414,14 +1427,22 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
 
         try Task.checkCancellation()
 
-        // 5. Story & scene generation via local Magpie (using the <=24 retained sampled 512px frames)
+        let dayContext = await withTaskCancellationHandler {
+            await contextTask.value
+        } onCancel: {
+            contextTask.cancel()
+        }
+        try Task.checkCancellation()
+
+        // 5. Story & scene generation via local Magpie (using the <=24 retained sampled 512px frames + verified day context)
         let (storyDraft, sceneDrafts, scenesComplete, storyWarning) = await generateStoryAndScenes(
             dayKey: dayKey,
             libTag: libTag,
             storyModel: storyModel,
             assets: assets,
             verdicts: verdicts,
-            jpeg512ByIdx: storyJpeg512ByIdx
+            jpeg512ByIdx: storyJpeg512ByIdx,
+            dayContext: dayContext
         )
         if let storyWarning {
             warnings.append(storyWarning)
@@ -1446,7 +1467,8 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
             verdicts: verdicts,
             clusters: clusterDrafts,
             scenes: sceneDrafts,
-            story: storyDraft
+            story: storyDraft,
+            dayContext: dayContext
         )
     }
 
@@ -2785,7 +2807,8 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         storyModel: String,
         assets: [PhotoAssetRecord],
         verdicts: [DayOrganizePhotoVerdict],
-        jpeg512ByIdx: [Int: Data]
+        jpeg512ByIdx: [Int: Data],
+        dayContext: DayContextInfo
     ) async -> (DayOrganizeStoryDraft, [DayOrganizeSceneDraft], Bool, String?) {
         let candidateIndices = (0..<assets.count).filter { jpeg512ByIdx[$0] != nil }
         let preferredIndices = candidateIndices.filter { verdicts[$0].recommendedAction != "delete" }
@@ -2793,30 +2816,34 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         let sampledIndices = Self.evenlySample(pool, maxCount: 24)
 
         let sysPrompt = """
-        你是 macOS 相册回忆整理助手。用户将给你同一天按时间排序的代表照片缩略图及初步质检信号。
-        请完成以下任务，严格忠于画面事实，绝不编造画面之外的人物关系或地名：
+        你是 macOS 相册回忆整理助手。用户将给你同一天按时间排序的代表照片缩略图、初步质检信号，以及经过核验的当天背景事实（GPS 逆地理地点、天气、日出日落、农历/节气/节日）。
+        请完成以下任务，严格忠于画面与已提供的背景事实，绝不编造未提供的人物关系或地名：
         1) 写一个简短自然的中文当日标题 day_title（6-18字）；
-        2) 用平实温暖的中文写一段 2-4 句的当日故事 day_story；
-        3) 概括活动关键词 key_activities（2-4个词）与氛围标签 mood_tags（1-3个词），以及简短地点概括 place_summary（如画面可明确判断则填，否则填 null）；
+        2) 用平实温暖的中文写一段 2-4 句的当日故事 day_story，可自然融入已提供的地点、天气、节气或节日背景；
+        3) 概括活动关键词 key_activities（2-4个词）与氛围标签 mood_tags（1-3个词），以及简短地点概括 place_summary（优先使用已提供的 GPS 解析地点，无 GPS 且画面无法明确判断时填 null）；
         4) 挑出最值得作为当日精选的 1-6 张照片编号 highlight_indices（如 ["P0","P4"]）；
         5) 按时间与场景把这一天分成 1-5 个自然章节 scenes，每章给出 title、time_range（HH:MM-HH:MM）、photo_indices（覆盖当日照片编号）、summary（1-2句）和 decision_tip（1句整理提示）。
         严格输出合法 JSON 对象（不要 markdown 代码块，不要多余解释），格式：
         {"day_title":"...","day_story":"...","place_summary":null,"key_activities":["..."],"mood_tags":["..."],"highlight_indices":["P0"],"scenes":[{"title":"...","time_range":"10:00-11:30","photo_indices":["P0"],"summary":"...","decision_tip":"..."}]}
         """
 
+        let contextBrief = dayContext.promptSummary()
         var userParts: [[String: Any]] = [[
             "type": "text",
-            "text": "以下是 \(dayKey) 共 \(assets.count) 张照片中的 \(sampledIndices.count) 张按时间升序代表帧（其余帧已做质检汇总）：",
+            "text": "已核验的当天背景：\n\(contextBrief)\n\n以下是 \(dayKey) 共 \(assets.count) 张照片中的 \(sampledIndices.count) 张按时间升序代表帧（其余帧已做质检汇总）：",
         ]]
         for idx in sampledIndices {
             guard let jpeg = jpeg512ByIdx[idx] else { continue }
             let asset = assets[idx]
             let v = verdicts[idx]
-            let timeStr = Self.formatTimeHMS(asset.creationTs)
+            let tzOffset = dayContext.photoTimeZones[asset.localId] ?? asset.captureTzOffset
+            let timeStr = DayContextMath.formatTimeHMS(unixTs: asset.creationTs, tzOffsetSec: tzOffset)
             var hint = "cat=\(v.effectiveCategory), rec=\(v.recommendedAction)"
             if let cid = v.clusterId { hint += ", burst=\(cid)" }
             if v.blurProb >= 0.5 { hint += String(format: ", blur=%.0f%%", v.blurProb * 100) }
-            if let lat = asset.lat, let lng = asset.lng {
+            if let resolvedPlace = dayContext.photoPlaces[asset.localId] {
+                hint += ", place=\(resolvedPlace)"
+            } else if let lat = asset.lat, let lng = asset.lng {
                 hint += String(format: ", gps=%.3f,%.3f", lat, lng)
             }
             userParts.append(["type": "text", "text": "\n[P\(idx) | \(timeStr) | \(hint)]"])
@@ -2880,13 +2907,16 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
                 rawScenes: rawScenes,
                 assets: assets,
                 verdicts: verdicts,
-                expectedSampledIds: expectedSampledIds
+                expectedSampledIds: expectedSampledIds,
+                photoPlaces: dayContext.photoPlaces,
+                photoTimeZones: dayContext.photoTimeZones
             )
 
+            let resolvedPlaceSummary = (place?.isEmpty == false ? place : nil) ?? dayContext.placeSummary
             let story = DayOrganizeStoryDraft(
                 title: (title?.isEmpty == false ? title! : "\(dayKey) 的生活记录"),
                 body: (body?.isEmpty == false ? body! : Self.fallbackStoryBody(dayKey: dayKey, count: assets.count)),
-                placeSummary: (place?.isEmpty == false ? place : nil),
+                placeSummary: resolvedPlaceSummary,
                 keyActivities: Array(activities.prefix(6)),
                 moodTags: Array(moods.prefix(4)),
                 highlightIds: highlightIds.isEmpty ? Array(fallbackHighlights) : highlightIds,
@@ -2899,14 +2929,20 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
             let fallbackStory = DayOrganizeStoryDraft(
                 title: "\(dayKey) 的照片记录",
                 body: Self.fallbackStoryBody(dayKey: dayKey, count: assets.count),
-                placeSummary: nil,
+                placeSummary: dayContext.placeSummary,
                 keyActivities: [],
                 moodTags: [],
                 highlightIds: Array(fallbackHighlights),
                 model: storyModel,
                 tier: "standard"
             )
-            let fallbackScenes = buildDefaultSingleScene(dayKey: dayKey, libTag: libTag, assets: assets)
+            let fallbackScenes = buildDefaultSingleScene(
+                dayKey: dayKey,
+                libTag: libTag,
+                assets: assets,
+                photoPlaces: dayContext.photoPlaces,
+                photoTimeZones: dayContext.photoTimeZones
+            )
             return (fallbackStory, fallbackScenes, false, "本机故事模型暂时不可用（\(error.localizedDescription)），已保留 Decision 2 精准筛选结果并提供可编辑默认文案。")
         }
     }
@@ -2917,7 +2953,9 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         rawScenes: [[String: Any]],
         assets: [PhotoAssetRecord],
         verdicts: [DayOrganizePhotoVerdict],
-        expectedSampledIds: Set<String>
+        expectedSampledIds: Set<String>,
+        photoPlaces: [String: String],
+        photoTimeZones: [String: Int]
     ) -> ([DayOrganizeSceneDraft], Bool) {
         struct MutableScene {
             let id: String
@@ -2971,7 +3009,7 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         }
 
         if working.isEmpty {
-            return (buildDefaultSingleScene(dayKey: dayKey, libTag: libTag, assets: assets), false)
+            return (buildDefaultSingleScene(dayKey: dayKey, libTag: libTag, assets: assets, photoPlaces: photoPlaces, photoTimeZones: photoTimeZones), false)
         }
 
         // P2-4: On days with >24 photos (where Magpie only sees <=24 representative frames),
@@ -3022,13 +3060,18 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
             let keptCover = sortedIds.first { id in
                 verdictById[id]?.recommendedAction != "delete"
             } ?? sortedIds.first
-            let timeRange = "\(Self.formatTimeHM(startTs))-\(Self.formatTimeHM(endTs))"
+            let startAsset = memberAssets.first
+            let endAsset = memberAssets.last
+            let startTz = startAsset.flatMap { photoTimeZones[$0.localId] ?? $0.captureTzOffset } ?? TimeZone.autoupdatingCurrent.secondsFromGMT()
+            let endTz = endAsset.flatMap { photoTimeZones[$0.localId] ?? $0.captureTzOffset } ?? startTz
+            let timeRange = "\(DayContextMath.formatTimeHM(unixTs: startTs, tzOffsetSec: startTz))-\(DayContextMath.formatTimeHM(unixTs: endTs, tzOffsetSec: endTz))"
+            let dominantPlace = Self.dominantPlaceLabel(for: sortedIds, photoPlaces: photoPlaces)
             return DayOrganizeSceneDraft(
                 id: sc.id,
                 seqIndex: sc.seqIndex,
                 title: sc.title,
                 timeRange: timeRange,
-                placeLabel: nil,
+                placeLabel: dominantPlace,
                 photoIds: sortedIds,
                 summary: sc.summary,
                 decisionTip: sc.decisionTip,
@@ -3045,16 +3088,25 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
         return (scenes, !hadInvalidOrDropped && coversAllSampled && fullDayCovered)
     }
 
-    private func buildDefaultSingleScene(dayKey: String, libTag: String, assets: [PhotoAssetRecord]) -> [DayOrganizeSceneDraft] {
+    private func buildDefaultSingleScene(
+        dayKey: String,
+        libTag: String,
+        assets: [PhotoAssetRecord],
+        photoPlaces: [String: String] = [:],
+        photoTimeZones: [String: Int] = [:]
+    ) -> [DayOrganizeSceneDraft] {
         guard let first = assets.first, let last = assets.last else { return [] }
+        let ids = assets.map(\.localId)
+        let startTz = photoTimeZones[first.localId] ?? first.captureTzOffset
+        let endTz = photoTimeZones[last.localId] ?? last.captureTzOffset
         return [
             DayOrganizeSceneDraft(
                 id: "\(dayKey)-\(libTag)-s1",
                 seqIndex: 0,
                 title: "当日影像记录",
-                timeRange: "\(Self.formatTimeHM(first.creationTs))-\(Self.formatTimeHM(last.creationTs))",
-                placeLabel: nil,
-                photoIds: assets.map(\.localId),
+                timeRange: "\(DayContextMath.formatTimeHM(unixTs: first.creationTs, tzOffsetSec: startTz))-\(DayContextMath.formatTimeHM(unixTs: last.creationTs, tzOffsetSec: endTz))",
+                placeLabel: Self.dominantPlaceLabel(for: ids, photoPlaces: photoPlaces),
+                photoIds: ids,
                 summary: "共记录 \(assets.count) 张照片。",
                 decisionTip: nil,
                 startTs: first.creationTs,
@@ -3064,6 +3116,20 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
                 coverPhotoId: first.localId
             )
         ]
+    }
+
+    private static func dominantPlaceLabel(for photoIds: [String], photoPlaces: [String: String]) -> String? {
+        var counts: [String: Int] = [:]
+        var firstOrder: [String: Int] = [:]
+        for (idx, id) in photoIds.enumerated() {
+            guard let place = photoPlaces[id], !place.isEmpty else { continue }
+            counts[place, default: 0] += 1
+            if firstOrder[place] == nil { firstOrder[place] = idx }
+        }
+        return counts.max { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value < rhs.value }
+            return (firstOrder[lhs.key] ?? 0) > (firstOrder[rhs.key] ?? 0)
+        }?.key
     }
 
     private static func resolvePhotoTokens(_ tokens: [String], assets: [PhotoAssetRecord]) -> [String] {
