@@ -14,6 +14,7 @@ import type { BridgeImageSize } from "../models/media-router.ts";
 import type {
   BridgeDayAssetsResponse,
   BridgeDayCalendarResponse,
+  DayContextInfo,
   DayOrganizeAnalysis,
   DayOrganizeBridgeCommitPayload,
   DayOrganizeBridgeCommitResult,
@@ -93,6 +94,7 @@ export interface BridgeSessionState {
     dayKey: string,
     signal?: AbortSignal,
   ) => Promise<BridgeDayAssetsResponse>;
+  readonly fetchBridgeDayContext: (dayKey: string, signal?: AbortSignal) => Promise<DayContextInfo>;
   readonly fetchBridgeDayCalendar: (
     offset?: number,
     limit?: number,
@@ -924,6 +926,20 @@ export function BridgeSessionProvider({
     [callAuthenticatedBridge, primeSignedBridgePaths],
   );
 
+  const fetchBridgeDayContext = useCallback(
+    async (dayKey: string, signal?: AbortSignal): Promise<DayContextInfo> => {
+      return callAuthenticatedBridge<DayContextInfo>(
+        `/days/${encodeURIComponent(dayKey)}/context`,
+        {
+          method: "GET",
+          signal,
+          errorLabel: "本机单日背景信息接口",
+        },
+      );
+    },
+    [callAuthenticatedBridge],
+  );
+
   const fetchBridgeDayCalendar = useCallback(
     async (
       offset = 0,
@@ -1069,6 +1085,7 @@ export function BridgeSessionProvider({
       primeSignedBridgePaths,
       fetchBridgeFeed,
       fetchBridgeDayAssets,
+      fetchBridgeDayContext,
       fetchBridgeDayCalendar,
       fetchBridgeCalendarScope,
       analyzeBridgeDay,
@@ -1095,6 +1112,7 @@ export function BridgeSessionProvider({
       primeSignedBridgePaths,
       fetchBridgeFeed,
       fetchBridgeDayAssets,
+      fetchBridgeDayContext,
       fetchBridgeDayCalendar,
       fetchBridgeCalendarScope,
       analyzeBridgeDay,

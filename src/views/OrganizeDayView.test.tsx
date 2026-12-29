@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
+import { buildOrganizeTimelineBlocks, resolveOrganizeBurstClusters } from "../models/organize.ts";
 import { BridgeSessionProvider } from "../viewmodels/BridgeSessionContext.tsx";
 import {
   JOB_RECOVERY_KEY_PREFIX,
@@ -478,7 +479,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("建议清理（1）");
+    await findByText("待清理 1");
     expect(analyzeCalls).toBe(1);
     const titleInput = (await findByLabelText("标题")) as HTMLInputElement;
     expect(titleInput.value).toBe("冬日暖阳下的公园散步");
@@ -488,7 +489,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
 
     // One-click rescue AI-deleted P2 back to keep
     fireEvent.click(getByLabelText("点击勾回保留 IMG_BLUR.HEIC"));
-    await findByText("已勾回保留");
+    await findByText("已勾回");
 
     fireEvent.change(titleInput, { target: { value: "修改后的冬日公园故事" } });
     fireEvent.click(await findByText("保存并同步"));
@@ -555,7 +556,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("建议清理（1）");
+    await findByText("待清理 1");
     fireEvent.click(await findByText("一键同步"));
     const delBtn = await findByText("立即删除（1）");
 
@@ -1157,7 +1158,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await findByText("建议清理（1）");
+    await findByText("待清理 1");
     const tagInput = (await findByLabelText("添加活动标签")) as unknown as HTMLInputElement;
     const addBtn = await findByLabelText("添加标签");
     for (let i = 1; i <= 20; i += 1) {
@@ -1249,7 +1250,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
         </MemoryRouter>,
       );
 
-      await view2.findByText("建议清理（1）");
+      await view2.findByText("待清理 1");
       fireEvent.click(await view2.findByText("一键同步"));
       const batchBtn = await view2.findByText("立即删除（本批 500/501）");
       fireEvent.click(batchBtn);
@@ -1484,7 +1485,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
-    await view.findByText("建议清理（1）");
+    await view.findByText("待清理 1");
     fireEvent.click(await view.findByText("一键同步"));
     await view.findByText("2026-12-28 已同步");
 
@@ -2846,5 +2847,943 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     const inProgressMatches = await findAllByText(/进行中/);
     expect(inProgressMatches.length).toBeGreaterThanOrEqual(2);
     expect(nowSec).toBeGreaterThan(0);
+  });
+
+  test("toggles keep/delete strictly in place without reordering DOM nodes, frames burst clusters with quick actions, and renders GPS/weather/solar/lunar context", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const baseFetch = makeOrganizeFetch({
+      analyzeResponse: () =>
+        Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalPhotos: 3,
+          analyzedAt: nowSec,
+          triageModel: "gemini-decision-2",
+          storyModel: "auto/gpt-6.1-terra",
+          durationMs: 1800,
+          scenesComplete: true,
+          clustersComplete: true,
+          warnings: [],
+          verdicts: [
+            {
+              localId: "P1/L0/001",
+              analyzed: true,
+              recommendedAction: "keep",
+              bucket: "burst",
+              effectiveCategory: "people",
+              reason: "连拍组最佳（置信度 95%）",
+              clusterId: "2026-12-28-c1",
+              clusterRole: "burst_best",
+              blurProb: 0.05,
+              pflawProb: 0.02,
+              qualScore: 3.7,
+              categoryProbs: { people: 0.95 },
+            },
+            {
+              localId: "P2/L0/001",
+              analyzed: true,
+              recommendedAction: "delete",
+              bucket: "burst",
+              effectiveCategory: "people",
+              reason: "连拍冗余帧（模糊）",
+              clusterId: "2026-12-28-c1",
+              clusterRole: "burst_dup_high",
+              blurProb: 0.85,
+              pflawProb: 0.3,
+              qualScore: 1.1,
+              categoryProbs: { people: 0.9 },
+            },
+            {
+              localId: "P3/L0/001",
+              analyzed: true,
+              recommendedAction: "protected",
+              bucket: "keep",
+              effectiveCategory: "scenery_life",
+              reason: "已收藏照片，受保护",
+              clusterId: null,
+              clusterRole: null,
+              blurProb: 0.05,
+              pflawProb: null,
+              qualScore: 3.5,
+              categoryProbs: { scenery_life: 0.92 },
+            },
+          ],
+          clusters: [
+            {
+              id: "2026-12-28-c1",
+              kind: "manual_burst",
+              startTs: nowSec - 300,
+              spanSec: 2,
+              photoIds: ["P1/L0/001", "P2/L0/001"],
+              winnerPhotoId: "P1/L0/001",
+              winnerConfidence: 0.95,
+              distinctMulti: 0.15,
+              recommendedKeepCount: 1,
+              stage2Model: "gemini-decision-2",
+            },
+          ],
+          scenes: [
+            {
+              id: "2026-12-28-s1",
+              seqIndex: 0,
+              title: "冬日公园散步",
+              timeRange: "11:55-12:00",
+              placeLabel: "朝阳公园",
+              photoIds: ["P1/L0/001", "P2/L0/001", "P3/L0/001"],
+              summary: "阳光很好的公园散步时光。",
+              decisionTip: "保留最佳连拍帧。",
+              startTs: nowSec - 300,
+              endTs: nowSec - 200,
+              centerLat: 39.9,
+              centerLng: 116.4,
+              coverPhotoId: "P1/L0/001",
+            },
+          ],
+          story: {
+            title: "冬日暖阳下的公园散步",
+            body: "中午去朝阳公园走了一圈，阳光正好。",
+            placeSummary: null,
+            keyActivities: ["公园散步"],
+            moodTags: ["明媚"],
+            highlightIds: ["P1/L0/001", "P3/L0/001"],
+            model: "auto/gpt-6.1-terra",
+            tier: "standard",
+          },
+          dayContext: {
+            dayKey: "2026-12-28",
+            timezoneOffsetSec: 28800,
+            gpsPhotoCount: 3,
+            primaryLat: 39.9,
+            primaryLng: 116.4,
+            placeSummary: "北京市 · 朝阳区 · 朝阳公园",
+            places: [
+              {
+                id: "stop-1",
+                label: "朝阳区 · 朝阳公园",
+                locality: "北京市",
+                subLocality: "朝阳区",
+                areaOfInterest: "朝阳公园",
+                lat: 39.9,
+                lng: 116.4,
+                firstTs: nowSec - 300,
+                lastTs: nowSec - 200,
+                photoIds: ["P1/L0/001", "P2/L0/001", "P3/L0/001"],
+              },
+            ],
+            photoPlaces: {
+              "P1/L0/001": "朝阳公园",
+              "P2/L0/001": "朝阳公园",
+              "P3/L0/001": "朝阳公园",
+            },
+            calendar: {
+              weekday: "周一",
+              lunarDate: "腊月初十",
+              lunarMonth: 12,
+              lunarDay: 10,
+              isLeapMonth: false,
+              solarTerm: "冬至",
+              festivals: ["圣诞节"],
+            },
+            solar: {
+              sunrise: "07:35",
+              sunset: "16:54",
+              daylightMinutes: 559,
+              source: "open-meteo",
+            },
+            weather: {
+              weatherCode: 0,
+              condition: "晴",
+              iconKey: "sun",
+              tempMinC: -6,
+              tempMaxC: 3,
+              precipitationMm: 0,
+            },
+          },
+        }),
+    });
+
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/days/2026-12-28/context")) {
+        return Response.json({
+          dayKey: "2026-12-28",
+          timezoneOffsetSec: 28800,
+          gpsPhotoCount: 3,
+          primaryLat: 39.9,
+          primaryLng: 116.4,
+          placeSummary: "北京市 · 朝阳区 · 朝阳公园",
+          places: [
+            {
+              id: "stop-1",
+              label: "朝阳区 · 朝阳公园",
+              locality: "北京市",
+              subLocality: "朝阳区",
+              areaOfInterest: "朝阳公园",
+              lat: 39.9,
+              lng: 116.4,
+              firstTs: nowSec - 300,
+              lastTs: nowSec - 200,
+              photoIds: ["P1/L0/001", "P2/L0/001", "P3/L0/001"],
+            },
+          ],
+          photoPlaces: {
+            "P1/L0/001": "朝阳公园",
+            "P2/L0/001": "朝阳公园",
+            "P3/L0/001": "朝阳公园",
+          },
+          calendar: {
+            weekday: "周一",
+            lunarDate: "腊月初十",
+            lunarMonth: 12,
+            lunarDay: 10,
+            isLeapMonth: false,
+            solarTerm: "冬至",
+            festivals: ["圣诞节"],
+          },
+          solar: {
+            sunrise: "07:35",
+            sunset: "16:54",
+            daylightMinutes: 559,
+            source: "open-meteo",
+          },
+          weather: {
+            weatherCode: 0,
+            condition: "晴",
+            iconKey: "sun",
+            tempMinC: -6,
+            tempMaxC: 3,
+            precipitationMm: 0,
+          },
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    const { container, findByLabelText, findByText, getByLabelText, getByText } = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    // 1. Day Context Strip renders GPS places, weather, sunrise/sunset, lunar/solar term/festival
+    const contextStrip = await findByLabelText("当日背景信息");
+    await waitFor(() => {
+      expect(contextStrip.textContent).toContain("农历腊月初十");
+      expect(contextStrip.textContent).toContain("冬至");
+      expect(contextStrip.textContent).toContain("圣诞节");
+      expect(contextStrip.textContent).toContain("晴");
+      expect(contextStrip.textContent).toContain("07:35");
+      expect(contextStrip.textContent).toContain("16:54");
+      expect(contextStrip.textContent).toContain("朝阳区 · 朝阳公园");
+    });
+
+    // Place input auto-populated from GPS reverse geocoding when story.placeSummary is null
+    const placeInput = (await findByLabelText("地点")) as unknown as HTMLInputElement;
+    await waitFor(() => {
+      expect(placeInput.value).toBe("北京市 · 朝阳区 · 朝阳公园");
+    });
+
+    // 2. Burst cluster section frames P1 & P2 together with winner badge and quick actions
+    const burstSection = await findByLabelText("连拍组 #1");
+    expect(burstSection.textContent).toContain("推荐");
+    expect(burstSection.textContent).toContain("1/2");
+    expect(burstSection.textContent).toContain("2/2");
+    expect(burstSection.textContent).toContain("留 1 / 删 1");
+
+    // 3. Verify strictly IN-PLACE toggle: DOM order AND exact tile element never jump or remount!
+    const getOrderedPhotoIds = () =>
+      Array.from(container.querySelectorAll("[data-photo-id]")).map((el) =>
+        el.getAttribute("data-photo-id"),
+      );
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "P2/L0/001", "P3/L0/001"]);
+    const p2NodeBefore = container.querySelector('[data-photo-id="P2/L0/001"]');
+    expect(p2NodeBefore?.getAttribute("data-decision")).toBe("stage_delete");
+
+    fireEvent.click(getByLabelText("点击勾回保留 IMG_BLUR.HEIC"));
+
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "P2/L0/001", "P3/L0/001"]);
+    const p2NodeAfter = container.querySelector('[data-photo-id="P2/L0/001"]');
+    expect(p2NodeAfter).toBe(p2NodeBefore);
+    expect(p2NodeAfter?.getAttribute("data-decision")).toBe("keep");
+    expect(burstSection.textContent).toContain("留 2 / 删 0");
+
+    // 4. Quick actions on burst cluster work cleanly in place
+    fireEvent.click(getByText("全删"));
+    expect(
+      container.querySelector('[data-photo-id="P1/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+    expect(
+      container.querySelector('[data-photo-id="P2/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+    expect(burstSection.textContent).toContain("留 0 / 删 2");
+
+    fireEvent.click(getByText("仅留推荐"));
+    expect(
+      container.querySelector('[data-photo-id="P1/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("keep");
+    expect(
+      container.querySelector('[data-photo-id="P2/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "P2/L0/001", "P3/L0/001"]);
+
+    // 5. Burst filter chip shows only burst cluster photos
+    const burstFilterBtn = await findByText(/连拍组 1/);
+    fireEvent.click(burstFilterBtn);
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "P2/L0/001"]);
+  });
+
+  test("preserves strict in-place DOM node identity & order inside delete/keep filters (P1-2) and protects mixed protected burst members under quick actions (P2-2)", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = nowSec + 300;
+    const baseFetch = makeOrganizeFetch({
+      analyzeResponse: () =>
+        Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalPhotos: 4,
+          analyzedAt: nowSec,
+          triageModel: "gemini-decision-2",
+          storyModel: "auto/gpt-6.1-terra",
+          durationMs: 1200,
+          scenesComplete: true,
+          clustersComplete: true,
+          warnings: [],
+          verdicts: [
+            {
+              localId: "P1/L0/001",
+              analyzed: true,
+              recommendedAction: "keep",
+              bucket: "burst",
+              effectiveCategory: "people",
+              reason: "连拍最佳",
+              clusterId: "c1",
+              clusterRole: "burst_best",
+              blurProb: 0.05,
+              pflawProb: null,
+              qualScore: 3.8,
+              categoryProbs: { people: 0.95 },
+            },
+            {
+              localId: "PX/L0/001",
+              analyzed: true,
+              recommendedAction: "delete",
+              bucket: "flawed",
+              effectiveCategory: "scenery_life",
+              reason: "严重模糊",
+              clusterId: null,
+              clusterRole: null,
+              blurProb: 0.92,
+              pflawProb: null,
+              qualScore: 0.9,
+              categoryProbs: { scenery_life: 0.9 },
+            },
+            {
+              localId: "P2/L0/001",
+              analyzed: true,
+              recommendedAction: "delete",
+              bucket: "burst",
+              effectiveCategory: "people",
+              reason: "连拍冗余",
+              clusterId: "c1",
+              clusterRole: "burst_dup_high",
+              blurProb: 0.6,
+              pflawProb: null,
+              qualScore: 1.5,
+              categoryProbs: { people: 0.9 },
+            },
+            {
+              localId: "P3/L0/001",
+              analyzed: true,
+              recommendedAction: "protected",
+              bucket: "burst",
+              effectiveCategory: "document",
+              reason: "文档保护",
+              clusterId: "c1",
+              clusterRole: "burst_distinct_alt",
+              blurProb: 0.05,
+              pflawProb: null,
+              qualScore: 3.4,
+              categoryProbs: { document: 0.9 },
+            },
+          ],
+          clusters: [
+            {
+              id: "c1",
+              kind: "manual_burst",
+              startTs: nowSec - 300,
+              spanSec: 10,
+              photoIds: ["P1/L0/001", "P2/L0/001", "P3/L0/001"],
+              winnerPhotoId: "P1/L0/001",
+              winnerConfidence: 0.95,
+              distinctMulti: 0.2,
+              recommendedKeepCount: 1,
+              stage2Model: "gemini-decision-2",
+            },
+          ],
+          scenes: [],
+          story: {
+            title: "测试",
+            body: "正文",
+            placeSummary: null,
+            keyActivities: [],
+            moodTags: [],
+            highlightIds: ["P1/L0/001"],
+            model: "auto/gpt-6.1-terra",
+            tier: "standard",
+          },
+        }),
+    });
+
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/assets/day/2026-12-28")) {
+        return Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalCount: 4,
+          signExp: exp,
+          items: [
+            {
+              localId: "P1/L0/001",
+              filename: "IMG_A1.HEIC",
+              creationTs: nowSec - 300,
+              pixelWidth: 4032,
+              pixelHeight: 3024,
+              isFavorite: false,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: false,
+              canDelete: true,
+              lat: null,
+              lng: null,
+              signedThumbPath: `/assets/P1%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=p1`,
+            },
+            {
+              localId: "PX/L0/001",
+              filename: "IMG_MID_SOLO.HEIC",
+              creationTs: nowSec - 295,
+              pixelWidth: 4032,
+              pixelHeight: 3024,
+              isFavorite: false,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: false,
+              canDelete: true,
+              lat: null,
+              lng: null,
+              signedThumbPath: `/assets/PX%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=px`,
+            },
+            {
+              localId: "P2/L0/001",
+              filename: "IMG_A2.HEIC",
+              creationTs: nowSec - 290,
+              pixelWidth: 4032,
+              pixelHeight: 3024,
+              isFavorite: false,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: false,
+              canDelete: true,
+              lat: null,
+              lng: null,
+              signedThumbPath: `/assets/P2%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=p2`,
+            },
+            {
+              localId: "P3/L0/001",
+              filename: "IMG_A3_DOC_FAV.HEIC",
+              creationTs: nowSec - 285,
+              pixelWidth: 4032,
+              pixelHeight: 3024,
+              isFavorite: true,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: true,
+              canDelete: false,
+              lat: null,
+              lng: null,
+              signedThumbPath: `/assets/P3%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=p3`,
+            },
+          ],
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    const { container, findByText, getAllByText, getByLabelText, queryByText } = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    await findByText("待清理 2");
+
+    // P2-2: Non-contiguous burst [P1, P2, P3] interrupted by PX preserves exact chronological order!
+    const getOrderedPhotoIds = () =>
+      Array.from(container.querySelectorAll("[data-photo-id]")).map((el) =>
+        el.getAttribute("data-photo-id"),
+      );
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "PX/L0/001", "P2/L0/001", "P3/L0/001"]);
+
+    // Clicking "全删" on the burst cluster deletes P1 & P2, while P3 stays strictly "protected"!
+    fireEvent.click(getAllByText("全删")[0]!);
+    expect(
+      container.querySelector('[data-photo-id="P1/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+    expect(
+      container.querySelector('[data-photo-id="P2/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+    expect(
+      container.querySelector('[data-photo-id="P3/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("protected");
+
+    // Restore winner only -> P1=keep, P2=stage_delete, P3=protected
+    fireEvent.click(getAllByText("仅留推荐")[0]!);
+    expect(
+      container.querySelector('[data-photo-id="P1/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("keep");
+    expect(
+      container.querySelector('[data-photo-id="P2/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+    expect(
+      container.querySelector('[data-photo-id="P3/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("protected");
+
+    // P1-2: Switch to "待清理" filter ([PX, P2]). Rescuing BOTH keeps BOTH cards in place without unmounting or empty state!
+    fireEvent.click(await findByText("待清理 2"));
+    expect(getOrderedPhotoIds()).toEqual(["PX/L0/001", "P2/L0/001"]);
+    const pxBefore = container.querySelector('[data-photo-id="PX/L0/001"]');
+    const p2Before = container.querySelector('[data-photo-id="P2/L0/001"]');
+
+    fireEvent.click(getByLabelText("点击勾回保留 IMG_MID_SOLO.HEIC"));
+    expect(getOrderedPhotoIds()).toEqual(["PX/L0/001", "P2/L0/001"]);
+    expect(container.querySelector('[data-photo-id="PX/L0/001"]')).toBe(pxBefore);
+    expect(pxBefore?.getAttribute("data-decision")).toBe("keep");
+
+    fireEvent.click(getByLabelText("点击勾回保留 IMG_A2.HEIC"));
+    expect(getOrderedPhotoIds()).toEqual(["PX/L0/001", "P2/L0/001"]);
+    expect(container.querySelector('[data-photo-id="P2/L0/001"]')).toBe(p2Before);
+    expect(p2Before?.getAttribute("data-decision")).toBe("keep");
+    expect(queryByText("无待清理照片")).toBeNull();
+
+    // P1-2: Switch to "保留" filter and toggle a card to delete -> stays strictly in place!
+    fireEvent.click(await findByText("保留 3"));
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "PX/L0/001", "P2/L0/001"]);
+    const p1KeepBefore = container.querySelector('[data-photo-id="P1/L0/001"]');
+    fireEvent.click(getByLabelText("点击标记清理 IMG_A1.HEIC"));
+    expect(getOrderedPhotoIds()).toEqual(["P1/L0/001", "PX/L0/001", "P2/L0/001"]);
+    expect(container.querySelector('[data-photo-id="P1/L0/001"]')).toBe(p1KeepBefore);
+    expect(p1KeepBefore?.getAttribute("data-decision")).toBe("stage_delete");
+  });
+
+  test("prevents slow GET /context from overwriting fresher AI dayContext (P1-3) and tracks placeSummary edits independently of photo toggles (P2-6)", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { promise: slowContextPromise, resolve: resolveSlowContext } =
+      Promise.withResolvers<Response>();
+
+    const baseFetch = makeOrganizeFetch({
+      analyzeResponse: () =>
+        Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalPhotos: 3,
+          analyzedAt: nowSec,
+          triageModel: "gemini-decision-2",
+          storyModel: "auto/gpt-6.1-terra",
+          durationMs: 1100,
+          scenesComplete: true,
+          clustersComplete: true,
+          warnings: [],
+          verdicts: [],
+          clusters: [],
+          scenes: [],
+          story: {
+            title: "AI 标题",
+            body: "AI 正文",
+            placeSummary: "北京市 · AI权威地点",
+            keyActivities: [],
+            moodTags: [],
+            highlightIds: ["P1/L0/001"],
+            model: "auto/gpt-6.1-terra",
+            tier: "standard",
+          },
+          dayContext: {
+            dayKey: "2026-12-28",
+            timezoneOffsetSec: 28800,
+            gpsPhotoCount: 3,
+            primaryLat: 39.9,
+            primaryLng: 116.4,
+            placeSummary: "北京市 · AI权威地点",
+            places: [
+              {
+                id: "stop-1",
+                label: "AI权威地点",
+                locality: "北京市",
+                subLocality: "海淀区",
+                areaOfInterest: "AI权威地点",
+                lat: 39.9,
+                lng: 116.4,
+                firstTs: nowSec - 300,
+                lastTs: nowSec - 200,
+                tzOffsetSec: 28800,
+                photoIds: ["P1/L0/001"],
+              },
+            ],
+            photoPlaces: { "P1/L0/001": "AI权威地点" },
+            calendar: {
+              weekday: "周一",
+              lunarDate: "腊月初十",
+              lunarMonth: 12,
+              lunarDay: 10,
+              isLeapMonth: false,
+              solarTerm: null,
+              festivals: [],
+            },
+            solar: {
+              sunrise: "07:35",
+              sunset: "16:54",
+              daylightMinutes: 559,
+              source: "open-meteo",
+            },
+            weather: {
+              weatherCode: 0,
+              condition: "晴",
+              iconKey: "sun",
+              tempMinC: -5,
+              tempMaxC: 4,
+              precipitationMm: 0,
+            },
+          },
+        }),
+    });
+
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/days/2026-12-28/context")) {
+        return slowContextPromise;
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    const view1 = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    const ctxStrip = await view1.findByLabelText("当日背景信息");
+    await waitFor(() => {
+      expect(ctxStrip.textContent).toContain("AI权威地点");
+      expect(ctxStrip.textContent).toContain("晴");
+    });
+
+    // Now the slower GET /context finally resolves with stale/degraded data (no weather, old label):
+    // MUST NOT overwrite the fresher AI dayContext!
+    resolveSlowContext(
+      Response.json({
+        dayKey: "2026-12-28",
+        timezoneOffsetSec: 28800,
+        gpsPhotoCount: 3,
+        primaryLat: 39.9,
+        primaryLng: 116.4,
+        placeSummary: "陈旧降级地点",
+        places: [
+          {
+            id: "stop-old",
+            label: "陈旧降级地点",
+            locality: null,
+            subLocality: null,
+            areaOfInterest: null,
+            lat: 39.9,
+            lng: 116.4,
+            firstTs: nowSec - 300,
+            lastTs: nowSec - 200,
+            tzOffsetSec: 28800,
+            photoIds: ["P1/L0/001"],
+          },
+        ],
+        photoPlaces: { "P1/L0/001": "陈旧降级地点" },
+        calendar: {
+          weekday: "周一",
+          lunarDate: "腊月初十",
+          lunarMonth: 12,
+          lunarDay: 10,
+          isLeapMonth: false,
+          solarTerm: null,
+          festivals: [],
+        },
+        solar: null,
+        weather: null,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(ctxStrip.textContent).toContain("AI权威地点");
+    expect(ctxStrip.textContent).not.toContain("陈旧降级地点");
+    view1.unmount();
+
+    // P2-6: Clicking a photo BEFORE GPS returns STILL lets GPS auto-fill empty placeSummary!
+    window.localStorage.setItem("picky:organize-auto-start", "0");
+    const { promise: gpsLaterPromise, resolve: resolveGpsLater } =
+      Promise.withResolvers<Response>();
+    const baseFetch2 = makeOrganizeFetch();
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/days/2026-12-28/context")) {
+        return gpsLaterPromise;
+      }
+      return baseFetch2(input, init);
+    }) as unknown as typeof fetch;
+
+    const view2 = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    const toggleBtn = await view2.findByLabelText("点击标记清理 IMG_KEEP.HEIC");
+    fireEvent.click(toggleBtn);
+    const placeInput2 = (await view2.findByLabelText("地点")) as unknown as HTMLInputElement;
+    expect(placeInput2.value).toBe("");
+
+    resolveGpsLater(
+      Response.json({
+        dayKey: "2026-12-28",
+        timezoneOffsetSec: 28800,
+        gpsPhotoCount: 3,
+        primaryLat: 39.9,
+        primaryLng: 116.4,
+        placeSummary: "北京市 · 延迟回填地点",
+        places: [],
+        photoPlaces: {},
+        calendar: {
+          weekday: "周一",
+          lunarDate: "腊月初十",
+          lunarMonth: 12,
+          lunarDay: 10,
+          isLeapMonth: false,
+          solarTerm: null,
+          festivals: [],
+        },
+        solar: null,
+        weather: null,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(placeInput2.value).toBe("北京市 · 延迟回填地点");
+    });
+    view2.unmount();
+
+    // Unit check: native burstId synthesis & non-contiguous timeline block order
+    const basePhoto = {
+      filename: "a.HEIC",
+      uti: null,
+      origBytes: null,
+      captureTzOffset: 28800,
+      dayKey: "2026-12-28",
+      monthDay: "12-28",
+      pixelWidth: 4000,
+      pixelHeight: 3000,
+      isLivePhoto: false,
+      isScreenshot: false,
+      isFavorite: false,
+      adjustmentsState: 0,
+      canDelete: true,
+      lat: null,
+      lng: null,
+      placeLabel: null,
+      cloudSyncTier: "none" as const,
+      r2ThumbKey: null,
+      r2PreviewKey: null,
+      assetStatus: "active",
+      effectiveCategory: "other",
+      blurProb: null,
+      pflawProb: null,
+      qualScore: null,
+      captionZh: null,
+      sceneTags: [],
+      captionModel: null,
+      aestheticsScore: null,
+      faceCount: 0,
+      maxFaceQuality: null,
+      ocrText: null,
+      decision: "pending",
+      decidedBy: null,
+    };
+    const nativePhotos = [
+      { ...basePhoto, localId: "N1", creationTs: 100, burstId: "SYS-1" },
+      { ...basePhoto, localId: "NX", creationTs: 102, burstId: null },
+      { ...basePhoto, localId: "N2", creationTs: 104, burstId: "SYS-1" },
+    ];
+    const nativeClusters = resolveOrganizeBurstClusters(nativePhotos, null, []);
+    expect(nativeClusters.length).toBe(1);
+    expect(nativeClusters[0]?.kind).toBe("system_burst");
+    const blocks = buildOrganizeTimelineBlocks(nativePhotos, nativeClusters);
+    expect(blocks.map((b) => b.kind)).toEqual(["burst", "solo", "burst"]);
+    expect(blocks.flatMap((b) => b.photos.map((p) => p.localId))).toEqual(["N1", "NX", "N2"]);
+  });
+
+  test("renders short burst & solo segments cleanly on >240-photo days (P1-1) and recovers GPS placeSummary after failed commit (P2-5)", async () => {
+    window.localStorage.setItem("picky:organize-auto-start", "0");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = nowSec + 300;
+
+    // 1. P1-1: 260-photo day containing a 1-photo solo segment, a 2-photo native burst, and a long solo tail.
+    // Every short segment (1 photo, 2 photos) MUST render its actual cards immediately (never blank null)!
+    const items260 = Array.from({ length: 260 }, (_, i) => ({
+      localId: `L${i}/L0/001`,
+      filename: `IMG_${i}.HEIC`,
+      creationTs: nowSec - 1000 + i,
+      pixelWidth: 4032,
+      pixelHeight: 3024,
+      isFavorite: i === 0,
+      isScreenshot: false,
+      isLivePhoto: false,
+      isUserAdjusted: false,
+      burstId: i === 1 || i === 2 ? "BURST-SHORT" : null,
+      canDelete: true,
+      lat: null,
+      lng: null,
+      signedThumbPath: `/assets/L${i}%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=s${i}`,
+    }));
+
+    const baseFetchLarge = makeOrganizeFetch();
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/assets/day/2026-12-28")) {
+        return Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalCount: items260.length,
+          signExp: exp,
+          items: items260,
+        });
+      }
+      return baseFetchLarge(input, init);
+    }) as unknown as typeof fetch;
+
+    const largeView = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    // Wait for the 1-photo leading solo segment (L0) and 2-photo burst segment (L1, L2) to mount!
+    await largeView.findByLabelText("IMG_0.HEIC 受保护，不可标记删除");
+    await largeView.findByLabelText("点击标记清理 IMG_1.HEIC");
+    await largeView.findByLabelText("点击标记清理 IMG_2.HEIC");
+    // Filter to protected (1 photo on a 260-photo day) -> MUST render that 1 photo (never blank)!
+    fireEvent.click(await largeView.findByText("受保护 1"));
+    expect(largeView.queryByLabelText("IMG_0.HEIC 受保护，不可标记删除")).not.toBeNull();
+    largeView.unmount();
+
+    // 2. P2-5: GPS resolves DURING a failing commit -> failure releases commit lock and recovers GPS placeSummary!
+    const { promise: delayedCtx, resolve: resolveDelayedCtx } = Promise.withResolvers<Response>();
+    let commitAttempts = 0;
+    let secondCommitPlace: unknown = null;
+    const baseFetchFail = makeOrganizeFetch({
+      cloudCommitResponse: (body) => {
+        commitAttempts += 1;
+        if (commitAttempts === 1) {
+          return Response.json(
+            { error: { code: "INTERNAL_ERROR", message: "transient failure" } },
+            { status: 500 },
+          );
+        }
+        secondCommitPlace = body.place_summary;
+        return Response.json({
+          dayKey: "2026-12-28",
+          syncPolicy: "hd_preview",
+          triageStatus: "done",
+          pendingCurationCount: 0,
+          keepCount: 3,
+          stagedDeleteCount: 0,
+          appliedKeepIds: ["P1/L0/001", "P2/L0/001"],
+          appliedDeleteIds: [],
+          skippedProtectedIds: [],
+          skippedProtectedCount: 0,
+          purgedR2Keys: 0,
+          r2PurgePending: false,
+          ftsIndexed: 3,
+          ftsPending: false,
+        });
+      },
+    });
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/days/2026-12-28/context")) {
+        return delayedCtx;
+      }
+      return baseFetchFail(input, init);
+    }) as unknown as typeof fetch;
+
+    const retryView = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    const placeInput = (await retryView.findByLabelText("地点")) as unknown as HTMLInputElement;
+    expect(placeInput.value).toBe("");
+
+    // Resolve GPS right as the first commit fails
+    fireEvent.click(await retryView.findByText("一键同步"));
+    resolveDelayedCtx(
+      Response.json({
+        dayKey: "2026-12-28",
+        timezoneOffsetSec: 28800,
+        gpsPhotoCount: 3,
+        primaryLat: 39.9,
+        primaryLng: 116.4,
+        placeSummary: "北京市 · 失败后恢复地点",
+        places: [],
+        photoPlaces: {},
+        photoTimeZones: {},
+        calendar: {
+          weekday: "周一",
+          lunarDate: "腊月初十",
+          lunarMonth: 12,
+          lunarDay: 10,
+          isLeapMonth: false,
+          solarTerm: null,
+          festivals: [],
+        },
+        solar: null,
+        weather: null,
+      }),
+    );
+
+    await retryView.findByText("同步失败");
+    await waitFor(() => {
+      expect(placeInput.value).toBe("北京市 · 失败后恢复地点");
+    });
+
+    // Retry commit -> sends recovered GPS placeSummary to cloud!
+    fireEvent.click(await retryView.findByText("一键同步"));
+    await retryView.findByText("2026-12-28 已同步");
+    expect(secondCommitPlace).toBe("北京市 · 失败后恢复地点");
   });
 });

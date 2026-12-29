@@ -72,6 +72,7 @@ export function MasonryGrid<T>({
   getKey,
   getWeight,
   renderItem,
+  enableWindowing,
   ariaBusy,
   ariaLabel,
 }: {
@@ -80,6 +81,7 @@ export function MasonryGrid<T>({
   readonly getKey: (item: T, index: number) => string;
   readonly getWeight: (item: T, index: number) => number;
   readonly renderItem: (item: T, index: number) => ReactNode;
+  readonly enableWindowing?: boolean;
   readonly ariaBusy?: boolean;
   readonly ariaLabel?: string;
 }) {
@@ -174,12 +176,16 @@ export function MasonryGrid<T>({
   const keys = useMemo(() => items.map((item, idx) => getKey(item, idx)), [getKey, items]);
 
   const cols = resolveContainerColumnCount(variant, containerWidth);
-  const exceedsWindowThreshold = items.length > WINDOWING_ITEM_THRESHOLD;
-  // Use absolute positioning + viewport windowing even on 1-column mobile layouts when >240 items
-  // so huge lists never go permanently blank or mount thousands of cards on narrow viewports.
+  const exceedsSingleGridThreshold = items.length > WINDOWING_ITEM_THRESHOLD;
+  // P1-1: Never force windowing on short segments (<= cols items, e.g. 1-5 photo bursts inside a
+  // 300-photo day) because short grids stay in simple CSS flow and never enter absolute positioning!
+  const wantsWindowing =
+    exceedsSingleGridThreshold || (enableWindowing === true && items.length > cols);
+  // Use absolute positioning + viewport windowing even on 1-column mobile layouts when windowing
+  // is active so huge lists never mount thousands of cards on narrow viewports.
   const useAbsoluteMasonry =
-    containerWidth > 0 && items.length > cols && (cols > 1 || exceedsWindowThreshold);
-  const useWindowing = useAbsoluteMasonry && exceedsWindowThreshold;
+    containerWidth > 0 && items.length > cols && (cols > 1 || wantsWindowing);
+  const useWindowing = useAbsoluteMasonry && wantsWindowing;
 
   // Compute the visible scroll window synchronously in useLayoutEffect so remounting a large
   // already-loaded feed (>240 items) never creates thousands of DOM nodes on frame 1.
@@ -307,9 +313,10 @@ export function MasonryGrid<T>({
           gap: `${spec.gapPx}px`,
         };
 
-  // Defer mounting cards while measuring initial width/window on huge (>240) lists so remounting
-  // an already-paginated feed never bursts thousands of DOM nodes before the first window is known.
-  const awaitingInitialWindow = exceedsWindowThreshold && (!useAbsoluteMasonry || !visibleRange);
+  // Defer mounting cards ONLY on truly huge single-grid (>240) lists while measuring initial width
+  // so short segmented grids (<=240 items) and zero-width test renders never go permanently blank.
+  const awaitingInitialWindow =
+    exceedsSingleGridThreshold && (!useAbsoluteMasonry || !visibleRange);
 
   return (
     <div

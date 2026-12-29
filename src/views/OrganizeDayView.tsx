@@ -31,19 +31,31 @@ import {
   ChevronRight,
   CircleDashed,
   Clock,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
   CloudUpload,
   Eye,
   Heart,
+  Layers,
   MapPin,
   Plus,
   RotateCcw,
   Shield,
   Sparkles,
+  Star,
+  Sun,
+  Sunrise,
+  Sunset,
   Trash2,
   WandSparkles,
   X,
 } from "@nocoo/basalt/icons";
-import { type SyntheticEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { MasonryGrid } from "../components/MasonryPhotoCard.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
@@ -57,15 +69,18 @@ import { resolveCalendarDayStatus } from "../models/calendar.ts";
 import { MAX_DELETE_JOB_BATCH_SIZE } from "../models/curation.ts";
 import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
 import {
+  type DayContextInfo,
+  type DayOrganizeClusterDraft,
   type DayOrganizePhotoVerdict,
   type OrganizePhotoDecision,
   STORY_MODEL_OPTIONS,
   type StoryModelId,
+  buildOrganizeTimelineBlocks,
 } from "../models/organize.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import { type OrganizeSyncPolicyChoice, useOrganizeDay } from "../viewmodels/useOrganizeDay.ts";
 
-type PhotoBoardFilter = "all" | "delete" | "keep" | "protected";
+type PhotoBoardFilter = "all" | "burst" | "delete" | "keep" | "protected";
 
 const SYNC_POLICY_OPTIONS = [
   { value: "hd_preview", label: "高清预览" },
@@ -79,10 +94,162 @@ const COMPACT_MODEL_OPTIONS = STORY_MODEL_OPTIONS.map((m) => ({
   label: m.id === "auto/gpt-6.1-terra" ? "Terra" : m.id === "auto/gpt-6-luna" ? "Luna" : "Neon",
 }));
 
+function WeatherGlyph({ iconKey }: { readonly iconKey: string }) {
+  switch (iconKey) {
+    case "sun":
+      return <Sun aria-hidden="true" className="size-3.5 shrink-0 text-basalt-warning" />;
+    case "cloud-sun":
+      return <CloudSun aria-hidden="true" className="size-3.5 shrink-0 text-basalt-warning" />;
+    case "fog":
+      return (
+        <CloudFog aria-hidden="true" className="size-3.5 shrink-0 text-basalt-muted-foreground" />
+      );
+    case "drizzle":
+      return <CloudDrizzle aria-hidden="true" className="size-3.5 shrink-0 text-basalt-info" />;
+    case "rain":
+      return <CloudRain aria-hidden="true" className="size-3.5 shrink-0 text-basalt-info" />;
+    case "snow":
+      return <CloudSnow aria-hidden="true" className="size-3.5 shrink-0 text-basalt-info" />;
+    case "storm":
+      return <CloudLightning aria-hidden="true" className="size-3.5 shrink-0 text-basalt-danger" />;
+    default:
+      return (
+        <Cloud aria-hidden="true" className="size-3.5 shrink-0 text-basalt-muted-foreground" />
+      );
+  }
+}
+
+function formatTempC(value: number): string {
+  const rounded = Math.round(value);
+  return `${rounded}°`;
+}
+
+function formatDaylightDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}h${String(m).padStart(2, "0")}m`;
+}
+
+function DayContextStrip({
+  context,
+  loading,
+  hasPhotos,
+}: {
+  readonly context: DayContextInfo | null;
+  readonly loading: boolean;
+  readonly hasPhotos: boolean;
+}) {
+  if (!context && !loading) return null;
+
+  if (!context) {
+    return (
+      <LayerCard padding="sm" aria-label="当日背景信息">
+        <div className="flex items-center gap-2 text-basalt-xs text-basalt-muted-foreground">
+          <Spinner size="sm" />
+          <span>解析地点与气象...</span>
+        </div>
+      </LayerCard>
+    );
+  }
+
+  const { calendar, weather, solar, places, gpsPhotoCount, timezoneOffsetSec } = context;
+  const showSolarTerm =
+    calendar.solarTerm && !(calendar.solarTerm === "清明" && calendar.festivals.includes("清明节"));
+
+  return (
+    <LayerCard padding="sm" aria-label="当日背景信息" className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-basalt-xs text-basalt-foreground">
+        <span className="inline-flex items-center gap-1.5 font-medium">
+          <Calendar aria-hidden="true" className="size-3.5 shrink-0 text-basalt-muted-foreground" />
+          <span>
+            {calendar.weekday} · 农历{calendar.lunarDate}
+          </span>
+        </span>
+
+        {showSolarTerm ? (
+          <Badge tone="warning" variant="soft">
+            <Sparkles aria-hidden="true" className="mr-0.5 size-3" />
+            {calendar.solarTerm}
+          </Badge>
+        ) : null}
+
+        {calendar.festivals.map((fest) => (
+          <Badge key={fest} tone="info" variant="soft">
+            {fest}
+          </Badge>
+        ))}
+
+        {weather ? (
+          <span className="inline-flex items-center gap-1.5">
+            <WeatherGlyph iconKey={weather.iconKey} />
+            <span>{weather.condition}</span>
+            <span className="font-mono tabular-nums text-basalt-muted-foreground">
+              {formatTempC(weather.tempMinC)}~{formatTempC(weather.tempMaxC)}C
+            </span>
+            {weather.precipitationMm !== null && weather.precipitationMm >= 0.1 ? (
+              <span className="font-mono tabular-nums text-basalt-info">
+                {weather.precipitationMm.toFixed(1)}mm
+              </span>
+            ) : null}
+          </span>
+        ) : null}
+
+        {solar ? (
+          <span className="inline-flex items-center gap-2 font-mono tabular-nums text-basalt-muted-foreground">
+            <span className="inline-flex items-center gap-1 text-basalt-foreground">
+              <Sunrise aria-hidden="true" className="size-3.5 text-basalt-warning" />
+              {solar.sunrise}
+            </span>
+            <span className="inline-flex items-center gap-1 text-basalt-foreground">
+              <Sunset aria-hidden="true" className="size-3.5 text-basalt-warning" />
+              {solar.sunset}
+            </span>
+            <span>({formatDaylightDuration(solar.daylightMinutes)})</span>
+          </span>
+        ) : null}
+      </div>
+
+      {places.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-basalt-border/50 pt-2 text-basalt-xs">
+          <MapPin aria-hidden="true" className="size-3.5 shrink-0 text-basalt-primary" />
+          {places.map((stop, idx) => (
+            <span key={stop.id} className="inline-flex items-center gap-1.5">
+              {idx > 0 ? (
+                <span aria-hidden="true" className="text-basalt-muted-foreground/70">
+                  →
+                </span>
+              ) : null}
+              <span className="inline-flex items-center gap-1 rounded-basalt-sm bg-basalt-muted/50 px-2 py-0.5 text-basalt-foreground">
+                <span className="font-mono tabular-nums text-basalt-muted-foreground">
+                  {formatTimeOfDay(stop.firstTs, stop.tzOffsetSec ?? timezoneOffsetSec)}
+                </span>
+                <span className="font-medium">{stop.label}</span>
+                <span className="font-mono tabular-nums text-basalt-muted-foreground">
+                  ({stop.photoIds.length})
+                </span>
+              </span>
+            </span>
+          ))}
+        </div>
+      ) : hasPhotos && gpsPhotoCount === 0 ? (
+        <div className="flex items-center gap-1.5 border-t border-basalt-border/50 pt-2 text-basalt-xs text-basalt-muted-foreground">
+          <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+          <span>无 GPS 定位</span>
+        </div>
+      ) : null}
+    </LayerCard>
+  );
+}
+
 function OrganizePhotoTile({
   photo,
   decision,
   verdict,
+  placeLabel,
+  tzOffsetSec,
+  burstPosition,
+  isBurstWinner,
+  isBurstAlt,
   disabled,
   onToggle,
   onInspect,
@@ -90,6 +257,11 @@ function OrganizePhotoTile({
   readonly photo: AlbumPhoto;
   readonly decision: OrganizePhotoDecision;
   readonly verdict: DayOrganizePhotoVerdict | undefined;
+  readonly placeLabel?: string | null;
+  readonly tzOffsetSec?: number;
+  readonly burstPosition?: string | null;
+  readonly isBurstWinner?: boolean;
+  readonly isBurstAlt?: boolean;
   readonly disabled: boolean;
   readonly onToggle: () => void;
   readonly onInspect: () => void;
@@ -97,7 +269,7 @@ function OrganizePhotoTile({
   const isDelete = decision === "stage_delete";
   const isProtected = decision === "protected";
   const isRescued = !isDelete && !isProtected && verdict?.recommendedAction === "delete";
-  const timeStr = formatTimeOfDay(photo.creationTs, photo.captureTzOffset);
+  const timeStr = formatTimeOfDay(photo.creationTs, tzOffsetSec ?? photo.captureTzOffset);
   const metadataRatio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
   const [measuredRatio, setMeasuredRatio] = useState<{
     readonly localId: string;
@@ -126,11 +298,15 @@ function OrganizePhotoTile({
     ? "ring-2 ring-basalt-danger/80 bg-basalt-danger/5"
     : isRescued
       ? "ring-2 ring-basalt-success/75 bg-basalt-success/5"
-      : "ring-1 ring-basalt-border/70 hover:ring-basalt-primary/60";
+      : isBurstWinner
+        ? "ring-2 ring-basalt-warning/70 bg-basalt-card"
+        : "ring-1 ring-basalt-border/70 hover:ring-basalt-primary/60";
 
   return (
     <div
-      className={`group relative flex flex-col overflow-hidden rounded-basalt-md bg-basalt-card transition-all ${ringClass}`}
+      data-photo-id={photo.localId}
+      data-decision={decision}
+      className={`group relative flex flex-col overflow-hidden rounded-basalt-md bg-basalt-card transition-colors ${ringClass}`}
     >
       <button
         type="button"
@@ -154,7 +330,7 @@ function OrganizePhotoTile({
           desiredSize="thumb"
           compactPlaceholder
           className="size-full"
-          imgClassName={`size-full object-contain transition-opacity ${isDelete ? "opacity-65" : "opacity-100"}`}
+          imgClassName={`size-full object-contain transition-opacity ${isDelete ? "opacity-55" : "opacity-100"}`}
           onImageLoad={handleImageLoad}
         />
 
@@ -163,7 +339,7 @@ function OrganizePhotoTile({
           {isDelete ? (
             <Badge tone="danger" variant="solid">
               <Trash2 aria-hidden="true" className="mr-0.5 size-3" />
-              建议清理
+              待清理
             </Badge>
           ) : isProtected ? (
             <Badge tone="info" variant="soft">
@@ -181,7 +357,7 @@ function OrganizePhotoTile({
           ) : isRescued ? (
             <Badge tone="success" variant="solid">
               <Check aria-hidden="true" className="mr-0.5 size-3" />
-              已勾回保留
+              已勾回
             </Badge>
           ) : (
             <Badge tone="success" variant="soft">
@@ -191,10 +367,31 @@ function OrganizePhotoTile({
           )}
         </div>
 
-        {/* Bottom quick action hover bar */}
+        {/* Bottom-left burst member badges (winner star + index) */}
+        {isBurstWinner || isBurstAlt || burstPosition ? (
+          <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1">
+            {isBurstWinner ? (
+              <Badge tone="warning" variant="solid">
+                <Star aria-hidden="true" className="mr-0.5 size-3" />
+                推荐
+              </Badge>
+            ) : isBurstAlt ? (
+              <Badge tone="info" variant="soft">
+                备选
+              </Badge>
+            ) : null}
+            {burstPosition ? (
+              <span className="rounded-basalt-sm bg-basalt-foreground/75 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-basalt-background">
+                {burstPosition}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Bottom-right hover toggle hint */}
         {!isProtected && !disabled ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-basalt-foreground/85 via-basalt-foreground/45 to-transparent px-2.5 pt-5 pb-1.5 text-basalt-xs font-medium text-basalt-background opacity-0 transition-opacity group-hover:opacity-100">
-            {isDelete ? "勾回保留" : "移入待删"}
+          <div className="pointer-events-none absolute right-2 bottom-2 rounded-basalt-sm bg-basalt-foreground/80 px-2 py-0.5 text-basalt-xs font-medium text-basalt-background opacity-0 transition-opacity group-hover:opacity-100">
+            {isDelete ? "点击保留" : "点击标删"}
           </div>
         ) : null}
       </button>
@@ -212,25 +409,30 @@ function OrganizePhotoTile({
         <Eye aria-hidden="true" className="size-3.5" />
       </button>
 
-      {/* Compact metadata & AI reason footer */}
+      {/* Compact metadata, resolved place & AI reason footer */}
       <div className="space-y-1 px-2.5 py-2">
         <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
-          <span className="font-mono tabular-nums">{timeStr}</span>
-          <span className="truncate">
-            {verdict
-              ? verdict.clusterId
-                ? `连拍 · ${formatCategoryLabel(verdict.effectiveCategory)}`
-                : formatCategoryLabel(verdict.effectiveCategory)
-              : photo.isScreenshot
-                ? "截屏"
-                : photo.filename}
-          </span>
+          <span className="shrink-0 font-mono tabular-nums">{timeStr}</span>
+          {placeLabel ? (
+            <span title={placeLabel} className="inline-flex min-w-0 items-center gap-0.5 truncate">
+              <MapPin aria-hidden="true" className="size-3 shrink-0 text-basalt-primary/80" />
+              <span className="truncate">{placeLabel}</span>
+            </span>
+          ) : (
+            <span className="truncate">
+              {verdict
+                ? formatCategoryLabel(verdict.effectiveCategory)
+                : photo.isScreenshot
+                  ? "截屏"
+                  : photo.filename}
+            </span>
+          )}
         </div>
         {verdict?.reason ? (
           <p
             title={verdict.reason}
-            className={`line-clamp-2 text-basalt-xs leading-snug ${
-              isDelete ? "font-medium text-basalt-danger" : "text-basalt-muted-foreground"
+            className={`line-clamp-2 text-basalt-xs font-normal leading-snug ${
+              isDelete ? "text-basalt-danger" : "text-basalt-muted-foreground"
             }`}
           >
             {verdict.reason}
@@ -241,6 +443,165 @@ function OrganizePhotoTile({
   );
 }
 
+function BurstClusterSection({
+  burstIndex,
+  segmentIndex,
+  totalSegments,
+  cluster,
+  photos,
+  allClusterPhotos,
+  decisions,
+  verdictById,
+  photoPlaces,
+  photoTimeZones,
+  enableWindowing,
+  disabled,
+  onTogglePhoto,
+  onInspectPhoto,
+  onKeepWinner,
+  onKeepAll,
+  onDeleteAll,
+}: {
+  readonly burstIndex: number;
+  readonly segmentIndex: number;
+  readonly totalSegments: number;
+  readonly cluster: DayOrganizeClusterDraft;
+  readonly photos: readonly AlbumPhoto[];
+  readonly allClusterPhotos: readonly AlbumPhoto[];
+  readonly decisions: Readonly<Record<string, OrganizePhotoDecision>>;
+  readonly verdictById: ReadonlyMap<string, DayOrganizePhotoVerdict>;
+  readonly photoPlaces: Readonly<Record<string, string>>;
+  readonly photoTimeZones: Readonly<Record<string, number>>;
+  readonly enableWindowing: boolean;
+  readonly disabled: boolean;
+  readonly onTogglePhoto: (localId: string) => void;
+  readonly onInspectPhoto: (localId: string) => void;
+  readonly onKeepWinner: (clusterId: string) => void;
+  readonly onKeepAll: (clusterId: string) => void;
+  readonly onDeleteAll: (clusterId: string) => void;
+}) {
+  const firstPhoto = photos[0];
+  const timeStr = firstPhoto
+    ? formatTimeOfDay(
+        firstPhoto.creationTs,
+        photoTimeZones[firstPhoto.localId] ?? firstPhoto.captureTzOffset,
+      )
+    : "";
+  const spanLabel = cluster.spanSec >= 1 ? ` · ${Math.round(cluster.spanSec)}s` : "";
+  const clusterOrderById = useMemo(
+    () => new Map(allClusterPhotos.map((p, i) => [p.localId, i + 1])),
+    [allClusterPhotos],
+  );
+
+  let keptCount = 0;
+  let deleteCount = 0;
+  let hasDeletable = false;
+  for (const p of allClusterPhotos) {
+    const dec = decisions[p.localId] ?? "keep";
+    if (dec === "stage_delete") {
+      deleteCount += 1;
+      hasDeletable = true;
+    } else {
+      keptCount += 1;
+      if (dec !== "protected") hasDeletable = true;
+    }
+  }
+
+  const baseTitle =
+    cluster.kind === "system_burst" ? `系统连拍 #${burstIndex}` : `连拍组 #${burstIndex}`;
+  const segmentSuffix = totalSegments > 1 ? ` (${segmentIndex}/${totalSegments})` : "";
+
+  return (
+    <section
+      aria-label={`连拍组 #${burstIndex}${segmentSuffix}`}
+      data-burst-cluster-id={cluster.id}
+      className="space-y-basalt-space-md rounded-basalt-lg border border-basalt-primary/35 bg-basalt-primary/[0.025] p-basalt-card"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-basalt-sm font-semibold text-basalt-foreground">
+            <Layers aria-hidden="true" className="size-4 text-basalt-primary" />
+            {baseTitle}
+            {segmentSuffix}
+          </span>
+          <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
+            {timeStr} · {allClusterPhotos.length} 张{spanLabel}
+          </span>
+          <Badge tone={deleteCount > 0 ? "warning" : "success"} variant="soft">
+            留 {keptCount} / 删 {deleteCount}
+          </Badge>
+          {cluster.distinctMulti !== null &&
+          cluster.distinctMulti !== undefined &&
+          cluster.distinctMulti >= 0.6 ? (
+            <Badge tone="neutral" variant="soft">
+              多张有差异
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {cluster.winnerPhotoId ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={disabled}
+              onClick={() => onKeepWinner(cluster.id)}
+            >
+              <Star aria-hidden="true" className="mr-1 size-3.5" />
+              仅留推荐
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled || deleteCount === 0}
+            onClick={() => onKeepAll(cluster.id)}
+          >
+            <Check aria-hidden="true" className="mr-1 size-3.5" />
+            全留
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled || !hasDeletable}
+            onClick={() => onDeleteAll(cluster.id)}
+          >
+            <Trash2 aria-hidden="true" className="mr-1 size-3.5" />
+            全删
+          </Button>
+        </div>
+      </div>
+
+      <MasonryGrid
+        items={photos}
+        variant="action"
+        enableWindowing={enableWindowing}
+        getKey={(photo) => photo.localId}
+        getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
+        renderItem={(photo) => {
+          const verdict = verdictById.get(photo.localId);
+          const pos = clusterOrderById.get(photo.localId) ?? 1;
+          return (
+            <OrganizePhotoTile
+              photo={photo}
+              decision={decisions[photo.localId] ?? "keep"}
+              verdict={verdict}
+              placeLabel={photoPlaces[photo.localId] ?? photo.placeLabel}
+              tzOffsetSec={photoTimeZones[photo.localId] ?? photo.captureTzOffset}
+              burstPosition={`${pos}/${allClusterPhotos.length}`}
+              isBurstWinner={cluster.winnerPhotoId === photo.localId}
+              isBurstAlt={verdict?.clusterRole === "burst_distinct_alt"}
+              disabled={disabled}
+              onToggle={() => onTogglePhoto(photo.localId)}
+              onInspect={() => onInspectPhoto(photo.localId)}
+            />
+          );
+        }}
+      />
+    </section>
+  );
+}
+
 export function OrganizeDayView() {
   const { dayKey: routeDayKey } = useParams<{ dayKey?: string }>();
   const navigate = useNavigate();
@@ -248,9 +609,41 @@ export function OrganizeDayView() {
   const org = useOrganizeDay(routeDayKey);
 
   const [filter, setFilter] = useState<PhotoBoardFilter>("all");
+  // P1-2: Freeze filtered photo IDs & order upon entering "delete" / "keep" / "protected" filter
+  // so toggling any photo updates strictly in place with zero DOM removal or waterfall reflow!
+  const [frozenFilterIds, setFrozenFilterIds] = useState<{
+    readonly filter: "delete" | "keep" | "protected";
+    readonly ids: readonly string[];
+  } | null>(null);
   const [inspectPhotoId, setInspectPhotoId] = useState<string | null>(null);
   const [newTagInput, setNewTagInput] = useState("");
   const [showScenes, setShowScenes] = useState(true);
+
+  const computeSubsetIds = useCallback(
+    (target: "delete" | "keep" | "protected"): readonly string[] => {
+      return org.photos
+        .filter((p) => {
+          const dec = org.decisions[p.localId] ?? "keep";
+          if (target === "delete") return dec === "stage_delete";
+          if (target === "protected") return dec === "protected";
+          return dec === "keep";
+        })
+        .map((p) => p.localId);
+    },
+    [org.decisions, org.photos],
+  );
+
+  const selectFilter = useCallback(
+    (next: PhotoBoardFilter) => {
+      setFilter(next);
+      if (next === "delete" || next === "keep" || next === "protected") {
+        setFrozenFilterIds({ filter: next, ids: computeSubsetIds(next) });
+      } else {
+        setFrozenFilterIds(null);
+      }
+    },
+    [computeSubsetIds],
+  );
 
   // Sync resolved initial dayKey back into URL so bookmarks & refresh stay pinned to this day.
   useEffect(() => {
@@ -262,21 +655,41 @@ export function OrganizeDayView() {
   // Reset filter & inspect lightbox when switching days.
   useEffect(() => {
     setFilter("all");
+    setFrozenFilterIds(null);
     setInspectPhotoId(null);
   }, [org.activeDayKey]);
 
-  const deletePhotos = useMemo(
-    () => org.photos.filter((p) => org.decisions[p.localId] === "stage_delete"),
-    [org.decisions, org.photos],
+  const latestComputeSubsetIdsRef = useRef(computeSubsetIds);
+  latestComputeSubsetIdsRef.current = computeSubsetIds;
+
+  // Refresh frozen filter membership when AI analysis or day photos replace (never on single toggles!).
+  useEffect(() => {
+    setFrozenFilterIds((prev) =>
+      prev ? { filter: prev.filter, ids: latestComputeSubsetIdsRef.current(prev.filter) } : null,
+    );
+  }, [org.analysis, org.photos]);
+
+  const timelineBlocks = useMemo(
+    () => buildOrganizeTimelineBlocks(org.photos, org.burstClusters),
+    [org.burstClusters, org.photos],
   );
-  const keepPhotos = useMemo(
-    () => org.photos.filter((p) => (org.decisions[p.localId] ?? "keep") === "keep"),
-    [org.decisions, org.photos],
+  const burstBlocks = useMemo(
+    () => timelineBlocks.filter((b) => b.kind === "burst"),
+    [timelineBlocks],
   );
-  const protectedPhotos = useMemo(
-    () => org.photos.filter((p) => org.decisions[p.localId] === "protected"),
-    [org.decisions, org.photos],
-  );
+  const photoPlaces = org.dayContext?.photoPlaces ?? {};
+  const photoTimeZones = org.dayContext?.photoTimeZones ?? {};
+  const shouldWindowGrid = org.photos.length > 240;
+
+  const photoById = useMemo(() => new Map(org.photos.map((p) => [p.localId, p])), [org.photos]);
+  const frozenFilteredPhotos = useMemo(() => {
+    if (filter !== "delete" && filter !== "keep" && filter !== "protected") return [];
+    const ids =
+      frozenFilterIds && frozenFilterIds.filter === filter
+        ? frozenFilterIds.ids
+        : computeSubsetIds(filter);
+    return ids.map((id) => photoById.get(id)).filter((p): p is AlbumPhoto => p !== undefined);
+  }, [computeSubsetIds, filter, frozenFilterIds, photoById]);
 
   const inspectPhoto = useMemo(
     () => (inspectPhotoId ? (org.photos.find((p) => p.localId === inspectPhotoId) ?? null) : null),
@@ -492,6 +905,14 @@ export function OrganizeDayView() {
         </div>
       </LayerCard>
 
+      {org.canUseBridge && org.activeDayKey ? (
+        <DayContextStrip
+          context={org.dayContext}
+          loading={org.loadingDayContext && org.photos.length > 0}
+          hasPhotos={org.photos.length > 0}
+        />
+      ) : null}
+
       {!org.canUseBridge ? (
         <Banner
           tone="warning"
@@ -547,148 +968,6 @@ export function OrganizeDayView() {
         />
       ) : null}
 
-      {org.commitResult ? (
-        <LayerCard
-          padding="sm"
-          className={
-            org.commitResult.cloud.triageStatus === "done"
-              ? "border-basalt-success/50 bg-basalt-success/5"
-              : "border-basalt-warning/50 bg-basalt-warning/5"
-          }
-        >
-          <div className="flex flex-col gap-basalt-space-lg md:flex-row md:items-center md:justify-between">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-basalt-sm font-semibold text-basalt-foreground">
-                <CheckCircle2
-                  aria-hidden="true"
-                  className={
-                    org.commitResult.cloud.triageStatus === "done"
-                      ? "size-4 text-basalt-success"
-                      : "size-4 text-basalt-warning"
-                  }
-                />
-                <span>
-                  {org.commitResult.cloud.triageStatus === "done"
-                    ? `${org.commitResult.dayKey} 已同步`
-                    : `${org.commitResult.dayKey} 已保存（${org.commitResult.cloud.pendingCurationCount} 组待确认）`}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-basalt-xs tabular-nums text-basalt-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <Check aria-hidden="true" className="size-3 text-basalt-success" />
-                  保留 {org.commitResult.cloud.appliedKeepIds.length}（共{" "}
-                  {org.commitResult.cloud.humanKeepCount ?? org.commitResult.cloud.keepCount}）
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Trash2 aria-hidden="true" className="size-3 text-basalt-danger" />
-                  待删 {org.commitResult.cloud.appliedDeleteIds.length}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <CloudUpload aria-hidden="true" className="size-3" />
-                  上传 {org.commitResult.bridge.uploadedMedia}
-                </span>
-                {(() => {
-                  const humanStaged =
-                    org.commitResult.cloud.humanStagedDeleteCount ??
-                    org.commitResult.cloud.stagedDeleteCount;
-                  const aiOnlyStaged = Math.max(
-                    0,
-                    org.commitResult.cloud.stagedDeleteCount - humanStaged,
-                  );
-                  return (
-                    <>
-                      {humanStaged > 0 ? <span>待删队列 {humanStaged}</span> : null}
-                      {aiOnlyStaged > 0 ? <span>AI 待确认 {aiOnlyStaged}</span> : null}
-                    </>
-                  );
-                })()}
-                {(org.commitResult.cloud.undecidedCount ?? 0) > 0 ? (
-                  <span>未确认 {org.commitResult.cloud.undecidedCount}</span>
-                ) : null}
-                {org.commitResult.cloud.skippedProtectedCount > 0 ? (
-                  <span className="inline-flex items-center gap-1">
-                    <Shield aria-hidden="true" className="size-3" />
-                    受保护跳过 {org.commitResult.cloud.skippedProtectedCount}
-                  </span>
-                ) : null}
-              </div>
-              {org.commitResult.bridgeSkippedProtectedIds.length > 0 ? (
-                <p className="inline-flex items-center gap-1 text-basalt-xs font-medium text-basalt-warning">
-                  <Shield aria-hidden="true" className="size-3.5 shrink-0" />
-                  {org.commitResult.bridgeSkippedProtectedIds.length} 张本机已保护，已跳过
-                </p>
-              ) : null}
-              {org.commitResult.unconfirmedDeleteJobs.length > 0 ? (
-                <p className="text-basalt-xs font-medium text-basalt-warning">
-                  {org.commitResult.lockedReceiptDeleteIds.length > 0
-                    ? `未确认任务 ${org.commitResult.unconfirmedDeleteJobs
-                        .map((j) => `#${j.jobId}`)
-                        .join("、")} · ${org.commitResult.lockedReceiptDeleteIds.length} 张锁定`
-                    : `未确认任务 ${org.commitResult.unconfirmedDeleteJobs
-                        .map((j) => `#${j.jobId}`)
-                        .join("、")} · 待补传回执`}
-                </p>
-              ) : null}
-              {org.deleteNowStatus ? (
-                <p className="text-basalt-xs font-medium text-basalt-success">
-                  {org.deleteNowStatus}
-                </p>
-              ) : null}
-              {org.deleteNowError ? (
-                <p className="text-basalt-xs font-medium text-basalt-danger">
-                  {org.deleteNowError}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-basalt-space-md">
-              {org.commitResult.pendingDeleteIds.length > 0 ? (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={org.dayBusy}
-                  onClick={() => void org.executeStagedDeletesNow()}
-                >
-                  {org.deletingNow ? (
-                    <Spinner size="sm" className="mr-1.5" />
-                  ) : (
-                    <Trash2 aria-hidden="true" className="mr-1.5 size-3.5" />
-                  )}
-                  {org.commitResult.pendingDeleteIds.length > MAX_DELETE_JOB_BATCH_SIZE
-                    ? `立即删除（本批 ${MAX_DELETE_JOB_BATCH_SIZE}/${org.commitResult.pendingDeleteIds.length}）`
-                    : `立即删除（${org.commitResult.pendingDeleteIds.length}）`}
-                </Button>
-              ) : null}
-              {org.commitResult.pendingDeleteIds.length > 0 ||
-              org.commitResult.lockedReceiptDeleteIds.length > 0 ||
-              org.commitResult.unconfirmedDeleteJobs.length > 0 ? (
-                <Button asChild size="sm" variant="outline">
-                  <Link to="/staging">待删队列</Link>
-                </Button>
-              ) : null}
-              <Button asChild size="sm" variant="secondary">
-                <Link to={`/day/${org.commitResult.dayKey}`}>
-                  <BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
-                  单日剧场
-                </Link>
-              </Button>
-              {org.nextUnorganizedDayKey ? (
-                <Button
-                  size="sm"
-                  variant="default"
-                  onClick={() => {
-                    if (org.nextUnorganizedDayKey) goToDay(org.nextUnorganizedDayKey);
-                  }}
-                >
-                  下一天
-                  <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </LayerCard>
-      ) : null}
-
       {org.loadingPhotos || (org.calendarLoading && !org.activeDayKey) ? (
         <LayerCard>
           <LayerCard.Body className="flex items-center justify-center gap-3 py-16 text-basalt-sm text-basalt-muted-foreground">
@@ -716,38 +995,49 @@ export function OrganizeDayView() {
               padding="sm"
               className="flex flex-wrap items-center justify-between gap-basalt-space-md"
             >
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                 <Button
                   size="sm"
                   variant={filter === "all" ? "default" : "ghost"}
-                  onClick={() => setFilter("all")}
+                  onClick={() => selectFilter("all")}
                 >
                   全部 {org.summaryCounts.total}
                 </Button>
+                {org.burstClusters.length > 0 ? (
+                  <Button
+                    size="sm"
+                    variant={filter === "burst" ? "secondary" : "ghost"}
+                    onClick={() => selectFilter("burst")}
+                  >
+                    <Layers aria-hidden="true" className="mr-1 size-3.5" />
+                    连拍组 {org.burstClusters.length}
+                  </Button>
+                ) : null}
                 <Button
                   size="sm"
                   variant={filter === "delete" ? "destructive" : "ghost"}
-                  onClick={() => setFilter("delete")}
+                  onClick={() => selectFilter("delete")}
                 >
-                  建议清理 {org.summaryCounts.deleteCount}
+                  待清理 {org.summaryCounts.deleteCount}
                 </Button>
                 <Button
                   size="sm"
                   variant={filter === "keep" ? "secondary" : "ghost"}
-                  onClick={() => setFilter("keep")}
+                  onClick={() => selectFilter("keep")}
                 >
                   保留 {org.summaryCounts.keepCount}
                 </Button>
                 <Button
                   size="sm"
                   variant={filter === "protected" ? "secondary" : "ghost"}
-                  onClick={() => setFilter("protected")}
+                  onClick={() => selectFilter("protected")}
                 >
                   受保护 {org.summaryCounts.protectedCount}
                 </Button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-basalt-space-md">
+              {/* P3-3: Keep toolbar action count invariant across decision toggles so height never shifts */}
+              <div className="flex shrink-0 items-center gap-1.5">
                 {org.analysis ? (
                   <Button
                     size="sm"
@@ -759,108 +1049,285 @@ export function OrganizeDayView() {
                     恢复 AI 推荐
                   </Button>
                 ) : null}
-                {org.summaryCounts.deleteCount > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={org.dayBusy}
-                    onClick={org.keepAllPhotos}
-                  >
-                    <Check aria-hidden="true" className="mr-1 size-3.5" />
-                    全部保留
-                  </Button>
-                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={org.dayBusy || org.summaryCounts.deleteCount === 0}
+                  onClick={org.keepAllPhotos}
+                >
+                  <Check aria-hidden="true" className="mr-1 size-3.5" />
+                  全部保留
+                </Button>
               </div>
             </LayerCard>
 
-            {/* Priority Review Zone: AI Suggested Deletes (1-click rescue back to Keep!) */}
-            {(filter === "all" || filter === "delete") && deletePhotos.length > 0 ? (
-              <section
-                aria-label="AI 建议清理区"
-                className="space-y-basalt-space-lg rounded-basalt-lg border border-dashed border-basalt-danger/45 bg-basalt-danger/[0.03] p-basalt-card"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
-                  <div className="flex items-center gap-2">
-                    <Trash2 aria-hidden="true" className="size-4 text-basalt-danger" />
-                    <h2 className="text-basalt-base font-semibold text-basalt-foreground">
-                      建议清理（{deletePhotos.length}）
-                    </h2>
-                  </div>
-                  <span className="text-basalt-xs text-basalt-muted-foreground">点击勾回保留</span>
-                </div>
-
-                <MasonryGrid
-                  items={deletePhotos}
-                  variant="action"
-                  getKey={(photo) => photo.localId}
-                  getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
-                  renderItem={(photo) => (
-                    <OrganizePhotoTile
-                      photo={photo}
-                      decision="stage_delete"
-                      verdict={org.verdictById.get(photo.localId)}
+            {/* Unified In-Place Chronological Flow (all) & Burst-Only View */}
+            {filter === "all" ? (
+              <div aria-label="当日照片工作台" className="space-y-basalt-layout">
+                {timelineBlocks.map((block) =>
+                  block.kind === "burst" ? (
+                    <BurstClusterSection
+                      key={block.key}
+                      burstIndex={block.burstIndex}
+                      segmentIndex={block.segmentIndex}
+                      totalSegments={block.totalSegments}
+                      cluster={block.cluster}
+                      photos={block.photos}
+                      allClusterPhotos={block.allClusterPhotos}
+                      decisions={org.decisions}
+                      verdictById={org.verdictById}
+                      photoPlaces={photoPlaces}
+                      photoTimeZones={photoTimeZones}
+                      enableWindowing={shouldWindowGrid}
                       disabled={org.dayBusy}
-                      onToggle={() => org.togglePhotoDecision(photo.localId)}
-                      onInspect={() => setInspectPhotoId(photo.localId)}
+                      onTogglePhoto={org.togglePhotoDecision}
+                      onInspectPhoto={setInspectPhotoId}
+                      onKeepWinner={org.applyBurstKeepWinner}
+                      onKeepAll={org.applyBurstKeepAll}
+                      onDeleteAll={org.applyBurstDeleteAll}
                     />
-                  )}
-                />
-              </section>
-            ) : filter === "delete" ? (
+                  ) : (
+                    <MasonryGrid
+                      key={block.key}
+                      items={block.photos}
+                      variant="action"
+                      enableWindowing={shouldWindowGrid}
+                      getKey={(photo) => photo.localId}
+                      getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
+                      renderItem={(photo) => (
+                        <OrganizePhotoTile
+                          photo={photo}
+                          decision={org.decisions[photo.localId] ?? "keep"}
+                          verdict={org.verdictById.get(photo.localId)}
+                          placeLabel={photoPlaces[photo.localId] ?? photo.placeLabel}
+                          tzOffsetSec={photoTimeZones[photo.localId] ?? photo.captureTzOffset}
+                          disabled={org.dayBusy}
+                          onToggle={() => org.togglePhotoDecision(photo.localId)}
+                          onInspect={() => setInspectPhotoId(photo.localId)}
+                        />
+                      )}
+                    />
+                  ),
+                )}
+              </div>
+            ) : filter === "burst" ? (
+              burstBlocks.length > 0 ? (
+                <div aria-label="连拍组列表" className="space-y-basalt-layout">
+                  {burstBlocks.map((block) => (
+                    <BurstClusterSection
+                      key={block.key}
+                      burstIndex={block.burstIndex}
+                      segmentIndex={block.segmentIndex}
+                      totalSegments={block.totalSegments}
+                      cluster={block.cluster}
+                      photos={block.photos}
+                      allClusterPhotos={block.allClusterPhotos}
+                      decisions={org.decisions}
+                      verdictById={org.verdictById}
+                      photoPlaces={photoPlaces}
+                      photoTimeZones={photoTimeZones}
+                      enableWindowing={shouldWindowGrid}
+                      disabled={org.dayBusy}
+                      onTogglePhoto={org.togglePhotoDecision}
+                      onInspectPhoto={setInspectPhotoId}
+                      onKeepWinner={org.applyBurstKeepWinner}
+                      onKeepAll={org.applyBurstKeepAll}
+                      onDeleteAll={org.applyBurstDeleteAll}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <LayerCard>
+                  <LayerCard.Empty
+                    title="当日无连拍组"
+                    icon={<Layers aria-hidden="true" className="size-5" />}
+                  />
+                </LayerCard>
+              )
+            ) : frozenFilteredPhotos.length === 0 ? (
               <LayerCard>
                 <LayerCard.Empty
-                  title="无待清理照片"
+                  title={
+                    filter === "delete"
+                      ? "无待清理照片"
+                      : filter === "protected"
+                        ? "无受保护照片"
+                        : "无保留照片"
+                  }
                   icon={<Sparkles aria-hidden="true" className="size-5" />}
                 />
               </LayerCard>
-            ) : null}
-
-            {/* Kept & Protected Photos Grid */}
-            {filter === "all" || filter === "keep" || filter === "protected" ? (
-              <section aria-label="保留与受保护照片" className="space-y-basalt-space-lg">
-                <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
-                  <h2 className="text-basalt-base font-semibold text-basalt-foreground">
-                    {filter === "protected"
-                      ? `受保护照片（${protectedPhotos.length} 张）`
-                      : filter === "keep"
-                        ? `保留照片（${keepPhotos.length} 张）`
-                        : `保留与受保护（${keepPhotos.length + protectedPhotos.length} 张）`}
-                  </h2>
-                  {org.summaryCounts.rescuedCount > 0 ? (
-                    <Badge tone="success" variant="soft">
-                      已手动勾回 {org.summaryCounts.rescuedCount} 张
-                    </Badge>
-                  ) : null}
-                </div>
-
-                <MasonryGrid
-                  items={
-                    filter === "protected"
-                      ? protectedPhotos
-                      : filter === "keep"
-                        ? keepPhotos
-                        : [...keepPhotos, ...protectedPhotos]
-                  }
-                  variant="action"
-                  getKey={(photo) => photo.localId}
-                  getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
-                  renderItem={(photo) => (
-                    <OrganizePhotoTile
-                      photo={photo}
-                      decision={org.decisions[photo.localId] ?? "keep"}
-                      verdict={org.verdictById.get(photo.localId)}
-                      disabled={org.dayBusy}
-                      onToggle={() => org.togglePhotoDecision(photo.localId)}
-                      onInspect={() => setInspectPhotoId(photo.localId)}
-                    />
-                  )}
-                />
-              </section>
-            ) : null}
+            ) : (
+              <MasonryGrid
+                items={frozenFilteredPhotos}
+                variant="action"
+                enableWindowing={shouldWindowGrid}
+                getKey={(photo) => photo.localId}
+                getWeight={(photo) => photoMasonryWeight(photo, 0.32)}
+                renderItem={(photo) => (
+                  <OrganizePhotoTile
+                    photo={photo}
+                    decision={org.decisions[photo.localId] ?? "keep"}
+                    verdict={org.verdictById.get(photo.localId)}
+                    placeLabel={photoPlaces[photo.localId] ?? photo.placeLabel}
+                    tzOffsetSec={photoTimeZones[photo.localId] ?? photo.captureTzOffset}
+                    disabled={org.dayBusy}
+                    onToggle={() => org.togglePhotoDecision(photo.localId)}
+                    onInspect={() => setInspectPhotoId(photo.localId)}
+                  />
+                )}
+              />
+            )}
           </div>
 
-          {/* Right Sticky Panel: Story Editor + Cloud Sync One-Click Commit */}
-          <aside className="xl:sticky xl:top-0">
+          {/* Right Sticky Panel: Post-Commit Status + Story Editor + Cloud Sync One-Click Commit */}
+          {/* P3-2: Keeping commitResult in the right panel guarantees clearing it on first post-commit
+              photo toggle NEVER shifts the left photo waterfall vertically on desktop or mobile! */}
+          <aside className="space-y-basalt-layout xl:sticky xl:top-0">
+            {org.commitResult ? (
+              <LayerCard
+                padding="sm"
+                className={
+                  org.commitResult.cloud.triageStatus === "done"
+                    ? "border-basalt-success/50 bg-basalt-success/5"
+                    : "border-basalt-warning/50 bg-basalt-warning/5"
+                }
+              >
+                <div className="space-y-basalt-space-md">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-basalt-sm font-semibold text-basalt-foreground">
+                      <CheckCircle2
+                        aria-hidden="true"
+                        className={
+                          org.commitResult.cloud.triageStatus === "done"
+                            ? "size-4 text-basalt-success"
+                            : "size-4 text-basalt-warning"
+                        }
+                      />
+                      <span>
+                        {org.commitResult.cloud.triageStatus === "done"
+                          ? `${org.commitResult.dayKey} 已同步`
+                          : `${org.commitResult.dayKey} 已保存（${org.commitResult.cloud.pendingCurationCount} 组待确认）`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                      <span className="inline-flex items-center gap-1">
+                        <Check aria-hidden="true" className="size-3 text-basalt-success" />
+                        保留 {org.commitResult.cloud.appliedKeepIds.length}（共{" "}
+                        {org.commitResult.cloud.humanKeepCount ?? org.commitResult.cloud.keepCount}
+                        ）
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Trash2 aria-hidden="true" className="size-3 text-basalt-danger" />
+                        待删 {org.commitResult.cloud.appliedDeleteIds.length}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <CloudUpload aria-hidden="true" className="size-3" />
+                        上传 {org.commitResult.bridge.uploadedMedia}
+                      </span>
+                      {(() => {
+                        const humanStaged =
+                          org.commitResult.cloud.humanStagedDeleteCount ??
+                          org.commitResult.cloud.stagedDeleteCount;
+                        const aiOnlyStaged = Math.max(
+                          0,
+                          org.commitResult.cloud.stagedDeleteCount - humanStaged,
+                        );
+                        return (
+                          <>
+                            {humanStaged > 0 ? <span>待删队列 {humanStaged}</span> : null}
+                            {aiOnlyStaged > 0 ? <span>AI 待确认 {aiOnlyStaged}</span> : null}
+                          </>
+                        );
+                      })()}
+                      {(org.commitResult.cloud.undecidedCount ?? 0) > 0 ? (
+                        <span>未确认 {org.commitResult.cloud.undecidedCount}</span>
+                      ) : null}
+                      {org.commitResult.cloud.skippedProtectedCount > 0 ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Shield aria-hidden="true" className="size-3" />
+                          受保护跳过 {org.commitResult.cloud.skippedProtectedCount}
+                        </span>
+                      ) : null}
+                    </div>
+                    {org.commitResult.bridgeSkippedProtectedIds.length > 0 ? (
+                      <p className="inline-flex items-center gap-1 text-basalt-xs font-medium text-basalt-warning">
+                        <Shield aria-hidden="true" className="size-3.5 shrink-0" />
+                        {org.commitResult.bridgeSkippedProtectedIds.length} 张本机已保护，已跳过
+                      </p>
+                    ) : null}
+                    {org.commitResult.unconfirmedDeleteJobs.length > 0 ? (
+                      <p className="text-basalt-xs font-medium text-basalt-warning">
+                        {org.commitResult.lockedReceiptDeleteIds.length > 0
+                          ? `未确认任务 ${org.commitResult.unconfirmedDeleteJobs
+                              .map((j) => `#${j.jobId}`)
+                              .join(
+                                "、",
+                              )} · ${org.commitResult.lockedReceiptDeleteIds.length} 张锁定`
+                          : `未确认任务 ${org.commitResult.unconfirmedDeleteJobs
+                              .map((j) => `#${j.jobId}`)
+                              .join("、")} · 待补传回执`}
+                      </p>
+                    ) : null}
+                    {org.deleteNowStatus ? (
+                      <p className="text-basalt-xs font-medium text-basalt-success">
+                        {org.deleteNowStatus}
+                      </p>
+                    ) : null}
+                    {org.deleteNowError ? (
+                      <p className="text-basalt-xs font-medium text-basalt-danger">
+                        {org.deleteNowError}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {org.commitResult.pendingDeleteIds.length > 0 ? (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={org.dayBusy}
+                        onClick={() => void org.executeStagedDeletesNow()}
+                      >
+                        {org.deletingNow ? (
+                          <Spinner size="sm" className="mr-1.5" />
+                        ) : (
+                          <Trash2 aria-hidden="true" className="mr-1.5 size-3.5" />
+                        )}
+                        {org.commitResult.pendingDeleteIds.length > MAX_DELETE_JOB_BATCH_SIZE
+                          ? `立即删除（本批 ${MAX_DELETE_JOB_BATCH_SIZE}/${org.commitResult.pendingDeleteIds.length}）`
+                          : `立即删除（${org.commitResult.pendingDeleteIds.length}）`}
+                      </Button>
+                    ) : null}
+                    {org.commitResult.pendingDeleteIds.length > 0 ||
+                    org.commitResult.lockedReceiptDeleteIds.length > 0 ||
+                    org.commitResult.unconfirmedDeleteJobs.length > 0 ? (
+                      <Button asChild size="sm" variant="outline">
+                        <Link to="/staging">待删队列</Link>
+                      </Button>
+                    ) : null}
+                    <Button asChild size="sm" variant="secondary">
+                      <Link to={`/day/${org.commitResult.dayKey}`}>
+                        <BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
+                        单日剧场
+                      </Link>
+                    </Button>
+                    {org.nextUnorganizedDayKey ? (
+                      <Button
+                        size="sm"
+                        variant="default"
+                        onClick={() => {
+                          if (org.nextUnorganizedDayKey) goToDay(org.nextUnorganizedDayKey);
+                        }}
+                      >
+                        下一天
+                        <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </LayerCard>
+            ) : null}
             <LayerCard>
               <LayerCard.Body className="space-y-basalt-layout-sm">
                 <div className="flex items-center justify-between gap-2">
@@ -1124,8 +1591,14 @@ export function OrganizeDayView() {
                 <DialogTitle className="font-mono">{inspectPhoto.filename}</DialogTitle>
                 <DialogDescription>
                   {inspectPhoto.dayKey}{" "}
-                  {formatTimeOfDay(inspectPhoto.creationTs, inspectPhoto.captureTzOffset)} ·{" "}
-                  {inspectPhoto.pixelWidth}×{inspectPhoto.pixelHeight}
+                  {formatTimeOfDay(
+                    inspectPhoto.creationTs,
+                    photoTimeZones[inspectPhoto.localId] ?? inspectPhoto.captureTzOffset,
+                  )}{" "}
+                  · {inspectPhoto.pixelWidth}×{inspectPhoto.pixelHeight}
+                  {photoPlaces[inspectPhoto.localId] || inspectPhoto.placeLabel
+                    ? ` · ${photoPlaces[inspectPhoto.localId] ?? inspectPhoto.placeLabel}`
+                    : ""}
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-basalt-layout">

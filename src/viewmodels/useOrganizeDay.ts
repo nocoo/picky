@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AlbumPhoto,
+  BurstCluster,
   DayCasSnapshot,
   DayDetailResponse,
   DaySummary,
@@ -11,6 +12,7 @@ import { MAX_DELETE_JOB_BATCH_SIZE } from "../models/curation.ts";
 import {
   type BridgeDayCalendarItem,
   type CloudOrganizeCommitResult,
+  type DayContextInfo,
   type DayOrganizeAnalysis,
   type DayOrganizeBridgeCommitResult,
   type DayOrganizePhotoVerdict,
@@ -19,6 +21,7 @@ import {
   type StoryModelId,
   buildInitialOrganizeDecisions,
   isOrganizePhotoProtected,
+  resolveOrganizeBurstClusters,
   validateOrganizeCommitDraft,
 } from "../models/organize.ts";
 import { useBridgeSession } from "./BridgeSessionContext.tsx";
@@ -111,6 +114,7 @@ interface LoadedDaySnapshot {
   readonly libraryId: string | null;
   readonly photos: readonly AlbumPhoto[];
   readonly existingCloudDay: DaySummary | null;
+  readonly cloudBurstClusters: readonly BurstCluster[];
   readonly dayCas: DayCasSnapshot;
 }
 
@@ -176,6 +180,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     forceOfflinePreview,
     refreshBridgeStatus,
     fetchBridgeDayAssets,
+    fetchBridgeDayContext,
     fetchBridgeDayCalendar,
     analyzeBridgeDay,
     commitBridgeDay,
@@ -212,6 +217,8 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
   const [analysis, setAnalysis] = useState<DayOrganizeAnalysis | null>(null);
   const [analyzingSeq, setAnalyzingSeq] = useState<number | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [dayContext, setDayContext] = useState<DayContextInfo | null>(null);
+  const [loadingDayContext, setLoadingDayContext] = useState(false);
 
   const [decisions, setDecisions] = useState<Record<string, OrganizePhotoDecision>>({});
   const [storyTitle, setStoryTitleState] = useState("");
@@ -251,6 +258,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
   }, []);
 
   const dayLoadAbortRef = useRef<AbortController | null>(null);
+  const contextAbortRef = useRef<AbortController | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const calendarMoreAbortRef = useRef<AbortController | null>(null);
   const calendarGenRef = useRef(0);
@@ -258,6 +266,22 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
   const autoTriggeredSeqRef = useRef<number | null>(null);
   const activeDaySeqRef = useRef(0);
   const editRevisionRef = useRef(0);
+  // Dedicated placeSummary & context version/priority guards (P1-3, P2-5, P2-6)
+  const placeSummaryUserEditedRef = useRef(false);
+  const commitPlaceLockRef = useRef<{
+    readonly daySeq: number;
+    readonly state: "idle" | "in_flight" | "succeeded";
+  }>({ daySeq: 0, state: "idle" });
+  const latestDayContextPlaceRef = useRef<{
+    readonly daySeq: number;
+    readonly place: string | null;
+  }>({ daySeq: 0, place: null });
+  const contextVersionRef = useRef(0);
+  const contextSourceRef = useRef<{
+    readonly daySeq: number;
+    readonly source: "none" | "get" | "ai";
+    readonly version: number;
+  }>({ daySeq: 0, source: "none", version: 0 });
 
   const snapshotMatchesActive =
     loadedSnapshot !== null &&
@@ -474,6 +498,26 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
         }
 
         setAnalysis(res);
+        if (res.dayContext) {
+          // AI-returned context is authoritative for this day; cancel any slower GET /context so it
+          // can never overwrite fresher AI results (P1-3).
+          contextAbortRef.current?.abort();
+          contextAbortRef.current = null;
+          contextVersionRef.current += 1;
+          contextSourceRef.current = {
+            daySeq: expectedSeq,
+            source: "ai",
+            version: contextVersionRef.current,
+          };
+          setDayContext(res.dayContext);
+          if (res.dayContext.placeSummary) {
+            latestDayContextPlaceRef.current = {
+              daySeq: expectedSeq,
+              place: res.dayContext.placeSummary,
+            };
+          }
+          setLoadingDayContext(false);
+        }
         if (!snapshot.libraryId && res.libraryId) {
           setLoadedSnapshot((prev) =>
             prev && prev.daySeq === expectedSeq
@@ -486,7 +530,12 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
           setDecisions(buildInitialOrganizeDecisions(snapshot.photos, res));
           setStoryTitleState(res.story.title);
           setStoryBodyState(res.story.body);
-          setPlaceSummaryState(res.story.placeSummary ?? "");
+          if (!placeSummaryUserEditedRef.current) {
+            const candidatePlace = res.story.placeSummary ?? res.dayContext?.placeSummary ?? null;
+            if (candidatePlace) {
+              setPlaceSummaryState(candidatePlace);
+            }
+          }
           setKeyActivitiesState([...res.story.keyActivities]);
           setMoodTagsState([...res.story.moodTags]);
           setHighlightIdsState([...res.story.highlightIds]);
@@ -494,6 +543,17 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
           setStorySourceTier(res.story.tier === "deep" ? "deep" : "standard");
           setScenes(res.scenes);
           setUserEdited(false);
+        } else if (
+          !placeSummaryUserEditedRef.current &&
+          !(
+            commitPlaceLockRef.current.daySeq === expectedSeq &&
+            commitPlaceLockRef.current.state !== "idle"
+          )
+        ) {
+          const candidatePlace = res.story.placeSummary ?? res.dayContext?.placeSummary ?? null;
+          if (candidatePlace) {
+            setPlaceSummaryState((prev) => (prev.trim().length === 0 ? candidatePlace : prev));
+          }
         }
       } catch (err) {
         if (
@@ -514,6 +574,8 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
   // Load selected day's photos from Bridge + existing cloud story into an atomic LoadedDaySnapshot.
   useEffect(() => {
     dayLoadAbortRef.current?.abort();
+    contextAbortRef.current?.abort();
+    contextAbortRef.current = null;
     analyzeAbortRef.current?.abort();
 
     const seq = activeDaySeqRef.current + 1;
@@ -521,6 +583,10 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     setDaySeq(seq);
     autoTriggeredSeqRef.current = null;
     editRevisionRef.current = 0;
+    placeSummaryUserEditedRef.current = false;
+    commitPlaceLockRef.current = { daySeq: seq, state: "idle" };
+    latestDayContextPlaceRef.current = { daySeq: seq, place: null };
+    contextSourceRef.current = { daySeq: seq, source: "none", version: 0 };
 
     // P1-5: Immediately clear loadedSnapshot on day switch so Day A's data can NEVER leak into Day B!
     setLoadedSnapshot(null);
@@ -528,6 +594,9 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     setDecisions({});
     setAnalysis(null);
     setAnalyzeError(null);
+    setDayContext(null);
+    setLoadingDayContext(false);
+    setPlaceSummaryState("");
     commitResultIdRef.current = null;
     setCommitResult(null);
     setCommitError(null);
@@ -550,8 +619,47 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
 
     const controller = new AbortController();
     dayLoadAbortRef.current = controller;
+    const contextController = new AbortController();
+    contextAbortRef.current = contextController;
     setLoadingPhotos(true);
     setPhotosError(null);
+
+    // Fetch rich day context (GPS reverse geocoding, solar/lunar, solar term, historical weather)
+    // in parallel without blocking photo grid rendering.
+    const ctxReqVersion = ++contextVersionRef.current;
+    setLoadingDayContext(true);
+    void fetchBridgeDayContext(activeDayKey, contextController.signal)
+      .then((ctx) => {
+        if (contextController.signal.aborted || activeDaySeqRef.current !== seq) return;
+        // P1-3: Never let a slower GET /context overwrite fresher AI context or a newer version.
+        const current = contextSourceRef.current;
+        if (
+          current.daySeq === seq &&
+          (current.source === "ai" || current.version > ctxReqVersion)
+        ) {
+          return;
+        }
+        contextSourceRef.current = { daySeq: seq, source: "get", version: ctxReqVersion };
+        setDayContext(ctx);
+        const resolvedPlace = ctx.placeSummary;
+        if (resolvedPlace) {
+          latestDayContextPlaceRef.current = { daySeq: seq, place: resolvedPlace };
+        }
+        // P2-5 & P2-6: Auto-fill empty placeSummary unless user edited it OR a commit is active/succeeded.
+        const lockedByCommit =
+          commitPlaceLockRef.current.daySeq === seq && commitPlaceLockRef.current.state !== "idle";
+        if (resolvedPlace && !placeSummaryUserEditedRef.current && !lockedByCommit) {
+          setPlaceSummaryState((prev) => (prev.trim().length === 0 ? resolvedPlace : prev));
+        }
+      })
+      .catch(() => {
+        // Non-fatal: day context degrades gracefully if offline or unavailable.
+      })
+      .finally(() => {
+        if (activeDaySeqRef.current === seq && !contextController.signal.aborted) {
+          setLoadingDayContext(false);
+        }
+      });
 
     void (async () => {
       try {
@@ -640,6 +748,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
           libraryId: bridgeDay.libraryId ?? bridgeHealth?.libraryId ?? null,
           photos: hydratedPhotos,
           existingCloudDay: cloudDay,
+          cloudBurstClusters: cloudDetail?.burstClusters ?? [],
           dayCas,
         });
         setDecisions(buildInitialOrganizeDecisions(hydratedPhotos, null));
@@ -651,7 +760,9 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
             cloudDay.rawStoryTitle ?? cloudDay.storyTitle ?? `${activeDayKey} 的生活记录`,
           );
           setStoryBodyState(cloudDay.rawStoryBody ?? cloudDay.storyBody ?? "");
-          setPlaceSummaryState(cloudDay.placeSummary ?? "");
+          if (!placeSummaryUserEditedRef.current) {
+            setPlaceSummaryState((prev) => (cloudDay.placeSummary ? cloudDay.placeSummary : prev));
+          }
           setKeyActivitiesState([...(cloudDay.rawKeyActivities ?? cloudDay.keyActivities)]);
           setMoodTagsState([...(cloudDay.rawMoodTags ?? cloudDay.moodTags)]);
           setHighlightIdsState([...(cloudDay.highlightIds ?? [])]);
@@ -678,7 +789,6 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
         } else {
           setStoryTitleState(`${activeDayKey} 的生活记录`);
           setStoryBodyState("");
-          setPlaceSummaryState("");
           setKeyActivitiesState([]);
           setMoodTagsState([]);
           setHighlightIdsState([]);
@@ -702,6 +812,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
 
     return () => {
       controller.abort();
+      contextController.abort();
       analyzeAbortRef.current?.abort();
     };
   }, [
@@ -709,6 +820,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     bridgeHealth?.libraryId,
     canUseBridge,
     fetchBridgeDayAssets,
+    fetchBridgeDayContext,
     reloadNonce,
     setDeleteNowError,
   ]);
@@ -787,6 +899,16 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     return map;
   }, [analysis]);
 
+  const burstClusters = useMemo(
+    () =>
+      resolveOrganizeBurstClusters(
+        photos,
+        analysis,
+        snapshotMatchesActive ? loadedSnapshot?.cloudBurstClusters : undefined,
+      ),
+    [analysis, loadedSnapshot?.cloudBurstClusters, photos, snapshotMatchesActive],
+  );
+
   const togglePhotoDecision = useCallback(
     (localId: string) => {
       if (dayBusy || !snapshotMatchesActive) return;
@@ -830,6 +952,51 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     });
     markUserEdited();
   }, [dayBusy, markUserEdited, photos, snapshotMatchesActive, verdictById]);
+
+  const applyBurstAction = useCallback(
+    (clusterId: string, mode: "keep_winner" | "keep_all" | "delete_all") => {
+      if (dayBusy || !snapshotMatchesActive) return;
+      const cluster = burstClusters.find((c) => c.id === clusterId);
+      if (!cluster) return;
+      const photoById = new Map(photos.map((p) => [p.localId, p]));
+      const winnerId = cluster.winnerPhotoId ?? cluster.photoIds[0] ?? null;
+      setDecisions((prev) => {
+        const next = { ...prev };
+        for (const id of cluster.photoIds) {
+          const photo = photoById.get(id);
+          if (!photo) continue;
+          const verdict = verdictById.get(id);
+          if (isOrganizePhotoProtected(photo, verdict) || prev[id] === "protected") {
+            next[id] = "protected";
+            continue;
+          }
+          if (mode === "keep_all") {
+            next[id] = "keep";
+          } else if (mode === "delete_all") {
+            next[id] = "stage_delete";
+          } else {
+            next[id] = id === winnerId ? "keep" : "stage_delete";
+          }
+        }
+        return next;
+      });
+      markUserEdited();
+    },
+    [burstClusters, dayBusy, markUserEdited, photos, snapshotMatchesActive, verdictById],
+  );
+
+  const applyBurstKeepWinner = useCallback(
+    (clusterId: string) => applyBurstAction(clusterId, "keep_winner"),
+    [applyBurstAction],
+  );
+  const applyBurstKeepAll = useCallback(
+    (clusterId: string) => applyBurstAction(clusterId, "keep_all"),
+    [applyBurstAction],
+  );
+  const applyBurstDeleteAll = useCallback(
+    (clusterId: string) => applyBurstAction(clusterId, "delete_all"),
+    [applyBurstAction],
+  );
 
   const summaryCounts = useMemo(() => {
     let keepCount = 0;
@@ -937,6 +1104,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     }
 
     setCommittingSeq(commitSeq);
+    commitPlaceLockRef.current = { daySeq: commitSeq, state: "in_flight" };
     setCommitError(null);
     setCommitVersionConflict(false);
     setDeleteNowStatus(null);
@@ -1249,9 +1417,20 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
             }
           : prev,
       );
+      commitPlaceLockRef.current = { daySeq: commitSeq, state: "succeeded" };
       setCalendarCloudDays((prev) => ({ ...prev, [commitDayKey]: updatedSummary }));
     } catch (err) {
       if (activeDaySeqRef.current !== commitSeq) return;
+      // P2-5: Release commit lock on failure and recover any GPS place that arrived during the failed commit!
+      commitPlaceLockRef.current = { daySeq: commitSeq, state: "idle" };
+      if (
+        !placeSummaryUserEditedRef.current &&
+        latestDayContextPlaceRef.current.daySeq === commitSeq &&
+        latestDayContextPlaceRef.current.place
+      ) {
+        const recoveredPlace = latestDayContextPlaceRef.current.place;
+        setPlaceSummaryState((prev) => (prev.trim().length === 0 ? recoveredPlace : prev));
+      }
       if (err instanceof ApiError && err.status === 409 && err.code === "VERSION_CONFLICT") {
         setCommitVersionConflict(true);
       }
@@ -1909,9 +2088,15 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     analyzing,
     analyzeError,
     startAiAnalysis,
+    dayContext,
+    loadingDayContext,
+    burstClusters,
     decisions,
     verdictById,
     togglePhotoDecision,
+    applyBurstKeepWinner,
+    applyBurstKeepAll,
+    applyBurstDeleteAll,
     applyAiRecommendations,
     keepAllPhotos,
     summaryCounts,
@@ -1930,6 +2115,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     placeSummary,
     setPlaceSummary: (val: string) => {
       if (dayBusy) return;
+      placeSummaryUserEditedRef.current = true;
       setPlaceSummaryState(val);
       markUserEdited();
     },

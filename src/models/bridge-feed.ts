@@ -12,6 +12,7 @@ export interface BridgeFeedAsset {
   readonly isScreenshot: boolean;
   readonly isLivePhoto: boolean;
   readonly isUserAdjusted: boolean;
+  readonly burstId?: string | null;
   readonly canDelete: boolean;
   readonly lat: number | null;
   readonly lng: number | null;
@@ -80,7 +81,7 @@ export function bridgeFeedAssetToAlbumPhoto(asset: BridgeFeedAsset): AlbumPhoto 
     isScreenshot: asset.isScreenshot,
     isFavorite: asset.isFavorite,
     adjustmentsState: asset.isUserAdjusted ? 1 : 0,
-    burstId: null,
+    burstId: asset.burstId ?? null,
     canDelete: asset.canDelete,
     lat: asset.lat,
     lng: asset.lng,
