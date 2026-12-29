@@ -6,6 +6,8 @@ describe("navigation model", () => {
     const allItems = NAV_GROUPS.flatMap((g) => g.items);
     const paths = allItems.map((item) => item.href);
     expect(paths).toContain("/");
+    expect(paths).toContain("/stories");
+    expect(paths).toContain("/organize");
     expect(paths).toContain("/day");
     expect(paths).toContain("/people");
     expect(paths).toContain("/curation");
@@ -17,10 +19,14 @@ describe("navigation model", () => {
     }
   });
 
-  test("resolves nested day paths back to single-day theater nav item", () => {
-    const item = findNavItem("/day/2026-11-28");
-    expect(item?.href).toBe("/day");
-    expect(item?.label).toBe("单日剧场");
+  test("resolves nested day and organize paths back to their primary nav items", () => {
+    const dayItem = findNavItem("/day/2026-11-28");
+    expect(dayItem?.href).toBe("/day");
+    expect(dayItem?.label).toBe("单日剧场");
+
+    const organizeItem = findNavItem("/organize/2026-11-28");
+    expect(organizeItem?.href).toBe("/organize");
+    expect(organizeItem?.label).toBe("每日整理");
   });
 
   test("does not match partial prefix segments like /daylight", () => {

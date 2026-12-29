@@ -21,6 +21,7 @@ import {
   MapPin,
   Sparkles,
   Users,
+  WandSparkles,
 } from "@nocoo/basalt/icons";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -151,7 +152,15 @@ export function DayTheaterView() {
   const fallbackHeading = dayKey ? formatDayHeading(dayKey) : "单日剧场";
 
   const dayNavActions = (
-    <div className="flex items-center gap-basalt-space-lg">
+    <div className="flex flex-wrap items-center gap-basalt-space-md">
+      {detail?.day.dayKey || dayKey ? (
+        <Button asChild size="sm" variant="default">
+          <Link to={`/organize/${detail?.day.dayKey ?? dayKey}`}>
+            <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+            AI 整理与编辑故事
+          </Link>
+        </Button>
+      ) : null}
       <Button
         size="sm"
         variant="secondary"

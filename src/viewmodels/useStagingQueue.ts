@@ -1,7 +1,6 @@
 import { toast } from "@nocoo/basalt";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  type ClaimDeleteJobResponse,
   type CompleteDeleteJobResponse,
   type CreateDeleteJobResponse,
   type DeleteJobRecord,
@@ -12,155 +11,21 @@ import {
 } from "../models/curation.ts";
 import { useBridgeSession } from "./BridgeSessionContext.tsx";
 import { ApiError, apiFetch, isAbortError } from "./api-client.ts";
+import {
+  type StoredJobReceipt,
+  type StoredJobRecovery,
+  type SubmitReceiptOutcome,
+  clearSharedRecovery,
+  executeProtocolV3ClaimedJob,
+  readAllSharedRecoveries,
+  saveSharedRecovery,
+  submitSharedProtocolV3Receipt,
+  subscribeSharedRecoveryStore,
+} from "./protocol-v3-delete.ts";
 
-const JOB_RECOVERY_KEY_PREFIX = "picky:delete-job-recovery:v2:";
-const BRIDGE_DELETE_TIMEOUT_MS = 60_000;
 const BRIDGE_STATUS_TIMEOUT_MS = 10_000;
 
-/**
- * P0-2: Only explicit pre-PhotoKit Swift Bridge error codes (paired with X-Picky-Bridge: 1 + valid
- * JSON) trigger `abort_claimed` (which Worker strictly gates on `phase = 'claimed'`). Post-consume
- * PhotoKit failures carry a signed `completionProof` and submit via `/complete`. Proxy 502/503/504,
- * EXECUTION_IN_PROGRESS, timeout, and network errors always preserve the running lock!
- */
-const PRE_EXECUTION_BRIDGE_ERROR_CODES = new Set([
-  "UNAUTHORIZED",
-  "BAD_REQUEST",
-  "DEVICE_MISMATCH",
-  "GRANT_EXPIRED",
-  "INVALID_GRANT",
-  "FULL_PHOTOS_ACCESS_REQUIRED",
-  "LIBRARY_IDENTITY_UNAVAILABLE",
-  "LIBRARY_MISMATCH",
-  "PROTECTION_CHANGED",
-  "BRIDGE_UPGRADE_REQUIRED",
-  "CLOUD_VERIFIER_UNAVAILABLE",
-  "CLOUD_CONSUME_UNREACHABLE",
-]);
-
-export interface StoredJobReceipt {
-  readonly status: "completed" | "failed";
-  readonly deviceId?: string;
-  readonly executionNonce?: string;
-  readonly executedAtMs?: number;
-  readonly completionProof?: string;
-  readonly deletedIds?: readonly string[];
-  readonly skippedIds?: readonly string[];
-  readonly errorMessage?: string;
-  readonly needsReconcile?: boolean;
-  readonly terminalConflictMessage?: string;
-}
-
-export interface StoredJobRecovery {
-  readonly jobId: number;
-  readonly claimIdempotencyKey: string;
-  readonly executionToken?: string;
-  readonly receipt?: StoredJobReceipt;
-  readonly updatedAt: number;
-}
-
-function makeRecoveryKey(jobId: number): string {
-  return `${JOB_RECOVERY_KEY_PREFIX}${jobId}`;
-}
-
-function recoveryRank(entry: StoredJobRecovery | undefined): number {
-  if (!entry) return 0;
-  if (entry.receipt?.terminalConflictMessage) return 4;
-  if (entry.receipt !== undefined) return 3;
-  if (entry.executionToken) return 2;
-  return 1;
-}
-
-function parseStoredRecovery(raw: string | null): StoredJobRecovery | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<StoredJobRecovery>;
-    if (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      typeof parsed.jobId === "number" &&
-      typeof parsed.claimIdempotencyKey === "string"
-    ) {
-      return parsed as StoredJobRecovery;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function readStoredRecovery(jobId: number): StoredJobRecovery | null {
-  try {
-    return parseStoredRecovery(window.localStorage.getItem(makeRecoveryKey(jobId)));
-  } catch {
-    return null;
-  }
-}
-
-// P3-1: Isolate JSON.parse/validation failures per key so a single corrupted localStorage entry
-// NEVER aborts scanning valid recovery receipts for other delete jobs!
-function readAllStoredRecoveries(): Map<number, StoredJobRecovery> {
-  const map = new Map<number, StoredJobRecovery>();
-  let length: number;
-  try {
-    length = window.localStorage.length;
-  } catch {
-    return map;
-  }
-  for (let i = 0; i < length; i += 1) {
-    try {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith(JOB_RECOVERY_KEY_PREFIX)) continue;
-      const entry = parseStoredRecovery(window.localStorage.getItem(key));
-      if (entry) {
-        map.set(entry.jobId, entry);
-      }
-    } catch {
-      // Skip malformed/unreadable single entry and continue scanning remaining jobs.
-    }
-  }
-  return map;
-}
-
-function pickMonotonicRecovery(
-  current: StoredJobRecovery | undefined,
-  incoming: StoredJobRecovery,
-): StoredJobRecovery {
-  if (!current) return incoming;
-  const curRank = recoveryRank(current);
-  const incRank = recoveryRank(incoming);
-  if (incRank < curRank) {
-    return current;
-  }
-  if (incRank === curRank && current.updatedAt > incoming.updatedAt) {
-    return current;
-  }
-  return incoming;
-}
-
-function persistRecoveryEntry(entry: StoredJobRecovery): boolean {
-  try {
-    window.localStorage.setItem(makeRecoveryKey(entry.jobId), JSON.stringify(entry));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function deleteRecoveryEntry(jobId: number): void {
-  try {
-    window.localStorage.removeItem(makeRecoveryKey(jobId));
-  } catch {
-    // Ignore storage removal errors.
-  }
-}
-
-type SubmitReceiptOutcome =
-  | { readonly kind: "synced"; readonly response: CompleteDeleteJobResponse }
-  | { readonly kind: "already_finalized" }
-  | { readonly kind: "needs_reconcile"; readonly message: string }
-  | { readonly kind: "retryable_error"; readonly message: string }
-  | { readonly kind: "terminal_conflict"; readonly message: string };
+export type { StoredJobReceipt, StoredJobRecovery };
 
 export function useStagingQueue() {
   const { session, bridgeOnline, bridgeHealth, forceOfflinePreview, refreshBridgeStatus } =
@@ -172,9 +37,9 @@ export function useStagingQueue() {
   const [error, setError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
-  // P2-5: Keep an in-memory map synced with per-job localStorage keys so storage failures
-  // never lose receipts and multiple tabs never overwrite each other's array.
-  const recoveryMapRef = useRef<Map<number, StoredJobRecovery>>(readAllStoredRecoveries());
+  // Backed by the shared Protocol v3 recovery store (localStorage + shared SPA in-memory fallback)
+  // so receipts created on `/organize` or `/staging` are always visible and recoverable.
+  const recoveryMapRef = useRef<Map<number, StoredJobRecovery>>(readAllSharedRecoveries());
   const [recoveryVersion, setRecoveryVersion] = useState(0);
   const [pendingReceipts, setPendingReceipts] = useState<readonly StoredJobRecovery[]>(() =>
     Array.from(recoveryMapRef.current.values()).filter((r) => r.receipt !== undefined),
@@ -185,38 +50,18 @@ export function useStagingQueue() {
   const seqRef = useRef(0);
 
   const syncPendingReceiptState = useCallback(() => {
-    const merged = new Map(recoveryMapRef.current);
-    for (const [id, entry] of readAllStoredRecoveries()) {
-      merged.set(id, pickMonotonicRecovery(merged.get(id), entry));
-    }
+    const merged = readAllSharedRecoveries();
     recoveryMapRef.current = merged;
     setRecoveryVersion((v) => v + 1);
     setPendingReceipts(Array.from(merged.values()).filter((r) => r.receipt !== undefined));
   }, []);
 
-  // P2-6: Read latest persisted state for this job before writing and NEVER allow a lower-phase
-  // record (e.g. a stale tab's claim start) to overwrite an existing signed receipt!
-  const saveRecovery = useCallback((entry: StoredJobRecovery): boolean => {
-    const latestDisk = readStoredRecovery(entry.jobId) ?? undefined;
-    const latestMem = recoveryMapRef.current.get(entry.jobId);
-    const highestExisting = latestDisk ? pickMonotonicRecovery(latestMem, latestDisk) : latestMem;
-    const winner = pickMonotonicRecovery(highestExisting, entry);
-    recoveryMapRef.current.set(winner.jobId, winner);
-    const persisted = winner === entry ? persistRecoveryEntry(winner) : true;
-    setRecoveryVersion((v) => v + 1);
-    setPendingReceipts(
-      Array.from(recoveryMapRef.current.values()).filter((r) => r.receipt !== undefined),
-    );
-    return persisted;
-  }, []);
+  useEffect(() => {
+    return subscribeSharedRecoveryStore(syncPendingReceiptState);
+  }, [syncPendingReceiptState]);
 
   const clearRecovery = useCallback((jobId: number) => {
-    recoveryMapRef.current.delete(jobId);
-    deleteRecoveryEntry(jobId);
-    setRecoveryVersion((v) => v + 1);
-    setPendingReceipts(
-      Array.from(recoveryMapRef.current.values()).filter((r) => r.receipt !== undefined),
-    );
+    clearSharedRecovery(jobId);
   }, []);
 
   const loadStaging = useCallback(async () => {
@@ -240,7 +85,6 @@ export function useStagingQueue() {
             .filter((j) => j.status === "queued" || j.status === "running")
             .map((j) => j.id),
         );
-        let promoted = false;
         for (const [id, entry] of recoveryMapRef.current.entries()) {
           if (entry.receipt?.needsReconcile && !activeJobIds.has(id)) {
             const finishedJob = res.deleteJobs.find((j) => j.id === id);
@@ -255,16 +99,8 @@ export function useStagingQueue() {
               },
               updatedAt: Date.now(),
             };
-            recoveryMapRef.current.set(id, updated);
-            persistRecoveryEntry(updated);
-            promoted = true;
+            saveSharedRecovery(updated);
           }
-        }
-        if (promoted) {
-          setRecoveryVersion((v) => v + 1);
-          setPendingReceipts(
-            Array.from(recoveryMapRef.current.values()).filter((r) => r.receipt !== undefined),
-          );
         }
       }
     } catch (err) {
@@ -277,104 +113,15 @@ export function useStagingQueue() {
     }
   }, []);
 
-  // P1-3: Strict classification by error code so conflicts/auth/transient errors NEVER drop
-  // receipts or falsely report sync success.
   const submitPersistedReceipt = useCallback(
     async (entry: StoredJobRecovery): Promise<SubmitReceiptOutcome> => {
-      const receipt = entry.receipt;
-      const executionToken = entry.executionToken;
-      if (
-        !receipt ||
-        !executionToken ||
-        !receipt.deviceId ||
-        !receipt.executionNonce ||
-        typeof receipt.executedAtMs !== "number" ||
-        !receipt.completionProof
-      ) {
-        saveRecovery({
-          ...entry,
-          receipt: {
-            ...(receipt ?? { status: "failed" }),
-            needsReconcile: false,
-            terminalConflictMessage:
-              "缺少本机执行证明（execution_nonce / executed_at_ms / completion_proof），请核验终态或对账",
-          },
-          updatedAt: Date.now(),
-        });
-        return { kind: "terminal_conflict", message: "缺少本机执行证明，请使用对账功能" };
-      }
-
-      const persisted = saveRecovery(entry);
-      if (!persisted) {
+      const outcome = await submitSharedProtocolV3Receipt(entry);
+      if (!outcome.persisted && outcome.kind !== "synced" && outcome.kind !== "already_finalized") {
         toast.warning("浏览器本地存储不可用，删除回执已暂存在当前页面内存，请勿关闭页面并点击重试");
       }
-
-      try {
-        const body =
-          receipt.status === "completed"
-            ? {
-                execution_token: executionToken,
-                execution_nonce: receipt.executionNonce,
-                device_id: receipt.deviceId,
-                executed_at_ms: receipt.executedAtMs,
-                completion_proof: receipt.completionProof,
-                status: "completed",
-                deleted_ids: receipt.deletedIds ?? [],
-                skipped_ids: receipt.skippedIds ?? [],
-              }
-            : {
-                execution_token: executionToken,
-                execution_nonce: receipt.executionNonce,
-                device_id: receipt.deviceId,
-                executed_at_ms: receipt.executedAtMs,
-                completion_proof: receipt.completionProof,
-                status: "failed",
-                error_message: receipt.errorMessage ?? "删除任务未能完成",
-              };
-
-        const res = await apiFetch<CompleteDeleteJobResponse>(
-          `/api/delete-jobs/${entry.jobId}/complete`,
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-          },
-        );
-        clearRecovery(entry.jobId);
-        return { kind: "synced", response: res };
-      } catch (err) {
-        if (err instanceof ApiError) {
-          if (err.status === 409 && err.code === "ALREADY_FINALIZED") {
-            clearRecovery(entry.jobId);
-            return { kind: "already_finalized" };
-          }
-          if (err.status === 409 && (err.code === "PROTECTED_PHOTO" || err.code === "CONFLICT")) {
-            saveRecovery({
-              ...entry,
-              receipt: { ...receipt, needsReconcile: true },
-              updatedAt: Date.now(),
-            });
-            return { kind: "needs_reconcile", message: err.message };
-          }
-          if (err.status === 401 || err.status === 403 || err.status >= 500 || err.status === 429) {
-            return { kind: "retryable_error", message: err.message };
-          }
-          // P2-2: 404 or 409 INVALID_JOB_STATE / INVALID_EXECUTION_TOKEN: persist as terminal conflict
-          // so user can inspect server state and explicitly dismiss rather than getting stuck forever.
-          saveRecovery({
-            ...entry,
-            receipt: { ...receipt, terminalConflictMessage: err.message },
-            updatedAt: Date.now(),
-          });
-          return { kind: "terminal_conflict", message: err.message };
-        }
-        return {
-          kind: "retryable_error",
-          message: err instanceof Error ? err.message : "网络连接失败",
-        };
-      }
+      return outcome;
     },
-    [clearRecovery, saveRecovery],
+    [],
   );
 
   const flushPendingReceipts = useCallback(
@@ -689,267 +436,91 @@ export function useStagingQueue() {
         return;
       }
 
-      // P2-6: Inspect latest cross-tab localStorage state BEFORE touching recovery; if another tab
-      // already persisted a signed receipt for this job, flush that receipt instead of overwriting!
-      syncPendingReceiptState();
-      const latestRecovery = recoveryMapRef.current.get(jobId);
-      if (latestRecovery?.receipt !== undefined) {
+      const result = await executeProtocolV3ClaimedJob(jobId, {
+        bridgeUrl,
+        sessionToken: token,
+        deviceId: targetDeviceId,
+        refreshBridgeStatus,
+      });
+
+      if (result.kind === "existing_receipt_pending") {
         toast.info(`检测到任务 #${jobId} 已有本地签名回执，正在同步回执而非重复认领`);
         await flushPendingReceipts(false);
         return;
       }
 
-      const claimIdempotencyKey = latestRecovery?.claimIdempotencyKey ?? crypto.randomUUID();
-      saveRecovery({
-        jobId,
-        claimIdempotencyKey,
-        executionToken: latestRecovery?.executionToken,
-        updatedAt: Date.now(),
-      });
-
-      let claimed: ClaimDeleteJobResponse;
-      try {
-        // P2-2: Explicitly bind claim to the connected Bridge deviceId so another device's
-        // heartbeat can never cause a cross-device session/grant mismatch.
-        claimed = await apiFetch<ClaimDeleteJobResponse>(`/api/delete-jobs/${jobId}/claim`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            claim_idempotency_key: claimIdempotencyKey,
-            device_id: targetDeviceId,
-          }),
-        });
-      } catch (err) {
-        if (
-          err instanceof ApiError &&
-          err.code === "EMPTY_DELETE_SET" &&
-          recoveryMapRef.current.get(jobId)?.receipt === undefined
-        ) {
-          clearRecovery(jobId);
-        }
-        toast.warning("未能认领删除任务，已中止执行", {
-          description:
-            err instanceof Error
-              ? err.message
-              : "任务可能已在其他设备取消、正在执行或照片保护状态已变化",
+      if (result.kind === "empty_delete_set") {
+        toast.info("任务内照片均已受保护或不再待删，云端已自动取消该任务", {
+          description: result.message,
         });
         return;
       }
 
-      saveRecovery({
-        jobId,
-        claimIdempotencyKey,
-        executionToken: claimed.executionToken,
-        updatedAt: Date.now(),
-      });
+      if (result.kind === "claim_failed") {
+        toast.warning("未能认领删除任务，已中止执行", { description: result.message });
+        return;
+      }
 
-      const tryAbortUnexecutedClaim = async (reasonMsg: string) => {
-        try {
-          await apiFetch<CompleteDeleteJobResponse>(`/api/delete-jobs/${jobId}/reconcile`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              mode: "abort_claimed",
-              confirmed_deleted_ids: [],
-              remaining_ids: [...claimed.photoIds],
-              error_message: reasonMsg,
-            }),
+      if (result.kind === "aborted_unexecuted") {
+        if (result.abortStatus === "aborted") {
+          toast.warning("本机删除未执行，照片已安全释放", { description: result.message });
+        } else if (result.abortStatus === "execution_started") {
+          toast.info("另一窗口或设备已进入本机 PhotoKit 执行阶段，已保留任务锁定", {
+            description: "请待系统弹窗结束后点击「查询本机结果 / 对账」。",
           });
-          clearRecovery(jobId);
-          toast.warning("本机删除未执行，照片已安全释放", { description: reasonMsg });
-        } catch (abortErr) {
-          if (abortErr instanceof ApiError && abortErr.code === "EXECUTION_STARTED") {
-            toast.info("另一窗口或设备已进入本机 PhotoKit 执行阶段，已保留任务锁定", {
-              description: "请待系统弹窗结束后点击「查询本机结果 / 对账」。",
-            });
-          } else {
-            toast.danger("本机删除未执行，且自动释放认领失败，已保留任务锁定", {
-              description:
-                abortErr instanceof Error
-                  ? abortErr.message
-                  : "可在任务卡片点击「中止未执行认领」或「查询本机结果 / 对账」。",
-            });
-          }
-        }
-      };
-
-      if (
-        !claimed.bridgeGrant ||
-        !claimed.bridgeGrant.deviceId ||
-        claimed.bridgeGrant.deviceId !== targetDeviceId
-      ) {
-        await tryAbortUnexecutedClaim("云端未签发匹配当前 Mac Bridge 设备的 Protocol v3 删除授权");
-        return;
-      }
-
-      const timeoutController = new AbortController();
-      const timeoutHandle = setTimeout(() => timeoutController.abort(), BRIDGE_DELETE_TIMEOUT_MS);
-
-      let bridgeRes: Response;
-      try {
-        bridgeRes = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/delete-jobs/execute`, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            grantVersion: claimed.bridgeGrant.grantVersion ?? 3,
-            deviceId: claimed.bridgeGrant.deviceId,
-            jobId: claimed.bridgeGrant.jobId,
-            executionToken: claimed.bridgeGrant.executionToken,
-            grantExp: claimed.bridgeGrant.exp,
-            grantSig: claimed.bridgeGrant.sig,
-            localIds: claimed.photoIds,
-            protectedIds: claimed.protectedIds,
-          }),
-          signal: timeoutController.signal,
-        });
-      } catch (err) {
-        const isTimeout = isAbortError(err);
-        toast.danger(
-          isTimeout
-            ? "Mac Bridge 执行响应超时，已保留任务锁定"
-            : "与 Mac Bridge 连接中断，已保留任务锁定",
-          {
+        } else {
+          toast.danger("本机删除未执行，且自动释放认领失败，已保留任务锁定", {
             description:
-              "由于无法确认系统删除弹窗是否已完成，系统未自动解锁照片；可在任务卡片点击「查询本机结果 / 对账」或「中止未执行认领」。",
-          },
-        );
-        void refreshBridgeStatus();
-        return;
-      } finally {
-        clearTimeout(timeoutHandle);
-      }
-
-      if (!bridgeRes.ok) {
-        const isBridgeOrigin = bridgeRes.headers.get("x-picky-bridge") === "1";
-        const isJson = (bridgeRes.headers.get("content-type") ?? "").includes("application/json");
-        const errJson =
-          isBridgeOrigin && isJson
-            ? ((await bridgeRes.json().catch(() => null)) as {
-                error?: { code?: string; message?: string };
-                deviceId?: string;
-                executionNonce?: string;
-                executedAtMs?: number;
-                completionProof?: string;
-              } | null)
-            : null;
-        const errCode = errJson?.error?.code;
-
-        if (bridgeRes.status === 401) {
-          void refreshBridgeStatus();
-        }
-
-        // Case A: Post-consume PhotoKit failure with signed Bridge completionProof -> submit `/complete` failed!
-        if (
-          isBridgeOrigin &&
-          errCode === "DELETE_FAILED" &&
-          typeof errJson?.deviceId === "string" &&
-          typeof errJson?.executionNonce === "string" &&
-          typeof errJson?.executedAtMs === "number" &&
-          typeof errJson?.completionProof === "string"
-        ) {
-          const msg = errJson.error?.message ?? "用户在系统弹窗取消了删除或 PhotoKit 执行失败";
-          const outcome = await submitPersistedReceipt({
-            jobId,
-            claimIdempotencyKey,
-            executionToken: claimed.executionToken,
-            receipt: {
-              status: "failed",
-              deviceId: errJson.deviceId,
-              executionNonce: errJson.executionNonce,
-              executedAtMs: errJson.executedAtMs,
-              completionProof: errJson.completionProof,
-              errorMessage: msg,
-            },
-            updatedAt: Date.now(),
+              result.abortErrorMessage ??
+              "可在任务卡片点击「中止未执行认领」或「查询本机结果 / 对账」。",
           });
-          if (outcome.kind === "synced" || outcome.kind === "already_finalized") {
-            toast.warning("本机删除已取消，照片已安全释放", { description: msg });
-          } else {
-            toast.danger("本机删除未执行，但云端解锁回执未能同步", {
-              description: `${outcome.message}；回执已保留在本地，请点击「重试同步回执」。`,
-            });
-          }
-          return;
-        }
-
-        // Case B: Confirmed pre-execution Bridge refusal -> safely call `abort_claimed` (atomic CAS WHERE phase='claimed')!
-        if (
-          isBridgeOrigin &&
-          errCode &&
-          (PRE_EXECUTION_BRIDGE_ERROR_CODES.has(errCode) || errCode === "DELETE_FAILED")
-        ) {
-          const msg =
-            bridgeRes.status === 401
-              ? "Mac Bridge 会话已过期，请刷新探测后重试"
-              : (errJson?.error?.message ?? "Mac Bridge 拒绝执行该删除任务");
-          await tryAbortUnexecutedClaim(msg);
-          return;
-        }
-
-        // Case C: Proxy/gateway 502/503/504, non-Bridge error, EXECUTION_IN_PROGRESS -> UNKNOWN outcome! Keep lock!
-        toast.danger(`本机通道返回未确认状态（HTTP ${bridgeRes.status}），已保留任务锁定`, {
-          description:
-            "中间代理异常或删除仍在执行中，系统未自动解锁照片以防重复执行；请刷新后核验或对账。",
-        });
-        if (bridgeRes.status >= 500) {
-          void refreshBridgeStatus();
         }
         return;
       }
 
-      let bridgePayload: {
-        deviceId?: unknown;
-        executionNonce?: unknown;
-        executedAtMs?: unknown;
-        completionProof?: unknown;
-        deletedIds?: unknown;
-        skippedIds?: unknown;
-      };
-      try {
-        bridgePayload = (await bridgeRes.json()) as typeof bridgePayload;
-      } catch {
-        toast.danger("Mac Bridge 返回了无法解析的回执，已保留任务锁定", {
-          description: "请点击「查询本机结果 / 对账」按 Apple Photos 实际状态同步。",
-        });
+      if (result.kind === "lock_preserved") {
+        if (result.reason === "timeout" || result.reason === "network") {
+          toast.danger(
+            result.reason === "timeout"
+              ? "Mac Bridge 执行响应超时，已保留任务锁定"
+              : "与 Mac Bridge 连接中断，已保留任务锁定",
+            {
+              description:
+                "由于无法确认系统删除弹窗是否已完成，系统未自动解锁照片；可在任务卡片点击「查询本机结果 / 对账」或「中止未执行认领」。",
+            },
+          );
+        } else if (result.reason === "unknown_http") {
+          toast.danger(`本机通道返回未确认状态（HTTP ${result.httpStatus ?? 0}），已保留任务锁定`, {
+            description:
+              "中间代理异常或删除仍在执行中，系统未自动解锁照片以防重复执行；请刷新后核验或对账。",
+          });
+        } else {
+          toast.danger(result.message, {
+            description: "请点击「查询本机结果 / 对账」按 Apple Photos 实际状态同步。",
+          });
+        }
         return;
       }
 
-      if (
-        !Array.isArray(bridgePayload.deletedIds) ||
-        !Array.isArray(bridgePayload.skippedIds) ||
-        typeof bridgePayload.deviceId !== "string" ||
-        typeof bridgePayload.executionNonce !== "string" ||
-        typeof bridgePayload.executedAtMs !== "number" ||
-        typeof bridgePayload.completionProof !== "string"
-      ) {
-        toast.danger("Mac Bridge 回执缺少签名证明或照片明细，已保留任务锁定", {
-          description: "请点击「查询本机结果 / 对账」按 Apple Photos 实际状态同步。",
-        });
+      if (result.kind === "cancelled_on_bridge") {
+        const outcome = result.receiptOutcome;
+        if (outcome.kind === "synced" || outcome.kind === "already_finalized") {
+          toast.warning("本机删除已取消，照片已安全释放", { description: result.message });
+        } else {
+          const storageNote = outcome.persisted
+            ? "回执已保留在本地，请点击「重试同步回执」。"
+            : "浏览器本地存储不可用，回执已暂存在当前页面内存，请勿关闭页面并点击「重试同步回执」。";
+          toast.danger("本机删除未执行，但云端解锁回执未能同步", {
+            description: `${outcome.message}；${storageNote}`,
+          });
+        }
         return;
       }
 
-      const deletedIds = bridgePayload.deletedIds.filter((x): x is string => typeof x === "string");
-      const skippedIds = bridgePayload.skippedIds.filter((x): x is string => typeof x === "string");
-
-      const outcome = await submitPersistedReceipt({
-        jobId,
-        claimIdempotencyKey,
-        executionToken: claimed.executionToken,
-        receipt: {
-          status: "completed",
-          deviceId: bridgePayload.deviceId,
-          executionNonce: bridgePayload.executionNonce,
-          executedAtMs: bridgePayload.executedAtMs,
-          completionProof: bridgePayload.completionProof,
-          deletedIds,
-          skippedIds,
-        },
-        updatedAt: Date.now(),
-      });
-
+      const outcome = result.receiptOutcome;
+      if (!outcome.persisted && outcome.kind !== "synced" && outcome.kind !== "already_finalized") {
+        toast.warning("浏览器本地存储不可用，删除回执已暂存在当前页面内存，请勿关闭页面并点击重试");
+      }
       if (outcome.kind === "synced") {
         const receipt = outcome.response;
         const purgeNote = receipt.r2PurgeFailed
@@ -958,11 +529,11 @@ export function useStagingQueue() {
             ? `，同步清理 ${receipt.purgedR2Keys} 个云端 R2 预览缓存`
             : "";
         toast.success(
-          `已移入 Apple Photos「最近删除」：${receipt.deletedCount ?? deletedIds.length} 张${purgeNote}`,
+          `已移入 Apple Photos「最近删除」：${receipt.deletedCount ?? result.deletedIds.length} 张${purgeNote}`,
           {
             description:
-              (receipt.skippedCount ?? skippedIds.length) > 0
-                ? `另有 ${receipt.skippedCount ?? skippedIds.length} 张在本地被跳过，已退回待删暂存区。`
+              (receipt.skippedCount ?? result.skippedIds.length) > 0
+                ? `另有 ${receipt.skippedCount ?? result.skippedIds.length} 张在本地被跳过，已退回待删暂存区。`
                 : "可在 macOS 照片 App 的「最近删除」相簿中 30 天内随时找回。",
           },
         );
@@ -973,22 +544,21 @@ export function useStagingQueue() {
           description: `${outcome.message}；请在任务 #${jobId} 点击「查询本机结果 / 对账」完成对账。`,
         });
       } else {
+        const storageNote = outcome.persisted
+          ? "回执已保留在本地，点击「重试同步回执」即可补写。"
+          : "浏览器本地存储不可用，回执已暂存在当前页面内存，请勿关闭页面并点击「重试同步回执」。";
         toast.danger("Apple Photos 已移入最近删除，但云端回执同步失败", {
-          description: `${outcome.message}；回执已保留在本地，点击「重试同步回执」即可补写。`,
+          description: `${outcome.message}；${storageNote}`,
         });
       }
     },
     [
       canExecuteLocally,
-      clearRecovery,
       flushPendingReceipts,
       refreshBridgeStatus,
-      saveRecovery,
       session?.bridge.bridgeUrl,
       session?.bridge.deviceId,
       session?.bridge.sessionToken,
-      submitPersistedReceipt,
-      syncPendingReceiptState,
     ],
   );
 

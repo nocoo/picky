@@ -6,7 +6,7 @@ import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx
 import { MasonryGrid } from "../components/MasonryPhotoCard.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import { bridgeFeedAssetToAlbumPhoto } from "../models/bridge-feed.ts";
-import { MemoriesView } from "../views/MemoriesView.tsx";
+import { PhotosView } from "../views/PhotosView.tsx";
 import { BridgeSessionProvider } from "./BridgeSessionContext.tsx";
 import { useBridgePhotoFeed } from "./useBridgePhotoFeed.ts";
 import { useInfiniteScroll } from "./useInfiniteScroll.ts";
@@ -1077,7 +1077,7 @@ describe("bridge-feed model, useBridgePhotoFeed, and useInfiniteScroll", () => {
     expect(appendSignal?.aborted).toBe(true);
   });
 
-  test("MemoriesView lightbox closes on snapshot reset and never re-opens on later scroll (Round 3 P2-2)", async () => {
+  test("PhotosView lightbox closes on snapshot reset and never re-opens on later scroll (Round 3 P2-2)", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     let feedPhase = 0;
 
@@ -1125,6 +1125,9 @@ describe("bridge-feed model, useBridgePhotoFeed, and useInfiniteScroll", () => {
           authorizationStatus: "authorized",
           assetCount: 4,
         });
+      }
+      if (url.includes("/api/days/by-keys")) {
+        return Response.json({ days: {} });
       }
       if (url.includes("/api/days")) {
         return Response.json({
@@ -1213,15 +1216,12 @@ describe("bridge-feed model, useBridgePhotoFeed, and useInfiniteScroll", () => {
     const { findByRole, queryByRole, findByText } = render(
       <MemoryRouter>
         <BridgeSessionProvider>
-          <MemoriesView />
+          <PhotosView />
         </BridgeSessionProvider>
       </MemoryRouter>,
     );
 
-    // Switch to full-library waterfall tab
-    fireEvent.click(await findByText("照片瀑布流"));
-
-    // Wait for page 1 photo card (P2) and open Lightbox -> triggers prefetch -> 409 -> reset to P3/P4
+    // Wait for page 1 photo card (P2) directly on PhotosView and open Lightbox -> triggers prefetch -> 409 -> reset to P3/P4
     const p2Card = await findByText("IMG_P2.HEIC");
     fireEvent.click(p2Card);
 

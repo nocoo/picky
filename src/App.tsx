@@ -28,16 +28,18 @@ import { AppMain, AppShell, AppSkipLink } from "@nocoo/basalt/components/app-she
 import { AvatarInitials } from "@nocoo/basalt/components/avatar";
 import { Banner } from "@nocoo/basalt/components/banner";
 import {
+  BookOpen,
   Calendar,
-  Clock,
   Cloud,
   CloudOff,
   Code2,
+  Images,
   Laptop,
   RefreshCw,
   Sparkles,
   Trash2,
   Users,
+  WandSparkles,
 } from "@nocoo/basalt/icons";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -53,10 +55,12 @@ import { BridgeSessionProvider, useBridgeSession } from "./viewmodels/BridgeSess
 import { ViewportProvider } from "./viewmodels/ViewportContext.tsx";
 import { CurationView } from "./views/CurationView.tsx";
 import { DayTheaterView } from "./views/DayTheaterView.tsx";
-import { MemoriesView } from "./views/MemoriesView.tsx";
 import { MemoryApiView } from "./views/MemoryApiView.tsx";
+import { OrganizeDayView } from "./views/OrganizeDayView.tsx";
 import { PeopleView } from "./views/PeopleView.tsx";
+import { PhotosView } from "./views/PhotosView.tsx";
 import { StagingView } from "./views/StagingView.tsx";
+import { StoriesView } from "./views/StoriesView.tsx";
 
 export interface LiveStatus {
   status: string;
@@ -71,12 +75,16 @@ const CF_ACCESS_LOGOUT_URL = "/cdn-cgi/access/logout";
 function renderNavIcon(icon: NavIconName): ReactNode {
   const cls = "size-basalt-icon-lg shrink-0";
   switch (icon) {
-    case "clock":
-      return <Clock aria-hidden="true" className={cls} strokeWidth={1.5} />;
+    case "images":
+      return <Images aria-hidden="true" className={cls} strokeWidth={1.5} />;
+    case "book":
+      return <BookOpen aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "calendar":
       return <Calendar aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "users":
       return <Users aria-hidden="true" className={cls} strokeWidth={1.5} />;
+    case "wand":
+      return <WandSparkles aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "sparkles":
       return <Sparkles aria-hidden="true" className={cls} strokeWidth={1.5} />;
     case "trash":
@@ -478,7 +486,10 @@ export function AppFrame() {
                   </div>
                 ) : null}
                 <Routes>
-                  <Route path="/" element={<MemoriesView />} />
+                  <Route path="/" element={<PhotosView />} />
+                  <Route path="/stories" element={<StoriesView />} />
+                  <Route path="/organize" element={<OrganizeDayView />} />
+                  <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
                   <Route path="/day" element={<DayTheaterView />} />
                   <Route path="/day/:dayKey" element={<DayTheaterView />} />
                   <Route path="/people" element={<PeopleView />} />

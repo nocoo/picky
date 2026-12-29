@@ -11,6 +11,14 @@ import {
 import type { BridgeHealthInfo, SessionInfo } from "../models/album.ts";
 import { type BridgeFeedResponse, BridgeFeedSnapshotExpiredError } from "../models/bridge-feed.ts";
 import type { BridgeImageSize } from "../models/media-router.ts";
+import type {
+  BridgeDayAssetsResponse,
+  BridgeDayCalendarResponse,
+  DayOrganizeAnalysis,
+  DayOrganizeBridgeCommitPayload,
+  DayOrganizeBridgeCommitResult,
+  StoryModelId,
+} from "../models/organize.ts";
 import { apiFetch } from "./api-client.ts";
 
 export interface PrimedBridgePathEntry {
@@ -80,6 +88,25 @@ export interface BridgeSessionState {
     snapshotId?: string | null,
     signal?: AbortSignal,
   ) => Promise<BridgeFeedResponse>;
+  readonly fetchBridgeDayAssets: (
+    dayKey: string,
+    signal?: AbortSignal,
+  ) => Promise<BridgeDayAssetsResponse>;
+  readonly fetchBridgeDayCalendar: (
+    offset?: number,
+    limit?: number,
+    around?: string | null,
+    signal?: AbortSignal,
+  ) => Promise<BridgeDayCalendarResponse>;
+  readonly analyzeBridgeDay: (
+    dayKey: string,
+    storyModel?: StoryModelId,
+    signal?: AbortSignal,
+  ) => Promise<DayOrganizeAnalysis>;
+  readonly commitBridgeDay: (
+    payload: DayOrganizeBridgeCommitPayload,
+    signal?: AbortSignal,
+  ) => Promise<DayOrganizeBridgeCommitResult>;
   readonly reportBridgeMediaFailure: () => void;
 }
 
@@ -756,6 +783,180 @@ export function BridgeSessionProvider({
     [loadSessionAndProbe, primeSignedBridgePaths],
   );
 
+  const callAuthenticatedBridge = useCallback(
+    async <T,>(
+      path: string,
+      options: {
+        method: "GET" | "POST";
+        body?: unknown;
+        signal?: AbortSignal;
+        errorLabel: string;
+        onSuccess?: (data: T, reqGen: number, reqBridgeUrl: string) => void;
+      },
+    ): Promise<T> => {
+      const execute = async (allowRefreshRetry: boolean): Promise<T> => {
+        if (forceOfflineRef.current || !bridgeOnlineRef.current) {
+          throw new Error("Mac Bridge 当前离线");
+        }
+        if (refreshPromiseRef.current) {
+          const online = await refreshPromiseRef.current;
+          if (!online || forceOfflineRef.current) {
+            throw new Error("Mac Bridge 当前离线");
+          }
+        }
+        const current = sessionRef.current;
+        const bridgeUrl = current?.bridge.bridgeUrl;
+        const token = current?.bridge.sessionToken;
+        if (!bridgeUrl || !token) {
+          throw new Error("缺少 Mac Bridge 会话凭证");
+        }
+
+        const reqGen = generationRef.current;
+        const reqBridgeUrl = bridgeUrl;
+        const headers: Record<string, string> = {
+          authorization: `Bearer ${token}`,
+        };
+        if (options.body !== undefined) {
+          headers["content-type"] = "application/json";
+        }
+        const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}${path}`, {
+          method: options.method,
+          signal: options.signal,
+          headers,
+          body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+        });
+
+        if (res.status === 401 && allowRefreshRetry) {
+          const refreshedOnline = await loadSessionAndProbe();
+          if (refreshedOnline && !forceOfflineRef.current && !options.signal?.aborted) {
+            return execute(false);
+          }
+          throw new Error("Mac Bridge 会话凭证已失效，请重新连接");
+        }
+
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => null)) as {
+            error?: { message?: string };
+          } | null;
+          throw new Error(
+            errJson?.error?.message ?? `${options.errorLabel}返回 HTTP ${res.status}`,
+          );
+        }
+
+        const data = (await res.json()) as T;
+        if (
+          options.onSuccess &&
+          !options.signal?.aborted &&
+          mountedRef.current &&
+          !forceOfflineRef.current &&
+          bridgeOnlineRef.current &&
+          generationRef.current === reqGen &&
+          sessionRef.current?.bridge.bridgeUrl === reqBridgeUrl
+        ) {
+          options.onSuccess(data, reqGen, reqBridgeUrl);
+        }
+        return data;
+      };
+
+      return execute(true);
+    },
+    [loadSessionAndProbe],
+  );
+
+  const fetchBridgeDayAssets = useCallback(
+    async (dayKey: string, signal?: AbortSignal): Promise<BridgeDayAssetsResponse> => {
+      return callAuthenticatedBridge<BridgeDayAssetsResponse>(
+        `/assets/day/${encodeURIComponent(dayKey)}`,
+        {
+          method: "GET",
+          signal,
+          errorLabel: "本机单日照片接口",
+          onSuccess: (data) => {
+            if (Array.isArray(data.items) && typeof data.signExp === "number") {
+              primeSignedBridgePaths(
+                data.items.map((item) => ({
+                  localId: item.localId,
+                  size: "512" as const,
+                  allowNetwork: false,
+                  path: item.signedThumbPath,
+                  exp: data.signExp,
+                })),
+              );
+            }
+          },
+        },
+      );
+    },
+    [callAuthenticatedBridge, primeSignedBridgePaths],
+  );
+
+  const fetchBridgeDayCalendar = useCallback(
+    async (
+      offset = 0,
+      limit = 60,
+      around?: string | null,
+      signal?: AbortSignal,
+    ): Promise<BridgeDayCalendarResponse> => {
+      const qs = new URLSearchParams({
+        offset: String(Math.max(0, Math.floor(offset))),
+        limit: String(Math.min(120, Math.max(1, Math.floor(limit)))),
+      });
+      if (around) {
+        qs.set("around", around);
+      }
+      return callAuthenticatedBridge<BridgeDayCalendarResponse>(`/days/calendar?${qs.toString()}`, {
+        method: "GET",
+        signal,
+        errorLabel: "本机日期目录接口",
+        onSuccess: (data) => {
+          if (Array.isArray(data.items) && typeof data.signExp === "number") {
+            primeSignedBridgePaths(
+              data.items.map((item) => ({
+                localId: item.coverLocalId,
+                size: "512" as const,
+                allowNetwork: false,
+                path: item.coverSignedThumbPath,
+                exp: data.signExp,
+              })),
+            );
+          }
+        },
+      });
+    },
+    [callAuthenticatedBridge, primeSignedBridgePaths],
+  );
+
+  const analyzeBridgeDay = useCallback(
+    async (
+      dayKey: string,
+      storyModel?: StoryModelId,
+      signal?: AbortSignal,
+    ): Promise<DayOrganizeAnalysis> => {
+      return callAuthenticatedBridge<DayOrganizeAnalysis>("/organize/analyze", {
+        method: "POST",
+        body: { dayKey, storyModel },
+        signal,
+        errorLabel: "AI 单日分析接口",
+      });
+    },
+    [callAuthenticatedBridge],
+  );
+
+  const commitBridgeDay = useCallback(
+    async (
+      payload: DayOrganizeBridgeCommitPayload,
+      signal?: AbortSignal,
+    ): Promise<DayOrganizeBridgeCommitResult> => {
+      return callAuthenticatedBridge<DayOrganizeBridgeCommitResult>("/organize/commit", {
+        method: "POST",
+        body: payload,
+        signal,
+        errorLabel: "本机云端同步接口",
+      });
+    },
+    [callAuthenticatedBridge],
+  );
+
   const reportBridgeMediaFailure = useCallback(() => {
     const bridgeUrl = sessionRef.current?.bridge.bridgeUrl;
     if (
@@ -800,6 +1001,10 @@ export function BridgeSessionProvider({
       markBridgeAssetFailed,
       primeSignedBridgePaths,
       fetchBridgeFeed,
+      fetchBridgeDayAssets,
+      fetchBridgeDayCalendar,
+      analyzeBridgeDay,
+      commitBridgeDay,
       reportBridgeMediaFailure,
     }),
     [
@@ -821,6 +1026,10 @@ export function BridgeSessionProvider({
       markBridgeAssetFailed,
       primeSignedBridgePaths,
       fetchBridgeFeed,
+      fetchBridgeDayAssets,
+      fetchBridgeDayCalendar,
+      analyzeBridgeDay,
+      commitBridgeDay,
       reportBridgeMediaFailure,
     ],
   );

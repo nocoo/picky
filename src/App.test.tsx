@@ -94,6 +94,9 @@ function makeStubFetch(overrides?: { live?: Response; dayDetail?: Response }) {
         bridge: { registered: false },
       });
     }
+    if (url.includes("/api/days/by-keys")) {
+      return Response.json({ days: {} });
+    }
     if (url.includes("/api/days/")) {
       return (
         overrides?.dayDetail ??
@@ -220,42 +223,65 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
   afterEach(() => {
     cleanup();
     globalThis.fetch = originalFetch;
+    window.localStorage.clear();
     window.sessionStorage.clear();
     window.history.pushState({}, "", "/");
   });
 
   test("resolvePageChrome builds consistent ancestor breadcrumbs and normalizes trailing slashes", () => {
-    expect(resolvePageChrome("/")).toEqual({ title: "时光回忆", breadcrumbs: [] });
+    expect(resolvePageChrome("/")).toEqual({ title: "照片瀑布流", breadcrumbs: [] });
+    expect(resolvePageChrome("/stories")).toEqual({
+      title: "每日故事",
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+    });
+    expect(resolvePageChrome("/organize")).toEqual({
+      title: "每日整理",
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+    });
+    expect(resolvePageChrome("/organize/2026-11-28/")).toEqual({
+      title: "2026-11-28",
+      breadcrumbs: [
+        { href: "/", label: "照片瀑布流" },
+        { href: "/organize", label: "每日整理" },
+      ],
+    });
     expect(resolvePageChrome("/day")).toEqual({
       title: "单日剧场",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [
+        { href: "/", label: "照片瀑布流" },
+        { href: "/stories", label: "每日故事" },
+      ],
     });
     expect(resolvePageChrome("/day/")).toEqual({
       title: "单日剧场",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [
+        { href: "/", label: "照片瀑布流" },
+        { href: "/stories", label: "每日故事" },
+      ],
     });
     expect(resolvePageChrome("/day/2026-11-28/")).toEqual({
       title: "2026-11-28",
       breadcrumbs: [
-        { href: "/", label: "时光回忆" },
+        { href: "/", label: "照片瀑布流" },
+        { href: "/stories", label: "每日故事" },
         { href: "/day", label: "单日剧场" },
       ],
     });
     expect(resolvePageChrome("/people/")).toEqual({
       title: "人物",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
     });
     expect(resolvePageChrome("/curation")).toEqual({
-      title: "精选整理",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      title: "连拍审片",
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
     });
     expect(resolvePageChrome("/staging")).toEqual({
       title: "待删队列",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
     });
     expect(resolvePageChrome("/memories-api")).toEqual({
       title: "记忆 API",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
     });
   });
 
@@ -540,9 +566,11 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     }
   });
 
-  test("all six routes enforce strictly one h1 and consistent ancestor breadcrumbs across desktop and mobile", async () => {
+  test("all eight routes enforce strictly one h1 and consistent ancestor breadcrumbs across desktop and mobile", async () => {
     const routes: Array<{ path: string; expectBreadcrumbs: number }> = [
       { path: "/", expectBreadcrumbs: 0 },
+      { path: "/stories", expectBreadcrumbs: 1 },
+      { path: "/organize", expectBreadcrumbs: 1 },
       { path: "/day/2026-01-01", expectBreadcrumbs: 1 },
       { path: "/people", expectBreadcrumbs: 1 },
       { path: "/curation", expectBreadcrumbs: 1 },
@@ -567,23 +595,26 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     }
   });
 
-  test("supports search results + clear and toggling waterfall photo view on /", async () => {
+  test("renders default day-grouped waterfall with inline story card on / and supports search on /stories", async () => {
     mockMatchMedia(false);
     globalThis.fetch = makeStubFetch();
+    window.localStorage.clear();
 
-    const { findByText, getByLabelText, getByRole, queryByText } = render(<App />);
+    const { findByText, getByLabelText, queryByText } = render(<App />);
+    // Default / renders PhotosView with 按天分组 ON and inline cloud story card + quick organize link
     await findByText("带小团子公园散步");
+    await findByText("重新整理与编辑故事");
 
-    // Switch to waterfall photo wall mode
-    fireEvent.click(getByRole("radio", { name: "照片瀑布流" }));
-    await findByText("暖阳下的草坪散步");
+    // Toggle 按天分组 OFF -> switches to flat continuous gallery
+    const groupToggle = getByLabelText("按天分组");
+    fireEvent.click(groupToggle);
+    await waitFor(() => {
+      expect(queryByText("重新整理与编辑故事")).toBeNull();
+    });
 
-    // Switch back to story cards
-    fireEvent.click(getByRole("radio", { name: "故事卡片" }));
-    await findByText("进入单日剧场");
-
-    // Full-text search and clear
-    const searchInput = getByLabelText("中文全文检索照片与回忆");
+    // Navigate to /stories via Sidebar and verify full-text search + clear
+    fireEvent.click(await findByText("每日故事"));
+    const searchInput = await waitFor(() => getByLabelText("中文全文检索照片与回忆"));
     fireEvent.change(searchInput, { target: { value: "公园" } });
     await findByText(/命中 1 张照片/);
     fireEvent.click(getByLabelText("清空搜索词"));

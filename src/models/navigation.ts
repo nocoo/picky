@@ -1,4 +1,5 @@
-export type NavIconName = "clock" | "calendar" | "users" | "sparkles" | "trash" | "code";
+export type NavIconName =
+  "images" | "book" | "calendar" | "users" | "wand" | "sparkles" | "trash" | "code";
 
 export interface NavItem {
   readonly href: string;
@@ -14,18 +15,24 @@ export interface NavGroup {
 
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
-    label: "回忆浏览",
+    label: "相册与回忆",
     items: [
       {
         href: "/",
-        label: "时光回忆",
-        description: "按天回顾生活时光与历史上的今天",
-        icon: "clock",
+        label: "照片瀑布流",
+        description: "按天虚线分组浏览全库照片与日内故事卡片",
+        icon: "images",
+      },
+      {
+        href: "/stories",
+        label: "每日故事",
+        description: "按天回顾生活轨迹、每日故事与历史上的今天",
+        icon: "book",
       },
       {
         href: "/day",
         label: "单日剧场",
-        description: "时间轴、地点轨迹、场景章节与每日还原故事",
+        description: "单日时间轴、地点轨迹、场景章节与同步策略",
         icon: "calendar",
       },
       {
@@ -37,12 +44,18 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     ],
   },
   {
-    label: "整理与平台",
+    label: "AI 整理与工作台",
     items: [
       {
+        href: "/organize",
+        label: "每日整理",
+        description: "一屏 AI 质检筛选、编辑当日故事并一键同步云端",
+        icon: "wand",
+      },
+      {
         href: "/curation",
-        label: "精选整理",
-        description: "相似连拍多留审片与废片筛查",
+        label: "连拍审片",
+        description: "相似连拍多留暗房比对与 Blink Diff",
         icon: "sparkles",
       },
       {
@@ -86,12 +99,43 @@ export function findNavItem(pathname: string): NavItem | undefined {
 export function resolvePageChrome(pathname: string): PageChrome {
   const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
   if (normalized === "/") {
-    return { title: "时光回忆", breadcrumbs: [] };
+    return { title: "照片瀑布流", breadcrumbs: [] };
+  }
+  if (normalized === "/stories") {
+    return {
+      title: "每日故事",
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+    };
+  }
+  if (normalized === "/organize") {
+    return {
+      title: "每日整理",
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
+    };
+  }
+  if (normalized.startsWith("/organize/")) {
+    const rawDayKey = normalized.slice("/organize/".length).split("/")[0] ?? "";
+    let decodedDayKey: string;
+    try {
+      decodedDayKey = decodeURIComponent(rawDayKey);
+    } catch {
+      decodedDayKey = rawDayKey;
+    }
+    return {
+      title: decodedDayKey || "每日整理",
+      breadcrumbs: [
+        { href: "/", label: "照片瀑布流" },
+        { href: "/organize", label: "每日整理" },
+      ],
+    };
   }
   if (normalized === "/day") {
     return {
       title: "单日剧场",
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [
+        { href: "/", label: "照片瀑布流" },
+        { href: "/stories", label: "每日故事" },
+      ],
     };
   }
   if (normalized.startsWith("/day/")) {
@@ -105,7 +149,8 @@ export function resolvePageChrome(pathname: string): PageChrome {
     return {
       title: decodedDayKey || "单日剧场",
       breadcrumbs: [
-        { href: "/", label: "时光回忆" },
+        { href: "/", label: "照片瀑布流" },
+        { href: "/stories", label: "每日故事" },
         { href: "/day", label: "单日剧场" },
       ],
     };
@@ -114,8 +159,8 @@ export function resolvePageChrome(pathname: string): PageChrome {
   if (navItem) {
     return {
       title: navItem.label,
-      breadcrumbs: [{ href: "/", label: "时光回忆" }],
+      breadcrumbs: [{ href: "/", label: "照片瀑布流" }],
     };
   }
-  return { title: "时光回忆", breadcrumbs: [] };
+  return { title: "照片瀑布流", breadcrumbs: [] };
 }

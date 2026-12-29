@@ -29,6 +29,7 @@ export interface BridgeHealthInfo {
   readonly deviceId: string;
   readonly libraryId?: string | null;
   readonly canConsumeGrant?: boolean;
+  readonly canOrganize?: boolean;
   readonly photosAuthorized: boolean;
   readonly authorizationStatus: string;
   readonly assetCount: number;
@@ -82,8 +83,25 @@ export interface AlbumPhoto {
   readonly ocrText: string | null;
   readonly decision: string;
   readonly decidedBy: string | null;
+  readonly decisionVersion?: number;
   readonly faces?: readonly PhotoFace[];
 }
+
+export type DayCasSnapshot =
+  | { readonly existed: false }
+  | {
+      readonly existed: true;
+      readonly syncPolicy: SyncPolicy;
+      readonly triageStatus: "unstarted" | "in_progress" | "done" | string;
+      readonly storyGeneratedAt: number | null;
+      readonly reviewedAt: number | null;
+      readonly storyTitle: string | null;
+      readonly storyBody: string | null;
+      readonly scenesVersion: string;
+      readonly clustersVersion: string;
+      readonly sceneCount: number;
+      readonly clusterCount: number;
+    };
 
 export interface DaySummary {
   readonly dayKey: string;
@@ -95,8 +113,14 @@ export interface DaySummary {
   readonly cities: readonly string[];
   readonly storyTitle: string | null;
   readonly storyBody: string | null;
+  readonly rawStoryTitle?: string | null;
+  readonly rawStoryBody?: string | null;
   readonly keyActivities: readonly string[];
   readonly moodTags: readonly string[];
+  readonly rawKeyActivities?: readonly string[];
+  readonly rawMoodTags?: readonly string[];
+  readonly dayCas?: DayCasSnapshot;
+  readonly highlightIds?: readonly string[];
   readonly storyModel: string | null;
   readonly storyTier: string;
   readonly storyGeneratedAt: number | null;
@@ -135,6 +159,9 @@ export interface SceneDetail {
   readonly sceneTitle: string | null;
   readonly storySnippet: string | null;
   readonly decisionTip: string | null;
+  readonly rawSceneTitle?: string | null;
+  readonly rawStorySnippet?: string | null;
+  readonly rawDecisionTip?: string | null;
   readonly coverPhotoId: string | null;
   readonly photoCount: number;
   readonly photos: readonly AlbumPhoto[];
