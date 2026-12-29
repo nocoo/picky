@@ -174,6 +174,7 @@ enum PickyBridgeMain {
 
             let ledgerURL = stateURL.deletingLastPathComponent().appendingPathComponent("delete-ledger.json")
             let prepareLedgerURL = stateURL.deletingLastPathComponent().appendingPathComponent("staged-prepare-ledger.json")
+            let geocodeCacheURL = stateURL.deletingLastPathComponent().appendingPathComponent("geocode-cache.json")
             let port = UInt16(env["PICKY_BRIDGE_PORT"] ?? "7073") ?? 7073
             let magpieBase = env["PICKY_MAGPIE_URL"] ?? "http://127.0.0.1:3425/v1"
             let prepareLedger: StagedPrepareLedger? = isTestMode
@@ -181,7 +182,7 @@ enum PickyBridgeMain {
                 : try StagedPrepareLedger(fileURL: prepareLedgerURL)
             let dayContextEnricher = isTestMode
                 ? DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider())
-                : DayContextEnricher()
+                : DayContextEnricher(geocoder: LiveReverseGeocoder(cacheFileURL: geocodeCacheURL))
             let liveOrganizer: LiveDayOrganizer? = isTestMode
                 ? nil
                 : LiveDayOrganizer(

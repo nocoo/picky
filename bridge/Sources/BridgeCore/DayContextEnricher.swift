@@ -31,52 +31,28 @@ public struct ResolvedPlacemark: Codable, Sendable, Equatable {
         self.timeZoneIdentifier = timeZoneIdentifier
     }
 
-    public var primaryLandmark: String? {
-        if let aoi = Self.cleaned(areaOfInterest) {
-            return aoi
-        }
-        if let name = Self.cleaned(name),
-           !Self.isGenericPlaceName(
-               name,
-               locality: locality,
-               subLocality: subLocality,
-               administrativeArea: administrativeArea,
-               country: country
-           )
-        {
-            return name
-        }
-        if let street = Self.cleaned(thoroughfare) {
-            return street
-        }
-        return nil
-    }
-
     public var cityLabel: String? {
         Self.cleaned(locality) ?? Self.cleaned(administrativeArea)
     }
 
-    /// Concise per-stop label (e.g. "朝阳区 · 朝阳公园" or "北京市 · 朝阳区").
+    public var districtLabel: String? {
+        Self.cleaned(subLocality)
+    }
+
+    /// City / district level stop label (intentionally ignores intra-city streets & POIs).
+    /// Examples: "北京市 · 朝阳区", "杭州市 · 西湖区", "北京市".
     public var conciseStopLabel: String? {
         let city = cityLabel
-        let district = Self.cleaned(subLocality)
-        let landmark = primaryLandmark
-
-        if let landmark {
-            if let district, !landmark.contains(district), !district.contains(landmark) {
-                return "\(district) · \(landmark)"
-            }
-            return landmark
-        }
+        let district = districtLabel
         if let city, let district, city != district {
             return "\(city) · \(district)"
         }
         return district ?? city ?? Self.cleaned(country)
     }
 
-    /// Shorter per-photo label shown on dense photo tiles (prefers landmark or district).
+    /// Compact per-photo tile label for single-city days (prefers district, else city/country).
     public var shortTileLabel: String? {
-        primaryLandmark ?? Self.cleaned(subLocality) ?? cityLabel ?? Self.cleaned(country)
+        districtLabel ?? cityLabel ?? Self.cleaned(country)
     }
 
     private static func cleaned(_ value: String?) -> String? {
@@ -84,25 +60,6 @@ public struct ResolvedPlacemark: Codable, Sendable, Equatable {
             return nil
         }
         return trimmed
-    }
-
-    private static func isGenericPlaceName(
-        _ name: String,
-        locality: String?,
-        subLocality: String?,
-        administrativeArea: String?,
-        country: String?
-    ) -> Bool {
-        let duplicates = [locality, subLocality, administrativeArea, country].compactMap { cleaned($0) }
-        if duplicates.contains(name) {
-            return true
-        }
-        let digitsOnly = name.replacingOccurrences(of: "号", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if !digitsOnly.isEmpty && digitsOnly.allSatisfy({ $0.isNumber || $0 == "-" || $0 == "." || $0 == "," || $0 == " " }) {
-            return true
-        }
-        return false
     }
 }
 
@@ -570,10 +527,10 @@ private actor AsyncSerialGate {
 }
 
 /// Serialized reverse geocoder with:
-/// - In-flight coalescing per ~220m spatial grid key (concurrent requests for same spot share 1 lookup).
+/// - In-flight coalescing per ~1.1km spatial grid key (district/city resolution, high cache reuse).
 /// - Strict FIFO serial execution across distinct coordinates (preventing CoreLocation rate-limit bursts).
 /// - Non-blocking timeout & parent task cancellation without poisoning negative cache.
-/// - Deterministic LRU eviction (never overwriting `.hit` with an older `.miss`).
+/// - Deterministic LRU eviction + optional 0600 disk persistence for resolved hits.
 public actor LiveReverseGeocoder: ReverseGeocoderPort {
     private enum CacheValue {
         case hit(ResolvedPlacemark)
@@ -598,6 +555,7 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
     private let locale: Locale
     private let timeoutSec: Double
     private let missTTLSec: TimeInterval
+    private let cacheFileURL: URL?
     private let executor: ReverseGeocodeExecutor
     private let clock: @Sendable () -> Date
     private let serialGate = AsyncSerialGate()
@@ -605,8 +563,9 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
     public init(
         locale: Locale = Locale(identifier: "zh_CN"),
         timeoutSec: Double = 2.0,
-        maxCacheEntries: Int = 500,
+        maxCacheEntries: Int = 5_000,
         missTTLSec: TimeInterval = 60,
+        cacheFileURL: URL? = nil,
         executor: ReverseGeocodeExecutor = CoreLocationGeocodeExecutor(),
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -614,8 +573,21 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
         self.timeoutSec = max(0.05, timeoutSec)
         self.maxCacheEntries = max(1, maxCacheEntries)
         self.missTTLSec = max(1, missTTLSec)
+        self.cacheFileURL = cacheFileURL
         self.executor = executor
         self.clock = clock
+
+        if let cacheFileURL,
+           let data = try? Data(contentsOf: cacheFileURL),
+           let persisted = try? JSONDecoder().decode([String: ResolvedPlacemark].self, from: data)
+        {
+            var seq: UInt64 = 0
+            for (k, pm) in persisted.sorted(by: { $0.key < $1.key }).prefix(self.maxCacheEntries) {
+                seq &+= 1
+                self.cache[k] = CacheRecord(value: .hit(pm), lastUsedSeq: seq)
+            }
+            self.accessSeq = seq
+        }
     }
 
     public func reverseGeocode(lat: Double, lng: Double) async -> ResolvedPlacemark? {
@@ -724,13 +696,38 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
             }
         }
         cache[key] = CacheRecord(value: value, lastUsedSeq: accessSeq)
+        if case .hit = value {
+            persistHitsLocked()
+        }
+    }
+
+    private func persistHitsLocked() {
+        guard let cacheFileURL else { return }
+        var hits: [String: ResolvedPlacemark] = [:]
+        hits.reserveCapacity(cache.count)
+        for (k, rec) in cache {
+            if case .hit(let pm) = rec.value {
+                hits[k] = pm
+            }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(hits) else { return }
+        let dir = cacheFileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = dir.appendingPathComponent(".\(cacheFileURL.lastPathComponent).\(UUID().uuidString).tmp")
+        if FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) {
+            _ = try? FileManager.default.replaceItemAt(cacheFileURL, withItemAt: tmp)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheFileURL.path)
+        }
     }
 
     private static func gridKey(lat: Double, lng: Double) -> String {
-        let latBucket = Int((lat * 500.0).rounded())
-        var lngBucket = Int((lng * 500.0).rounded())
+        // ~0.01 deg ~= 1.1km grid for district/city resolution
+        let latBucket = Int((lat * 100.0).rounded())
+        var lngBucket = Int((lng * 100.0).rounded())
         // Wrap ±180° identically across the antimeridian.
-        if lngBucket == -90_000 { lngBucket = 90_000 }
+        if lngBucket == -18_000 { lngBucket = 18_000 }
         return "\(latBucket),\(lngBucket)"
     }
 }
@@ -1547,11 +1544,12 @@ public enum DayContextMath {
     }
 }
 
-/// Orchestrates antimeridian-safe GPS stop clustering, budget-bounded deduplicated reverse geocoding,
-/// unified location-timezone solar/lunar/solar-term enrichment, and best-effort Open-Meteo weather.
+/// Orchestrates antimeridian-safe city/district GPS clustering (2km radius, up to 24 zones/day),
+/// budget-bounded deduplicated reverse geocoding, unified location-timezone solar/lunar/solar-term
+/// enrichment, and best-effort Open-Meteo weather.
 public final class DayContextEnricher: Sendable {
-    private static let stopClusterRadiusMeters: Double = 250.0
-    private static let maxGeocodeLookupsPerDay = 8
+    private static let stopClusterRadiusMeters: Double = 2_000.0
+    private static let maxGeocodeLookupsPerDay = 24
 
     private let geocoder: ReverseGeocoderPort
     private let weatherProvider: WeatherProviderPort
@@ -1560,7 +1558,7 @@ public final class DayContextEnricher: Sendable {
     public init(
         geocoder: ReverseGeocoderPort = LiveReverseGeocoder(),
         weatherProvider: WeatherProviderPort = LiveOpenMeteoWeatherProvider(),
-        totalGeocodeBudgetSec: Double = 6.0
+        totalGeocodeBudgetSec: Double = 8.0
     ) {
         self.geocoder = geocoder
         self.weatherProvider = weatherProvider
@@ -1793,13 +1791,21 @@ public final class DayContextEnricher: Sendable {
             primaryOffsetSec = primaryStop.fallbackTzOffsetSec
         }
 
-        // 5. Build ordered stops (each carrying its own DST-accurate tzOffsetSec), photoPlaces, and photoTimeZones.
+        // 5. Build ordered city/district stops (each carrying its own DST-accurate tzOffsetSec),
+        // photoPlaces, and photoTimeZones.
         let assetById = Dictionary(uniqueKeysWithValues: sorted.map { ($0.localId, $0) })
+        var distinctCities: [String] = []
+        var seenCities: Set<String> = []
+        for idx in rawStops.indices {
+            if let city = resolvedBySpot[stopToSpotIndex[idx]]?.cityLabel, seenCities.insert(city).inserted {
+                distinctCities.append(city)
+            }
+        }
+        let isMultiCityDay = distinctCities.count > 1
+
         var places: [DayPlaceStop] = []
         var photoPlaces: [String: String] = [:]
         var photoTimeZones: [String: Int] = [:]
-        var distinctCities: [String] = []
-        var seenCities: Set<String> = []
 
         for (idx, stop) in rawStops.enumerated() {
             let spotIdx = stopToSpotIndex[idx]
@@ -1807,23 +1813,19 @@ public final class DayContextEnricher: Sendable {
             let centroid = stop.centroid
             let fallbackCoord = Self.formatCoordLabel(lat: centroid.lat, lng: centroid.lng)
             let stopLabel = pm?.conciseStopLabel ?? fallbackCoord
-            let tileLabel = pm?.shortTileLabel ?? fallbackCoord
+            let tileLabel = (isMultiCityDay ? pm?.conciseStopLabel : pm?.shortTileLabel) ?? fallbackCoord
 
             let stopTz = pm?.timeZoneIdentifier.flatMap { TimeZone(identifier: $0) } ?? primaryTimeZone
             let stopTzOffsetSec = stopTz?.secondsFromGMT(for: Date(timeIntervalSince1970: stop.firstTs))
                 ?? primaryOffsetSec
-
-            if let city = pm?.cityLabel, seenCities.insert(city).inserted {
-                distinctCities.append(city)
-            }
 
             if let last = places.last, last.label == stopLabel {
                 places[places.count - 1] = DayPlaceStop(
                     id: last.id,
                     label: last.label,
                     locality: last.locality ?? pm?.cityLabel,
-                    subLocality: last.subLocality ?? pm?.subLocality,
-                    areaOfInterest: last.areaOfInterest ?? pm?.primaryLandmark,
+                    subLocality: last.subLocality ?? pm?.districtLabel,
+                    areaOfInterest: nil,
                     lat: last.lat,
                     lng: last.lng,
                     firstTs: min(last.firstTs, stop.firstTs),
@@ -1836,8 +1838,8 @@ public final class DayContextEnricher: Sendable {
                     id: "stop-\(places.count + 1)",
                     label: stopLabel,
                     locality: pm?.cityLabel,
-                    subLocality: pm?.subLocality,
-                    areaOfInterest: pm?.primaryLandmark,
+                    subLocality: pm?.districtLabel,
+                    areaOfInterest: nil,
                     lat: centroid.lat,
                     lng: centroid.lng,
                     firstTs: stop.firstTs,
@@ -1903,6 +1905,24 @@ public final class DayContextEnricher: Sendable {
 
     private static func buildPlaceSummary(places: [DayPlaceStop], distinctCities: [String]) -> String? {
         guard !places.isEmpty else { return nil }
+        if distinctCities.count == 1, let city = distinctCities.first {
+            // Factor shared city prefix once: "北京市 · 朝阳区 → 海淀区" (or "北京市 · 大兴区").
+            var districts: [String] = []
+            var seen: Set<String> = []
+            let prefix = "\(city) · "
+            for stop in places {
+                let short = stop.label.hasPrefix(prefix)
+                    ? String(stop.label.dropFirst(prefix.count))
+                    : (stop.subLocality ?? stop.label)
+                if !short.isEmpty && short != city && seen.insert(short).inserted {
+                    districts.append(short)
+                }
+            }
+            if !districts.isEmpty {
+                return "\(city) · \(districts.prefix(6).joined(separator: " → "))"
+            }
+            return city
+        }
         var orderedUniqueLabels: [String] = []
         var seen: Set<String> = []
         for stop in places {
@@ -1910,11 +1930,7 @@ public final class DayContextEnricher: Sendable {
                 orderedUniqueLabels.append(stop.label)
             }
         }
-        let body = orderedUniqueLabels.prefix(4).joined(separator: " → ")
-        if distinctCities.count == 1, let city = distinctCities.first, !body.contains(city) {
-            return "\(city) · \(body)"
-        }
-        return body
+        return orderedUniqueLabels.prefix(6).joined(separator: " → ")
     }
 
     private static func formatCoordLabel(lat: Double, lng: Double) -> String {

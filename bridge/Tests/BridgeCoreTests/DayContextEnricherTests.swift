@@ -186,22 +186,30 @@ struct DayContextEnricherTests {
         #expect(DayContextMath.parseOpenMeteoDailyResponse(Data("not json".utf8)) == nil)
     }
 
-    @Test("Clusters nearby GPS photos, deduplicates return-visit geocoding, and builds ordered stops")
+    @Test("Clusters GPS photos at 2km city/district level, ignores intra-city POIs, deduplicates return visits, and supports multi-city formatting")
     func gpsClusteringAndDeduplication() async {
         let geocoder = StubReverseGeocoder { lat, _ in
-            if lat > 39.94 {
+            if lat > 39.96 {
                 return ResolvedPlacemark(
                     locality: "北京市",
-                    subLocality: "朝阳区",
-                    areaOfInterest: "朝阳公园",
-                    name: "朝阳公园"
+                    subLocality: "海淀区",
+                    areaOfInterest: "中关村创业大街",
+                    name: "中关村创业大街"
+                )
+            }
+            if lat < 32.0 {
+                return ResolvedPlacemark(
+                    locality: "上海市",
+                    subLocality: "浦东新区",
+                    areaOfInterest: "陆家嘴",
+                    name: "陆家嘴"
                 )
             }
             return ResolvedPlacemark(
                 locality: "北京市",
                 subLocality: "朝阳区",
-                areaOfInterest: "蓝色港湾",
-                name: "蓝色港湾"
+                areaOfInterest: "朝阳公园",
+                name: "朝阳公园"
             )
         }
         let weather = StubWeatherProvider(WeatherLookupResult(
@@ -220,13 +228,13 @@ struct DayContextEnricherTests {
 
         let baseTs: Double = 1_797_216_000 // 2026-12-14
         let assets: [PhotoAssetRecord] = [
-            // Spot A (morning) - 2 photos within 50m
-            PhotoAssetRecord(localId: "P1", filename: "1.HEIC", creationTs: baseTs + 100, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9450, lng: 116.4830, burstId: "B1"),
-            PhotoAssetRecord(localId: "P2", filename: "2.HEIC", creationTs: baseTs + 105, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9451, lng: 116.4831, burstId: "B1"),
-            // Spot B (afternoon, >1km away)
-            PhotoAssetRecord(localId: "P3", filename: "3.HEIC", creationTs: baseTs + 3600, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9330, lng: 116.4760, burstId: nil),
-            // Return to Spot A (evening) -> must reuse Spot A geocode without calling geocoder a 3rd time!
-            PhotoAssetRecord(localId: "P4", filename: "4.HEIC", creationTs: baseTs + 7200, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9452, lng: 116.4832, burstId: nil),
+            // District A (朝阳区) - two photos ~1km apart -> merged within 2km cluster!
+            PhotoAssetRecord(localId: "P1", filename: "1.HEIC", creationTs: baseTs + 100, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9350, lng: 116.4750, burstId: "B1"),
+            PhotoAssetRecord(localId: "P2", filename: "2.HEIC", creationTs: baseTs + 105, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9420, lng: 116.4800, burstId: "B1"),
+            // District B (海淀区, >10km away)
+            PhotoAssetRecord(localId: "P3", filename: "3.HEIC", creationTs: baseTs + 3600, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9850, lng: 116.3100, burstId: nil),
+            // Return to District A (朝阳区, evening) -> reuses District A geocode without calling geocoder a 3rd time!
+            PhotoAssetRecord(localId: "P4", filename: "4.HEIC", creationTs: baseTs + 7200, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9380, lng: 116.4780, burstId: nil),
             // Photo without GPS
             PhotoAssetRecord(localId: "P5", filename: "5.PNG", creationTs: baseTs + 7300, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 1170, pixelHeight: 2532, isFavorite: false, isScreenshot: true, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil, burstId: nil),
         ]
@@ -235,17 +243,28 @@ struct DayContextEnricherTests {
         #expect(geocoder.callCount == 2)
         #expect(ctx.gpsPhotoCount == 4)
         #expect(ctx.places.count == 3)
-        #expect(ctx.places[0].label == "朝阳区 · 朝阳公园")
-        #expect(ctx.places[1].label == "朝阳区 · 蓝色港湾")
-        #expect(ctx.places[2].label == "朝阳区 · 朝阳公园")
-        #expect(ctx.photoPlaces["P1"] == "朝阳公园")
-        #expect(ctx.photoPlaces["P3"] == "蓝色港湾")
+        #expect(ctx.places[0].label == "北京市 · 朝阳区")
+        #expect(ctx.places[1].label == "北京市 · 海淀区")
+        #expect(ctx.places[2].label == "北京市 · 朝阳区")
+        #expect(ctx.places[0].areaOfInterest == nil)
+        #expect(ctx.photoPlaces["P1"] == "朝阳区")
+        #expect(ctx.photoPlaces["P3"] == "海淀区")
         #expect(ctx.photoPlaces["P5"] == nil)
-        #expect(ctx.placeSummary == "北京市 · 朝阳区 · 朝阳公园 → 朝阳区 · 蓝色港湾")
+        #expect(ctx.placeSummary == "北京市 · 朝阳区 → 海淀区")
         #expect(ctx.weather?.condition == "晴")
         #expect(ctx.solar?.sunrise == "07:27")
         #expect(ctx.solar?.sunset == "16:50")
         #expect(ctx.solar?.source == "open-meteo")
+
+        // Cross-city day keeps city names in both summary and per-photo tile labels!
+        let crossCityAssets: [PhotoAssetRecord] = [
+            PhotoAssetRecord(localId: "T1", filename: "1.HEIC", creationTs: baseTs, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 39.9350, lng: 116.4750, burstId: nil),
+            PhotoAssetRecord(localId: "T2", filename: "2.HEIC", creationTs: baseTs + 14400, dayKey: "2026-12-14", captureTzOffset: 28800, pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: 31.2300, lng: 121.5000, burstId: nil),
+        ]
+        let crossCtx = await enricher.enrich(dayKey: "2026-12-14", assets: crossCityAssets)
+        #expect(crossCtx.placeSummary == "北京市 · 朝阳区 → 上海市 · 浦东新区")
+        #expect(crossCtx.photoPlaces["T1"] == "北京市 · 朝阳区")
+        #expect(crossCtx.photoPlaces["T2"] == "上海市 · 浦东新区")
     }
 
     @Test("BridgeRouter serves GET /days/:dayKey/context and exposes burstId on /assets/day/:dayKey")
@@ -335,7 +354,8 @@ struct DayContextEnricherTests {
         let decoded = try JSONDecoder().decode(DayContextInfo.self, from: ctxResp.body)
         #expect(decoded.dayKey == "2026-12-14")
         #expect(decoded.gpsPhotoCount == 1)
-        #expect(decoded.photoPlaces["A1"] == "朝阳公园")
+        #expect(decoded.photoPlaces["A1"] == "朝阳区")
+        #expect(decoded.placeSummary == "北京市 · 朝阳区")
         #expect(decoded.solar?.source == "noaa")
         #expect(decoded.weather == nil)
         #expect(decoded.calendar.weekday == "周一")
@@ -413,9 +433,9 @@ struct DayContextEnricherTests {
             photoLibrary: lib
         )
         #expect(analysis.dayContext?.calendar.solarTerm == "冬至")
-        #expect(analysis.story.placeSummary == "北京市 · 朝阳区 · 朝阳公园")
-        #expect(analysis.scenes.first?.placeLabel == "朝阳公园")
-        #expect(magpie.lastRequestString.contains("朝阳公园"))
+        #expect(analysis.story.placeSummary == "北京市 · 朝阳区")
+        #expect(analysis.scenes.first?.placeLabel == "朝阳区")
+        #expect(magpie.lastRequestString.contains("北京市 · 朝阳区"))
         #expect(magpie.lastRequestString.contains("冬至"))
         #expect(magpie.lastRequestString.contains("07:33"))
         #expect(magpie.lastRequestString.contains("晴"))
@@ -604,7 +624,7 @@ struct DayContextEnricherTests {
                     try? await Task.sleep(nanoseconds: 10_000_000_000)
                     return nil
                 }
-                return ResolvedPlacemark(locality: "北京市", areaOfInterest: "恢复点")
+                return ResolvedPlacemark(locality: "北京市", subLocality: "海淀区")
             }
         }
         let switchGeocoder = SwitchableGeocoder()
@@ -637,7 +657,7 @@ struct DayContextEnricherTests {
         switchGeocoder.disableHang()
         let second = try await org.analyzeDay(dayKey: "2026-12-14", storyModel: "auto/gpt-6.1-terra", photoLibrary: lib)
         #expect(second.dayKey == "2026-12-14")
-        #expect(second.dayContext?.photoPlaces["C0"] == "恢复点")
+        #expect(second.dayContext?.photoPlaces["C0"] == "海淀区")
     }
 
     @Test("LiveOpenMeteoWeatherProvider coalesces concurrent calls and expires recent forecast TTL (P2-1, P3-2)")
@@ -783,7 +803,7 @@ struct DayContextEnricherTests {
         // 2. P2-2: 50 consecutive instant synchronous cache hits through DayContextEnricher.awaitWithDeadline
         // must NEVER drop a single result!
         let instantGeo = StubReverseGeocoder { _, _ in
-            ResolvedPlacemark(locality: "北京市", areaOfInterest: "瞬时命中")
+            ResolvedPlacemark(locality: "北京市", subLocality: "东城区")
         }
         let instantEnricher = DayContextEnricher(geocoder: instantGeo, weatherProvider: StubWeatherProvider(nil))
         let baseTs: Double = 1_797_216_000
@@ -792,7 +812,7 @@ struct DayContextEnricherTests {
         ]
         for _ in 0..<50 {
             let ctx = await instantEnricher.enrich(dayKey: "2026-12-14", assets: singleAsset)
-            #expect(ctx.photoPlaces["I1"] == "瞬时命中")
+            #expect(ctx.photoPlaces["I1"] == "东城区")
         }
 
         // 3. P3-3: Unified monotonic budget bounds hanging weather provider too!
@@ -811,8 +831,34 @@ struct DayContextEnricherTests {
         let boundedCtx = await boundedEnricher.enrich(dayKey: "2026-12-14", assets: singleAsset)
         let elapsed = ContinuousClock.now - t0
         #expect(elapsed < .seconds(1))
-        #expect(boundedCtx.photoPlaces["I1"] == "瞬时命中")
+        #expect(boundedCtx.photoPlaces["I1"] == "东城区")
         #expect(boundedCtx.weather == nil)
         #expect(boundedCtx.solar?.source == "noaa")
+
+        // 4. Persistent disk cache survives LiveReverseGeocoder restart without re-calling upstream!
+        let tmpCache = FileManager.default.temporaryDirectory
+            .appendingPathComponent("picky-geocode-cache-test-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpCache) }
+        final class CountingExecutor: ReverseGeocodeExecutor, @unchecked Sendable {
+            private let lock = NSLock()
+            private var n = 0
+            var calls: Int { lock.withLock { n } }
+            func execute(lat: Double, lng: Double, locale: Locale, timeoutSec: Double) async -> GeocodeAttemptOutcome {
+                lock.withLock { n += 1 }
+                return .resolved(ResolvedPlacemark(locality: "杭州市", subLocality: "西湖区"))
+            }
+        }
+        let exec1 = CountingExecutor()
+        let geo1 = LiveReverseGeocoder(cacheFileURL: tmpCache, executor: exec1)
+        let firstHit = await geo1.reverseGeocode(lat: 30.25, lng: 120.15)
+        #expect(firstHit?.conciseStopLabel == "杭州市 · 西湖区")
+        #expect(exec1.calls == 1)
+
+        // New instance loaded from disk must hit cache with 0 upstream calls!
+        let exec2 = CountingExecutor()
+        let geo2 = LiveReverseGeocoder(cacheFileURL: tmpCache, executor: exec2)
+        let diskHit = await geo2.reverseGeocode(lat: 30.251, lng: 120.151)
+        #expect(diskHit?.conciseStopLabel == "杭州市 · 西湖区")
+        #expect(exec2.calls == 0)
     }
 }
