@@ -1912,4 +1912,180 @@ describe("Worker organize-commit, days/by-keys, privacy placeholders, CAS, and m
     const bodyP31 = (await resP31.json()) as { triageStatus: string };
     expect(bodyP31.triageStatus).toBe("done");
   });
+
+  test("GET /api/calendar supports month/year scopes + availableYears and GET /api/days supports until_day", async () => {
+    const env = makeEnv();
+    const now = Math.floor(Date.now() / 1000);
+
+    // Seed two distinct years: 2025-07-10 and 2026-10-05
+    for (const [dayKey, pid] of [
+      ["2025-07-10", "CAL25/L0/001"],
+      ["2026-10-05", "CAL26/L0/001"],
+    ] as const) {
+      await db
+        .prepare(
+          `INSERT INTO days (day_key, month_day, photo_count, pending_quiz_count, sync_policy, triage_status, story_title)
+           VALUES (?, ?, 1, 0, 'hd_preview', 'done', ?)`,
+        )
+        .bind(dayKey, dayKey.slice(5), `${dayKey} 故事`)
+        .run();
+      await db
+        .prepare(
+          `INSERT INTO photos (
+             local_id, asset_hash, filename, creation_ts, capture_tz_offset, day_key, month_day,
+             pixel_width, pixel_height, is_live_photo, is_screenshot, is_favorite,
+             adjustments_state, can_delete, cloud_sync_tier, r2_thumb_key, asset_status, synced_at
+           ) VALUES (?, ?, 'CAL.HEIC', ?, 28800, ?, ?, 4032, 3024, 0, 0, 0, 0, 1, 'hd_preview', ?, 'active', ?)`,
+        )
+        .bind(pid, `hash-${pid}`, now, dayKey, dayKey.slice(5), `thumbs/${dayKey}/cal.jpg`, now)
+        .run();
+    }
+
+    // Also seed a deleted-only historical day (2024-03-01) with story -> MUST be excluded from calendar & availableYears (P2-3)!
+    await db
+      .prepare(
+        `INSERT INTO days (day_key, month_day, photo_count, pending_quiz_count, sync_policy, triage_status, story_title, story_body)
+         VALUES ('2024-03-01', '03-01', 0, 0, 'none', 'done', '已删空的一天', '故事残留')`,
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO photos (
+           local_id, asset_hash, filename, creation_ts, capture_tz_offset, day_key, month_day,
+           pixel_width, pixel_height, is_live_photo, is_screenshot, is_favorite,
+           adjustments_state, can_delete, cloud_sync_tier, r2_thumb_key, asset_status, synced_at
+         ) VALUES ('DEL24/L0/001', 'hash-del24', 'DEL.HEIC', ?, 28800, '2024-03-01', '03-01', 4032, 3024, 0, 0, 0, 0, 1, 'none', NULL, 'deleted', ?)`,
+      )
+      .bind(now, now)
+      .run();
+
+    // Also seed a missing-only year (2023-08-15) AND a mixed active+high-score-missing day (2026-10-05)
+    // to verify strict active-only parity across availableYears, counts, and cover selection (R2-P2-2)!
+    await db
+      .prepare(
+        `INSERT INTO days (day_key, month_day, photo_count, pending_quiz_count, sync_policy, triage_status, story_title, highlight_ids_json)
+         VALUES ('2023-08-15', '08-15', 1, 0, 'none', 'done', '仅缺失资产日', '["MISS23/L0/001"]')`,
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO photos (
+           local_id, asset_hash, filename, creation_ts, capture_tz_offset, day_key, month_day,
+           pixel_width, pixel_height, is_live_photo, is_screenshot, is_favorite,
+           adjustments_state, can_delete, cloud_sync_tier, r2_thumb_key, asset_status, synced_at
+         ) VALUES
+           ('MISS23/L0/001', 'hash-miss23', 'MISS23.HEIC', ?, 28800, '2023-08-15', '08-15', 4032, 3024, 0, 0, 0, 0, 1, 'none', NULL, 'missing', ?),
+           ('MISS26/L0/001', 'hash-miss26', 'MISS26.HEIC', ?, 28800, '2026-10-05', '10-05', 4032, 3024, 0, 0, 0, 0, 1, 'hd_preview', 'thumbs/2026-10-05/miss.jpg', 'missing', ?)`,
+      )
+      .bind(now, now, now + 1, now)
+      .run();
+    await db
+      .prepare(
+        `UPDATE days SET highlight_ids_json = '["MISS26/L0/001"]' WHERE day_key = '2026-10-05'`,
+      )
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO photo_ai_analysis (photo_id, triage_model, triage_prompt_ver, effective_category, category_probs_json, blur_prob, qual_score, triage_at)
+         VALUES ('MISS26/L0/001', 'gemini-decision-2', 'v1', 'people', '{"people":0.95}', 0.05, 9.9, ?),
+                ('CAL26/L0/001', 'gemini-decision-2', 'v1', 'people', '{"people":0.90}', 0.05, 2.0, ?)`,
+      )
+      .bind(now, now)
+      .run();
+
+    // Invalid params (including out-of-range years matching Bridge parity P3-1) -> 400
+    expect(
+      (await worker.fetch(new Request("http://127.0.0.1:7072/api/calendar?month=2026-99"), env))
+        .status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(new Request("http://127.0.0.1:7072/api/calendar?month=1899-12"), env))
+        .status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(new Request("http://127.0.0.1:7072/api/calendar?month=2201-01"), env))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await worker.fetch(
+          new Request("http://127.0.0.1:7072/api/calendar?year=2025&month=2026-10"),
+          env,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(new Request("http://127.0.0.1:7072/api/days?until_day=2026-02-30"), env))
+        .status,
+    ).toBe(400);
+    expect(
+      (await worker.fetch(new Request("http://127.0.0.1:7072/api/days?until_day=1899-12-31"), env))
+        .status,
+    ).toBe(400);
+
+    // Month scope returns 2026-10 with active cover CAL26 (ignoring higher-score missing MISS26!) and active-only availableYears
+    const octRes = await worker.fetch(
+      new Request("http://127.0.0.1:7072/api/calendar?month=2026-10"),
+      env,
+    );
+    expect(octRes.status).toBe(200);
+    const octBody = (await octRes.json()) as {
+      scope: string;
+      year: number;
+      month: string;
+      availableYears: number[];
+      days: Array<{
+        dayKey: string;
+        photoCount: number;
+        triageStatus: string;
+        highlights: Array<{ localId: string }>;
+      }>;
+    };
+    expect(octBody.scope).toBe("month");
+    expect(octBody.year).toBe(2026);
+    expect(octBody.month).toBe("2026-10");
+    expect(octBody.availableYears).toContain(2026);
+    expect(octBody.availableYears).toContain(2025);
+    expect(octBody.availableYears).not.toContain(2024);
+    expect(octBody.availableYears).not.toContain(2023);
+    expect(octBody.days.map((d) => d.dayKey)).toEqual(["2026-10-05"]);
+    expect(octBody.days[0]?.photoCount).toBe(1);
+    expect(octBody.days[0]?.highlights.map((h) => h.localId)).toEqual(["CAL26/L0/001"]);
+
+    // Deleted-only 2024 and missing-only 2023 return zero days in calendar (P2-3 & R2-P2-2)
+    const y24Res = await worker.fetch(
+      new Request("http://127.0.0.1:7072/api/calendar?year=2024"),
+      env,
+    );
+    expect(y24Res.status).toBe(200);
+    expect(((await y24Res.json()) as { days: unknown[] }).days).toEqual([]);
+    const y23Res = await worker.fetch(
+      new Request("http://127.0.0.1:7072/api/calendar?year=2023"),
+      env,
+    );
+    expect(y23Res.status).toBe(200);
+    expect(((await y23Res.json()) as { days: unknown[] }).days).toEqual([]);
+
+    // Year scope returns 2025 days only
+    const y25Res = await worker.fetch(
+      new Request("http://127.0.0.1:7072/api/calendar?year=2025"),
+      env,
+    );
+    expect(y25Res.status).toBe(200);
+    const y25Body = (await y25Res.json()) as {
+      scope: string;
+      days: Array<{ dayKey: string }>;
+    };
+    expect(y25Body.scope).toBe("year");
+    expect(y25Body.days.map((d) => d.dayKey)).toEqual(["2025-07-10"]);
+
+    // GET /api/days?until_day=2025-12-31 excludes all 2026 days
+    const untilRes = await worker.fetch(
+      new Request("http://127.0.0.1:7072/api/days?until_day=2025-12-31"),
+      env,
+    );
+    expect(untilRes.status).toBe(200);
+    const untilBody = (await untilRes.json()) as { days: Array<{ dayKey: string }> };
+    expect(untilBody.days.map((d) => d.dayKey)).toEqual(["2025-07-10", "2024-03-01", "2023-08-15"]);
+  });
 });

@@ -12,6 +12,8 @@ import {
 import type { Env } from "../types.ts";
 
 const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MONTH_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const YEAR_KEY_RE = /^\d{4}$/;
 const MONTH_DAY_RE = /^\d{2}-\d{2}$/;
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
 const MAX_SEARCH_QUERY_LEN = 200;
@@ -23,6 +25,7 @@ export function isValidCalendarDate(dayKey: string): boolean {
   const year = parts[0] ?? 0;
   const month = parts[1] ?? 0;
   const day = parts[2] ?? 0;
+  if (year < 1900 || year > 2200) return false;
   const dt = new Date(Date.UTC(year, month - 1, day));
   return dt.getUTCFullYear() === year && dt.getUTCMonth() + 1 === month && dt.getUTCDate() === day;
 }
@@ -424,6 +427,7 @@ export async function attachHighlightsForDays(
   peopleById: ReadonlyMap<number, PersonAliasRecord>,
   mode: AliasRenderMode,
   maxPerDay = 4,
+  onlyActiveAssets = false,
 ): Promise<{
   highlightsByDay: Map<string, AlbumPhotoDto[]>;
   activeCountByDay: Map<string, number>;
@@ -443,6 +447,13 @@ export async function attachHighlightsForDays(
     for (const id of ids) allPreferredIds.add(id);
   }
 
+  const statusPredicate = onlyActiveAssets
+    ? "asset_status = 'active'"
+    : "asset_status != 'deleted'";
+  const pStatusPredicate = onlyActiveAssets
+    ? "p.asset_status = 'active'"
+    : "p.asset_status != 'deleted'";
+
   const queries: [
     Promise<D1Result<{ day_key: string; cnt: number }>>,
     Promise<D1Result<PhotoJoinedRow>>,
@@ -453,7 +464,7 @@ export async function attachHighlightsForDays(
         `SELECT day_key, COUNT(*) AS cnt
          FROM photos
          WHERE day_key IN (SELECT value FROM json_each(?))
-           AND asset_status != 'deleted'
+           AND ${statusPredicate}
          GROUP BY day_key`,
       )
       .bind(dayKeysJson)
@@ -470,7 +481,7 @@ export async function attachHighlightsForDays(
            FROM photos p
            LEFT JOIN photo_ai_analysis ai ON ai.photo_id = p.local_id
            WHERE p.day_key IN (SELECT value FROM json_each(?))
-             AND p.asset_status != 'deleted'
+             AND ${pStatusPredicate}
          ) ranked
          JOIN photos p ON p.local_id = ranked.local_id
          LEFT JOIN photo_ai_analysis ai ON ai.photo_id = p.local_id
@@ -487,7 +498,7 @@ export async function attachHighlightsForDays(
             `SELECT ${PHOTO_SELECT_COLUMNS}
              ${PHOTO_FROM_JOINS}
              WHERE p.local_id IN (SELECT value FROM json_each(?))
-               AND p.asset_status != 'deleted'`,
+               AND ${pStatusPredicate}`,
           )
           .bind(JSON.stringify(Array.from(allPreferredIds)))
           .all<PhotoJoinedRow>()
@@ -570,12 +581,20 @@ export async function handleListDays(request: Request, env: Env): Promise<Respon
   if (syncPolicy && !VALID_SYNC_POLICIES.has(syncPolicy)) {
     return errorJson("BAD_REQUEST", "Invalid sync_policy filter", 400);
   }
+  const untilDay = url.searchParams.get("until_day");
+  if (untilDay && !isValidCalendarDate(untilDay)) {
+    return errorJson("BAD_REQUEST", "Invalid until_day filter (expected YYYY-MM-DD)", 400);
+  }
 
   const whereClauses: string[] = [];
   const binds: unknown[] = [];
   if (syncPolicy) {
     whereClauses.push("sync_policy = ?");
     binds.push(syncPolicy);
+  }
+  if (untilDay) {
+    whereClauses.push("day_key <= ?");
+    binds.push(untilDay);
   }
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
@@ -714,6 +733,99 @@ export async function handleGetDaysByKeys(request: Request, env: Env): Promise<R
   }
 
   return Response.json({ days: byKey });
+}
+
+export async function handleGetCalendar(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const rawMonth = url.searchParams.get("month")?.trim() || null;
+  const rawYear = url.searchParams.get("year")?.trim() || null;
+
+  if (rawMonth) {
+    if (!MONTH_KEY_RE.test(rawMonth)) {
+      return errorJson("BAD_REQUEST", "Invalid month parameter (expected YYYY-MM)", 400);
+    }
+    const monthYear = Number(rawMonth.slice(0, 4));
+    if (monthYear < 1900 || monthYear > 2200) {
+      return errorJson("BAD_REQUEST", "Year out of supported range", 400);
+    }
+  }
+  let parsedYear: number | null = null;
+  if (rawYear) {
+    if (!YEAR_KEY_RE.test(rawYear)) {
+      return errorJson("BAD_REQUEST", "Invalid year parameter (expected YYYY)", 400);
+    }
+    parsedYear = Number(rawYear);
+    if (parsedYear < 1900 || parsedYear > 2200) {
+      return errorJson("BAD_REQUEST", "Year out of supported range", 400);
+    }
+  }
+  if (rawMonth && parsedYear !== null && !rawMonth.startsWith(`${parsedYear}-`)) {
+    return errorJson("BAD_REQUEST", "month parameter does not match year", 400);
+  }
+
+  const scope: "month" | "year" = rawMonth ? "month" : rawYear ? "year" : "month";
+  const now = new Date();
+  const effectiveYear =
+    parsedYear ?? (rawMonth ? Number(rawMonth.slice(0, 4)) : now.getUTCFullYear());
+  const effectiveMonth =
+    scope === "month"
+      ? (rawMonth ?? `${effectiveYear}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`)
+      : null;
+  const likePattern = scope === "month" ? `${effectiveMonth}-%` : `${effectiveYear}-%`;
+
+  const [peopleData, yearsRes, daysRes] = await Promise.all([
+    loadAllPeople(env.DB),
+    env.DB.prepare(
+      `SELECT DISTINCT CAST(substr(p.day_key, 1, 4) AS INTEGER) AS y
+       FROM photos p
+       JOIN days d ON d.day_key = p.day_key
+       WHERE p.asset_status = 'active'
+       ORDER BY y DESC`,
+    ).all<{ y: number }>(),
+    env.DB.prepare(
+      `SELECT day_key, month_day, photo_count, pending_quiz_count, sync_policy, place_summary,
+              cities_json, story_title, story_body, key_activities_json, mood_tags_json,
+              highlight_ids_json, story_model, story_tier, story_generated_at, triage_status, reviewed_at
+       FROM days
+       WHERE day_key LIKE ?
+       ORDER BY day_key DESC`,
+    )
+      .bind(likePattern)
+      .all<DayDbRow>(),
+  ]);
+
+  const { highlightsByDay, activeCountByDay } = await attachHighlightsForDays(
+    env.DB,
+    daysRes.results,
+    peopleData.byId,
+    "display",
+    1,
+    true,
+  );
+
+  const days = daysRes.results
+    .map((row) =>
+      mapDaySummary(
+        row,
+        peopleData.byId,
+        "display",
+        highlightsByDay.get(row.day_key) ?? [],
+        activeCountByDay.get(row.day_key) ?? 0,
+      ),
+    )
+    .filter((d) => d.photoCount > 0);
+
+  const availableYears = yearsRes.results
+    .map((r) => Number(r.y))
+    .filter((y) => Number.isInteger(y) && y >= 1900 && y <= 2200);
+
+  return Response.json({
+    scope,
+    year: effectiveYear,
+    month: effectiveMonth,
+    availableYears,
+    days,
+  });
 }
 
 export function sqlDayWatermarkVersionExpr(scope: "scenes" | "clusters", dayExpr: string): string {

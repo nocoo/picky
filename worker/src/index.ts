@@ -2,6 +2,7 @@ import { version } from "../../package.json";
 import { authenticateBridge, authenticateMemoryApi, authenticateUser } from "./auth.ts";
 import { errorJson } from "./errors.ts";
 import {
+  handleGetCalendar,
   handleGetDayDetail,
   handleGetDaysByKeys,
   handleGetPhotoDetail,
@@ -222,6 +223,10 @@ async function handleFetch(request: Request, env: Env, ctx?: ExecutionContext): 
         return methodNotAllowed(method, pathname, "GET, HEAD");
       }
       return handleMemoryApiRoute(request, env, pathname.slice(MEMORIES_PREVIEW_PREFIX.length));
+    }
+    if (pathname === "/api/calendar") {
+      if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
+      return handleGetCalendar(request, env);
     }
     if (pathname === "/api/days") {
       if (method !== "GET") return methodNotAllowed(method, pathname, "GET");
