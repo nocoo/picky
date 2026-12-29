@@ -30,6 +30,8 @@ public struct PhotoAssetRecord: Codable, Sendable, Equatable {
     public let localId: String
     public let filename: String
     public let creationTs: Double
+    public let dayKey: String
+    public let captureTzOffset: Int
     public let pixelWidth: Int
     public let pixelHeight: Int
     public let isFavorite: Bool
@@ -45,6 +47,8 @@ public struct PhotoAssetRecord: Codable, Sendable, Equatable {
         localId: String,
         filename: String,
         creationTs: Double,
+        dayKey: String? = nil,
+        captureTzOffset: Int? = nil,
         pixelWidth: Int,
         pixelHeight: Int,
         isFavorite: Bool,
@@ -56,9 +60,21 @@ public struct PhotoAssetRecord: Codable, Sendable, Equatable {
         lng: Double?,
         burstId: String? = nil
     ) {
+        let cal = Calendar.autoupdatingCurrent
+        let date = Date(timeIntervalSince1970: creationTs)
+        let resolvedDayKey: String
+        if let dayKey {
+            resolvedDayKey = dayKey
+        } else {
+            let c = cal.dateComponents([.year, .month, .day], from: date)
+            resolvedDayKey = String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+        }
+        let resolvedTzOffset = captureTzOffset ?? cal.timeZone.secondsFromGMT(for: date)
         self.localId = localId
         self.filename = filename
         self.creationTs = creationTs
+        self.dayKey = resolvedDayKey
+        self.captureTzOffset = resolvedTzOffset
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.isFavorite = isFavorite
@@ -135,19 +151,22 @@ public struct DayCalendarPage: Sendable, Equatable {
     public let aroundIndex: Int?
     public let newerDayKey: String?
     public let olderDayKey: String?
+    public let availableYears: [Int]
 
     public init(
         totalDays: Int,
         items: [DayCalendarSummary],
         aroundIndex: Int? = nil,
         newerDayKey: String? = nil,
-        olderDayKey: String? = nil
+        olderDayKey: String? = nil,
+        availableYears: [Int] = []
     ) {
         self.totalDays = totalDays
         self.items = items
         self.aroundIndex = aroundIndex
         self.newerDayKey = newerDayKey
         self.olderDayKey = olderDayKey
+        self.availableYears = availableYears
     }
 }
 
@@ -157,9 +176,9 @@ public protocol PhotoLibraryPort: Sendable {
     func totalAssetCount() -> Int
     func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord]
     func fetchRecentAssets(days: Int) -> [PhotoAssetRecord]
-    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage
+    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?, untilDay: String?) throws -> AssetFeedPage
     func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord]
-    func fetchDayCalendar(offset: Int, limit: Int, around: String?) -> DayCalendarPage
+    func fetchDayCalendar(offset: Int, limit: Int, around: String?, year: Int?, month: String?) -> DayCalendarPage
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia
     func deleteAssets(localIds: [String], protectedIds: Set<String>) async throws -> DeleteExecutionResult
 }

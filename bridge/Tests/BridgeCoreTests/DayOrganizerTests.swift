@@ -950,4 +950,105 @@ struct DayOrganizerTests {
             #expect(Set(cloudDrift.abandonedKeys) == Set(cloudDrift.uploadedKeys))
         }
     }
+
+    @Test("GET /days/calendar supports month/year filtering & availableYears, and GET /assets/feed supports untilDay & scoped snapshots")
+    func calendarScopeAndFeedUntilDay() async throws {
+        let secret = "cal-scope-secret"
+        let now: Int64 = 1_800_000_000
+        let lib = FakePhotoLibrary()
+        let tsDec29 = localTimestamp(year: 2026, month: 12, day: 29, hour: 12, minute: 0, second: 0)
+        let tsDec14 = localTimestamp(year: 2026, month: 12, day: 14, hour: 9, minute: 0, second: 0)
+        let tsNov03 = localTimestamp(year: 2026, month: 11, day: 3, hour: 15, minute: 0, second: 0)
+        let ts2025 = localTimestamp(year: 2025, month: 6, day: 20, hour: 18, minute: 0, second: 0)
+
+        lib.assets["DEC29/L0/001"] = PhotoAssetRecord(localId: "DEC29/L0/001", filename: "1.HEIC", creationTs: tsDec29, pixelWidth: 4032, pixelHeight: 3024, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil)
+        lib.assets["DEC14/L0/001"] = PhotoAssetRecord(localId: "DEC14/L0/001", filename: "2.HEIC", creationTs: tsDec14, pixelWidth: 4032, pixelHeight: 3024, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil)
+        lib.assets["NOV03/L0/001"] = PhotoAssetRecord(localId: "NOV03/L0/001", filename: "3.HEIC", creationTs: tsNov03, pixelWidth: 4032, pixelHeight: 3024, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil)
+        lib.assets["Y2025/L0/001"] = PhotoAssetRecord(localId: "Y2025/L0/001", filename: "4.HEIC", creationTs: ts2025, pixelWidth: 4032, pixelHeight: 3024, isFavorite: false, isScreenshot: false, isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil)
+
+        let router = BridgeRouter(deviceId: "mac-cal", bridgeSecret: secret, photoLibrary: lib, clock: { now })
+        let token = try BridgeAuth.mintSessionToken(
+            claims: BridgeSessionClaims(sub: "u", deviceId: "mac-cal", exp: now + 600),
+            secret: secret
+        )
+
+        // Invalid month/year/untilDay (including double-dash, trailing-dash, and out-of-range years) return 400
+        for badM in ["2026-13", "2026--12", "2026-12-", "1899-12", "2201-01"] {
+            let badMonth = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["month": badM], headers: ["authorization": "Bearer \(token)"], body: Data()))
+            #expect(badMonth.status == 400)
+        }
+        for badY in ["abc", "1899", "2201", "2026-"] {
+            let badYear = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["year": badY], headers: ["authorization": "Bearer \(token)"], body: Data()))
+            #expect(badYear.status == 400)
+        }
+        let mismatch = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["year": "2025", "month": "2026-12"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        #expect(mismatch.status == 400)
+        for badU in ["2026-02-30", "1899-12-31", "2026--12-01", "2201-01-01"] {
+            let badUntil = await router.handle(HTTPRequestData(method: "GET", path: "/assets/feed", query: ["untilDay": badU], headers: ["authorization": "Bearer \(token)"], body: Data()))
+            #expect(badUntil.status == 400)
+        }
+
+        // P2-1: DST midnight spring-forward (`America/Sao_Paulo` 2018-11-04 skips 00:00 -> 01:00)
+        // MUST end at exact 2018-11-05 00:00:00 -0200 (NEVER 01:00:00!)
+        var saoPauloCal = Calendar(identifier: .gregorian)
+        saoPauloCal.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        let dstInterval = try #require(LivePhotoKitAdapter.localDayInterval(for: "2018-11-04", calendar: saoPauloCal))
+        let endParts = saoPauloCal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: dstInterval.end)
+        #expect(endParts.year == 2018)
+        #expect(endParts.month == 11)
+        #expect(endParts.day == 5)
+        #expect(endParts.hour == 0)
+        #expect(endParts.minute == 0)
+        #expect(endParts.second == 0)
+
+        // P1-2: Pre-1970 negative timestamp + explicit authoritative dayKey & captureTzOffset in feed
+        let ts1965: Double = -149_169_600 // 1965-04-10T12:00:00Z
+        lib.assets["OLD1965/L0/001"] = PhotoAssetRecord(
+            localId: "OLD1965/L0/001", filename: "OLD.JPG", creationTs: ts1965,
+            dayKey: "1965-04-10", captureTzOffset: 28800,
+            pixelWidth: 2000, pixelHeight: 1500, isFavorite: false, isScreenshot: false,
+            isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil
+        )
+
+        // Month scope returns only 2026-12 days + all availableYears
+        let decResp = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["month": "2026-12"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        #expect(decResp.status == 200)
+        let decJson = try #require(try JSONSerialization.jsonObject(with: decResp.body) as? [String: Any])
+        #expect(decJson["availableYears"] as? [Int] == [2026, 2025, 1965])
+        let decItems = try #require(decJson["items"] as? [[String: Any]])
+        #expect(decItems.compactMap { $0["dayKey"] as? String } == ["2026-12-29", "2026-12-14"])
+
+        // Year scope returns all 2026 days
+        let yearResp = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["year": "2026"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        #expect(yearResp.status == 200)
+        let yearJson = try #require(try JSONSerialization.jsonObject(with: yearResp.body) as? [String: Any])
+        let yearItems = try #require(yearJson["items"] as? [[String: Any]])
+        #expect(yearItems.compactMap { $0["dayKey"] as? String } == ["2026-12-29", "2026-12-14", "2026-11-03"])
+
+        // Feed untilDay=2026-12-14 skips DEC29, includes authoritative dayKey + captureTzOffset, and isolates snapshot scope
+        let feedResp = await router.handle(HTTPRequestData(method: "GET", path: "/assets/feed", query: ["offset": "0", "limit": "2", "untilDay": "2026-12-14"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        #expect(feedResp.status == 200)
+        let feedJson = try #require(try JSONSerialization.jsonObject(with: feedResp.body) as? [String: Any])
+        let feedItems = try #require(feedJson["items"] as? [[String: Any]])
+        let snapId = try #require(feedJson["snapshotId"] as? String)
+        #expect(feedItems.compactMap { $0["localId"] as? String } == ["DEC14/L0/001", "NOV03/L0/001"])
+        #expect(feedItems.first?["dayKey"] as? String == "2026-12-14")
+        #expect(feedItems.first?["captureTzOffset"] as? Int != nil)
+        #expect(feedJson["totalCount"] as? Int == 4)
+        #expect(feedJson["hasMore"] as? Bool == true)
+
+        // Reusing `untilDay` snapshot WITHOUT `untilDay` MUST return 409 SNAPSHOT_EXPIRED!
+        let crossScope = await router.handle(HTTPRequestData(method: "GET", path: "/assets/feed", query: ["offset": "2", "limit": "2", "snapshot": snapId], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        #expect(crossScope.status == 409)
+
+        // Continuing with same `untilDay` succeeds and yields Y2025 + pre-1970 OLD1965 with preserved negative creationTs & dayKey!
+        let page2 = await router.handle(HTTPRequestData(method: "GET", path: "/assets/feed", query: ["offset": "2", "limit": "2", "snapshot": snapId, "untilDay": "2026-12-14"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        #expect(page2.status == 200)
+        let page2Json = try #require(try JSONSerialization.jsonObject(with: page2.body) as? [String: Any])
+        let page2Items = try #require(page2Json["items"] as? [[String: Any]])
+        #expect(page2Items.compactMap { $0["localId"] as? String } == ["Y2025/L0/001", "OLD1965/L0/001"])
+        #expect(page2Items.last?["dayKey"] as? String == "1965-04-10")
+        #expect(page2Items.last?["captureTzOffset"] as? Int == 28800)
+        #expect(page2Items.last?["creationTs"] as? Double == ts1965)
+    }
 }

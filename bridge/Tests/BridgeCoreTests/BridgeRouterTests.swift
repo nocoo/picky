@@ -35,21 +35,38 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
         Array(assets.values).sorted { $0.creationTs > $1.creationTs }
     }
 
-    var snapshots: [String: [PhotoAssetRecord]] = [:]
+    var snapshots: [String: (scope: String, items: [PhotoAssetRecord])] = [:]
 
-    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
+    func fetchAssetFeed(
+        offset: Int,
+        limit: Int,
+        snapshotId: String?,
+        untilDay: String? = nil
+    ) throws -> AssetFeedPage {
+        let scope = untilDay ?? ""
         let resolvedId: String
         let ordered: [PhotoAssetRecord]
         if offset > 0, let snapshotId {
-            guard let cached = snapshots[snapshotId] else {
+            guard let cached = snapshots[snapshotId], cached.scope == scope else {
                 throw BridgeFeedError.snapshotExpired
             }
             resolvedId = snapshotId
-            ordered = cached
+            ordered = cached.items
         } else {
-            ordered = Array(assets.values).sorted { $0.creationTs > $1.creationTs }
+            let cal = Calendar.autoupdatingCurrent
+            let filtered: [PhotoAssetRecord]
+            if let untilDay {
+                filtered = Array(assets.values).filter { asset in
+                    let c = cal.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: asset.creationTs))
+                    guard let y = c.year, let m = c.month, let d = c.day else { return false }
+                    return String(format: "%04d-%02d-%02d", y, m, d) <= untilDay
+                }
+            } else {
+                filtered = Array(assets.values)
+            }
+            ordered = filtered.sorted { $0.creationTs > $1.creationTs }
             resolvedId = "snap-\(snapshots.count + 1)"
-            snapshots[resolvedId] = ordered
+            snapshots[resolvedId] = (scope: scope, items: ordered)
         }
         let start = min(max(0, offset), ordered.count)
         let end = min(start + max(0, limit), ordered.count)
@@ -68,7 +85,13 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
             .sorted { $0.creationTs < $1.creationTs }
     }
 
-    func fetchDayCalendar(offset: Int, limit: Int, around: String? = nil) -> DayCalendarPage {
+    func fetchDayCalendar(
+        offset: Int,
+        limit: Int,
+        around: String? = nil,
+        year: Int? = nil,
+        month: String? = nil
+    ) -> DayCalendarPage {
         let cal = Calendar.autoupdatingCurrent
         let sorted = Array(assets.values).sorted { $0.creationTs > $1.creationTs }
         var orderedKeys: [String] = []
@@ -92,6 +115,15 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
             guard let c = counts[k], let cov = covers[k], let ts = latestTs[k] else { return nil }
             return DayCalendarSummary(dayKey: k, photoCount: c, coverLocalId: cov, latestTs: ts)
         }
+        let availableYears = Array(Set(all.compactMap { Int($0.dayKey.prefix(4)) })).sorted(by: >)
+        if let month {
+            let filtered = all.filter { $0.dayKey.hasPrefix("\(month)-") }
+            return DayCalendarPage(totalDays: filtered.count, items: filtered, availableYears: availableYears)
+        }
+        if let year {
+            let filtered = all.filter { $0.dayKey.hasPrefix(String(format: "%04d-", year)) }
+            return DayCalendarPage(totalDays: filtered.count, items: filtered, availableYears: availableYears)
+        }
         let start = min(max(0, offset), all.count)
         let end = min(start + max(0, limit), all.count)
         var aroundIndex: Int? = nil
@@ -107,7 +139,8 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
             items: start < end ? Array(all[start..<end]) : [],
             aroundIndex: aroundIndex,
             newerDayKey: newerDayKey,
-            olderDayKey: olderDayKey
+            olderDayKey: olderDayKey,
+            availableYears: availableYears
         )
     }
 

@@ -638,6 +638,8 @@ public final class BridgeRouter: Sendable {
         let localId: String
         let filename: String
         let creationTs: Double
+        let dayKey: String
+        let captureTzOffset: Int
         let pixelWidth: Int
         let pixelHeight: Int
         let isFavorite: Bool
@@ -666,9 +668,24 @@ public final class BridgeRouter: Sendable {
         let limit = min(max(Int(request.query["limit"] ?? "60") ?? 60, 1), 100)
         let rawSnapshot = request.query["snapshot"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let snapshotId = (rawSnapshot?.isEmpty == false) ? rawSnapshot : nil
+        let rawUntilDay = request.query["untilDay"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let untilDay = (rawUntilDay?.isEmpty == false) ? rawUntilDay : nil
+        if let untilDay, !LiveDayOrganizer.isValidDayKey(untilDay) {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Invalid untilDay (expected YYYY-MM-DD)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
         let page: AssetFeedPage
         do {
-            page = try photoLibrary.fetchAssetFeed(offset: offset, limit: limit, snapshotId: snapshotId)
+            page = try photoLibrary.fetchAssetFeed(
+                offset: offset,
+                limit: limit,
+                snapshotId: snapshotId,
+                untilDay: untilDay
+            )
         } catch BridgeFeedError.snapshotExpired {
             return HTTPResponseData.error(
                 code: "SNAPSHOT_EXPIRED",
@@ -697,6 +714,8 @@ public final class BridgeRouter: Sendable {
                 localId: asset.localId,
                 filename: asset.filename,
                 creationTs: asset.creationTs,
+                dayKey: asset.dayKey,
+                captureTzOffset: asset.captureTzOffset,
                 pixelWidth: asset.pixelWidth,
                 pixelHeight: asset.pixelHeight,
                 isFavorite: asset.isFavorite,
@@ -761,6 +780,8 @@ public final class BridgeRouter: Sendable {
                 localId: asset.localId,
                 filename: asset.filename,
                 creationTs: asset.creationTs,
+                dayKey: asset.dayKey,
+                captureTzOffset: asset.captureTzOffset,
                 pixelWidth: asset.pixelWidth,
                 pixelHeight: asset.pixelHeight,
                 isFavorite: asset.isFavorite,
@@ -806,8 +827,28 @@ public final class BridgeRouter: Sendable {
         let aroundIndex: Int?
         let newerDayKey: String?
         let olderDayKey: String?
+        let availableYears: [Int]
         let signExp: Int64
         let items: [DayCalendarItemPayload]
+    }
+
+    private static func isValidMonthKey(_ raw: String) -> Bool {
+        guard raw.count == 7 else { return false }
+        let parts = raw.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].count == 4, parts[1].count == 2,
+              parts.allSatisfy({ $0.allSatisfy({ ch in ch.isASCII && ch.isNumber }) }),
+              let y = Int(parts[0]), let m = Int(parts[1])
+        else { return false }
+        return (1900...2200).contains(y) && (1...12).contains(m)
+    }
+
+    private static func parseYearKey(_ raw: String) -> Int? {
+        guard raw.count == 4,
+              raw.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let y = Int(raw),
+              (1900...2200).contains(y)
+        else { return nil }
+        return y
     }
 
     private func handleDaysCalendar(_ request: HTTPRequestData, corsHeaders: [String: String]) -> HTTPResponseData {
@@ -815,7 +856,47 @@ public final class BridgeRouter: Sendable {
         let limit = min(max(Int(request.query["limit"] ?? "60") ?? 60, 1), 120)
         let rawAround = request.query["around"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let around = (rawAround?.isEmpty == false) ? rawAround : nil
-        let page = photoLibrary.fetchDayCalendar(offset: offset, limit: limit, around: around)
+
+        let rawMonth = request.query["month"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let month = (rawMonth?.isEmpty == false) ? rawMonth : nil
+        if let month, !Self.isValidMonthKey(month) {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "Invalid month (expected YYYY-MM)",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        let rawYear = request.query["year"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var year: Int? = nil
+        if let rawYear, !rawYear.isEmpty {
+            guard let parsedYear = Self.parseYearKey(rawYear) else {
+                return HTTPResponseData.error(
+                    code: "BAD_REQUEST",
+                    message: "Invalid year (expected YYYY)",
+                    status: 400,
+                    extraHeaders: corsHeaders
+                )
+            }
+            year = parsedYear
+        }
+        if let month, let year, !month.hasPrefix(String(format: "%04d-", year)) {
+            return HTTPResponseData.error(
+                code: "BAD_REQUEST",
+                message: "month does not match year",
+                status: 400,
+                extraHeaders: corsHeaders
+            )
+        }
+
+        let page = photoLibrary.fetchDayCalendar(
+            offset: offset,
+            limit: limit,
+            around: around,
+            year: year,
+            month: month
+        )
         let exp = clock() + Self.mediaUrlTTLSec
         let items = page.items.map { day -> DayCalendarItemPayload in
             let signed = makeSignedMediaPath(
@@ -832,16 +913,20 @@ public final class BridgeRouter: Sendable {
                 latestTs: day.latestTs
             )
         }
-        let nextOffset = min(page.totalDays, offset + items.count)
+        let isScoped = month != nil || year != nil
+        let effectiveOffset = isScoped ? 0 : offset
+        let effectiveLimit = isScoped ? items.count : limit
+        let nextOffset = isScoped ? items.count : min(page.totalDays, offset + items.count)
         let payload = DayCalendarResponsePayload(
             totalDays: page.totalDays,
-            offset: offset,
-            limit: limit,
-            hasMore: nextOffset < page.totalDays && !items.isEmpty,
+            offset: effectiveOffset,
+            limit: effectiveLimit,
+            hasMore: !isScoped && nextOffset < page.totalDays && !items.isEmpty,
             nextOffset: nextOffset,
             aroundIndex: page.aroundIndex,
             newerDayKey: page.newerDayKey,
             olderDayKey: page.olderDayKey,
+            availableYears: page.availableYears,
             signExp: exp,
             items: items
         )

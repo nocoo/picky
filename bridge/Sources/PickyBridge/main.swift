@@ -7,11 +7,11 @@ private final class TestIsolatedPhotoLibrary: PhotoLibraryPort, @unchecked Senda
     func totalAssetCount() -> Int { 0 }
     func fetchAssets(byLocalIds ids: [String]) -> [PhotoAssetRecord] { [] }
     func fetchRecentAssets(days: Int) -> [PhotoAssetRecord] { [] }
-    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
+    func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?, untilDay: String? = nil) throws -> AssetFeedPage {
         AssetFeedPage(totalCount: 0, snapshotId: "", items: [])
     }
     func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord] { [] }
-    func fetchDayCalendar(offset: Int, limit: Int, around: String?) -> DayCalendarPage {
+    func fetchDayCalendar(offset: Int, limit: Int, around: String? = nil, year: Int? = nil, month: String? = nil) -> DayCalendarPage {
         DayCalendarPage(totalDays: 0, items: [])
     }
     func renderImage(localId: String, size: BridgeImageSize, allowNetwork: Bool) async throws -> RenderedMedia {

@@ -1239,10 +1239,12 @@ public final class LiveDayOrganizer: DayOrganizerService, Sendable {
 
     public static func isValidDayKey(_ dayKey: String) -> Bool {
         guard dayKey.count == 10 else { return false }
-        let parts = dayKey.split(separator: "-")
+        let parts = dayKey.split(separator: "-", omittingEmptySubsequences: false)
         guard parts.count == 3,
               parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
-              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2])
+              parts.allSatisfy({ $0.allSatisfy({ ch in ch.isASCII && ch.isNumber }) }),
+              let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]),
+              (1900...2200).contains(y)
         else {
             return false
         }

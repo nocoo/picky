@@ -36,6 +36,7 @@ private actor TranscodeConcurrencyGate {
 private final class FeedSnapshotCache: @unchecked Sendable {
     private struct Entry {
         let id: String
+        let scope: String
         let result: PHFetchResult<PHAsset>
         var lastAccessedAt: Date
     }
@@ -43,18 +44,19 @@ private final class FeedSnapshotCache: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: Entry] = [:]
     private let ttl: TimeInterval = 900
-    private let maxEntries = 2
+    private let maxEntries = 4
 
     func resolve(
         offset: Int,
         snapshotId: String?,
+        scope: String,
         makeFetchResult: () -> PHFetchResult<PHAsset>
     ) throws -> (id: String, result: PHFetchResult<PHAsset>) {
         let now = Date()
         return try lock.withLock {
             entries = entries.filter { now.timeIntervalSince($0.value.lastAccessedAt) < ttl }
             if offset > 0, let snapshotId {
-                guard var existing = entries[snapshotId] else {
+                guard var existing = entries[snapshotId], existing.scope == scope else {
                     throw BridgeFeedError.snapshotExpired
                 }
                 existing.lastAccessedAt = now
@@ -68,7 +70,7 @@ private final class FeedSnapshotCache: @unchecked Sendable {
             {
                 entries.removeValue(forKey: oldestKey)
             }
-            entries[id] = Entry(id: id, result: fresh, lastAccessedAt: now)
+            entries[id] = Entry(id: id, scope: scope, result: fresh, lastAccessedAt: now)
             return (id, fresh)
         }
     }
@@ -178,14 +180,30 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         return records
     }
 
-    public func fetchAssetFeed(offset: Int, limit: Int, snapshotId: String?) throws -> AssetFeedPage {
+    public func fetchAssetFeed(
+        offset: Int,
+        limit: Int,
+        snapshotId: String?,
+        untilDay: String? = nil
+    ) throws -> AssetFeedPage {
         guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
             return AssetFeedPage(totalCount: 0, snapshotId: "", items: [])
         }
-        let resolved = try feedSnapshotCache.resolve(offset: offset, snapshotId: snapshotId) {
+        let scope = untilDay ?? ""
+        let resolved = try feedSnapshotCache.resolve(offset: offset, snapshotId: snapshotId, scope: scope) {
             let opts = PHFetchOptions()
             opts.includeAllBurstAssets = true
-            opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+            if let untilDay, LiveDayOrganizer.isValidDayKey(untilDay),
+               let nextDayStart = Self.localDayInterval(for: untilDay)?.end
+            {
+                opts.predicate = NSPredicate(
+                    format: "mediaType == %d AND creationDate < %@",
+                    PHAssetMediaType.image.rawValue,
+                    nextDayStart as NSDate
+                )
+            } else {
+                opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+            }
             opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
             return PHAsset.fetchAssets(with: opts)
         }
@@ -205,23 +223,30 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         return AssetFeedPage(totalCount: total, snapshotId: resolved.id, items: records)
     }
 
-    public func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord] {
-        guard authorizationStatus() == .authorized || authorizationStatus() == .limited,
-              LiveDayOrganizer.isValidDayKey(dayKey)
-        else {
-            return []
-        }
-        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return [] }
-        let cal = Calendar.autoupdatingCurrent
+    /// Returns the exact `[start, end)` interval for a local `YYYY-MM-DD` calendar day,
+    /// anchoring at local noon so DST spring-forward midnights (e.g. America/Sao_Paulo 2018-11-04)
+    /// resolve to the exact midnight start of the following day instead of drifting to 01:00.
+    public static func localDayInterval(
+        for dayKey: String,
+        calendar: Calendar = .autoupdatingCurrent
+    ) -> DateInterval? {
+        guard LiveDayOrganizer.isValidDayKey(dayKey) else { return nil }
+        let parts = dayKey.split(separator: "-", omittingEmptySubsequences: false).compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
         var comps = DateComponents()
-        comps.calendar = cal
-        comps.timeZone = cal.timeZone
+        comps.calendar = calendar
+        comps.timeZone = calendar.timeZone
         comps.year = parts[0]
         comps.month = parts[1]
         comps.day = parts[2]
-        guard let startDate = cal.date(from: comps),
-              let endDate = cal.date(byAdding: .day, value: 1, to: startDate)
+        comps.hour = 12
+        guard let noon = calendar.date(from: comps) else { return nil }
+        return calendar.dateInterval(of: .day, for: noon)
+    }
+
+    public func fetchAssets(forDay dayKey: String) -> [PhotoAssetRecord] {
+        guard authorizationStatus() == .authorized || authorizationStatus() == .limited,
+              let interval = Self.localDayInterval(for: dayKey)
         else {
             return []
         }
@@ -231,8 +256,8 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         opts.predicate = NSPredicate(
             format: "mediaType == %d AND creationDate >= %@ AND creationDate < %@",
             PHAssetMediaType.image.rawValue,
-            startDate as NSDate,
-            endDate as NSDate
+            interval.start as NSDate,
+            interval.end as NSDate
         )
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         let result = PHAsset.fetchAssets(with: opts)
@@ -244,7 +269,13 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         return records
     }
 
-    public func fetchDayCalendar(offset: Int, limit: Int, around: String? = nil) -> DayCalendarPage {
+    public func fetchDayCalendar(
+        offset: Int,
+        limit: Int,
+        around: String? = nil,
+        year: Int? = nil,
+        month: String? = nil
+    ) -> DayCalendarPage {
         guard authorizationStatus() == .authorized || authorizationStatus() == .limited else {
             return DayCalendarPage(totalDays: 0, items: [])
         }
@@ -281,6 +312,29 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
                 return DayCalendarSummary(dayKey: key, photoCount: count, coverLocalId: cover, latestTs: ts)
             }
         }
+        let availableYears = Array(
+            Set(allDays.compactMap { Int($0.dayKey.prefix(4)) }.filter { (1900...2200).contains($0) })
+        ).sorted(by: >)
+
+        if let month {
+            let prefix = "\(month)-"
+            let filtered = allDays.filter { $0.dayKey.hasPrefix(prefix) }
+            return DayCalendarPage(
+                totalDays: filtered.count,
+                items: filtered,
+                availableYears: availableYears
+            )
+        }
+        if let year {
+            let prefix = String(format: "%04d-", year)
+            let filtered = allDays.filter { $0.dayKey.hasPrefix(prefix) }
+            return DayCalendarPage(
+                totalDays: filtered.count,
+                items: filtered,
+                availableYears: availableYears
+            )
+        }
+
         let total = allDays.count
         let clampedOffset = min(max(0, offset), total)
         let end = min(clampedOffset + max(0, limit), total)
@@ -306,7 +360,8 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             items: slice,
             aroundIndex: aroundIndex,
             newerDayKey: newerDayKey,
-            olderDayKey: olderDayKey
+            olderDayKey: olderDayKey,
+            availableYears: availableYears
         )
     }
 
@@ -576,10 +631,18 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             filename = asset.localIdentifier
         }
         let isUserAdjusted = asset.adjustmentsState == .userAdjusted
+        let cal = Calendar.autoupdatingCurrent
+        let creationDate = asset.creationDate ?? Date(timeIntervalSince1970: 0)
+        let creationTs = creationDate.timeIntervalSince1970
+        let c = cal.dateComponents([.year, .month, .day], from: creationDate)
+        let dayKey = String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+        let captureTzOffset = cal.timeZone.secondsFromGMT(for: creationDate)
         return PhotoAssetRecord(
             localId: asset.localIdentifier,
             filename: filename,
-            creationTs: asset.creationDate?.timeIntervalSince1970 ?? 0,
+            creationTs: creationTs,
+            dayKey: dayKey,
+            captureTzOffset: captureTzOffset,
             pixelWidth: asset.pixelWidth,
             pixelHeight: asset.pixelHeight,
             isFavorite: asset.isFavorite,
