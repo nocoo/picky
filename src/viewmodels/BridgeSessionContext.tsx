@@ -44,7 +44,22 @@ export interface BridgeSessionState {
     size: BridgeImageSize,
     allowNetwork?: boolean,
   ) => void;
+  readonly retainSignedBridgePath: (
+    localId: string,
+    size: BridgeImageSize,
+    allowNetwork?: boolean,
+  ) => () => void;
   readonly invalidateSignedBridgePath: (
+    localId: string,
+    size: BridgeImageSize,
+    allowNetwork?: boolean,
+  ) => void;
+  readonly isBridgeAssetFailed: (
+    localId: string,
+    size: BridgeImageSize,
+    allowNetwork?: boolean,
+  ) => boolean;
+  readonly markBridgeAssetFailed: (
     localId: string,
     size: BridgeImageSize,
     allowNetwork?: boolean,
@@ -56,6 +71,10 @@ const BridgeSessionContext = createContext<BridgeSessionState | null>(null);
 
 const OFFLINE_STORAGE_KEY = "picky:force-offline-preview";
 const SIGN_SAFETY_MARGIN_SEC = 30;
+const SIGN_HARD_EXPIRY_MARGIN_SEC = 3;
+const SIGN_RENEWAL_INTERVAL_MS = 15_000;
+const FAILED_ASSET_TTL_MS = 60_000;
+const HEALTH_FAILURE_REPROBE_COOLDOWN_MS = 5_000;
 const SIGN_BATCH_MAX = 100;
 const HEALTH_PROBE_TIMEOUT_MS = 800;
 const SIGN_REQUEST_TIMEOUT_MS = 5000;
@@ -74,7 +93,13 @@ function readStoredForceOffline(): boolean {
   }
 }
 
-export function BridgeSessionProvider({ children }: { children: ReactNode }) {
+export function BridgeSessionProvider({
+  children,
+  renewalIntervalMs = SIGN_RENEWAL_INTERVAL_MS,
+}: {
+  children: ReactNode;
+  renewalIntervalMs?: number;
+}) {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -87,12 +112,15 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
   const [cacheVersion, setCacheVersion] = useState(0);
 
   const signedCacheRef = useRef<Map<string, SignedCacheEntry>>(new Map());
+  const activeConsumersRef = useRef<Map<string, number>>(new Map());
+  const failedAssetsRef = useRef<Map<string, number>>(new Map());
   const pendingQueueRef = useRef<Map<string, PendingSignKey>>(new Map());
   // Tracks in-flight keys mapped to the generation that owns them so stale `finally` never clears newer entries.
   const inFlightGenRef = useRef<Map<string, number>>(new Map());
   const activeAbortsRef = useRef<Set<AbortController>>(new Set());
   const healthProbeSeqRef = useRef(0);
   const healthAbortRef = useRef<AbortController | null>(null);
+  const lastFailureReprobeAtRef = useRef(0);
   const signingLoopActiveRef = useRef(false);
   // Persists across signing loop invocations so >100 queued photos under persistent 401 never loop infinitely.
   const authRetryExhaustedRef = useRef(false);
@@ -136,6 +164,7 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       inFlightGenRef.current.clear();
       if (clearCache) {
         signedCacheRef.current.clear();
+        failedAssetsRef.current.clear();
       }
     },
     [invalidateHealthProbes],
@@ -488,6 +517,38 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
     [runSigningLoop],
   );
 
+  useEffect(() => {
+    if (!bridgeOnline || forceOfflinePreview) return;
+    // Proactively renew ONLY actively mounted Bridge URLs entering the 30s pre-expiry window,
+    // and evict unmounted expired entries so navigating across albums never starves live signing.
+    const interval = setInterval(() => {
+      if (forceOfflineRef.current || !bridgeOnlineRef.current) return;
+      const nowMs = Date.now();
+      const nowSec = Math.floor(nowMs / 1000);
+      for (const [key, entry] of signedCacheRef.current.entries()) {
+        const consumers = activeConsumersRef.current.get(key) ?? 0;
+        if (consumers <= 0) {
+          if (nowSec >= entry.exp - SIGN_HARD_EXPIRY_MARGIN_SEC) {
+            signedCacheRef.current.delete(key);
+          }
+          continue;
+        }
+        const failUntil = failedAssetsRef.current.get(key);
+        if (failUntil !== undefined && nowMs < failUntil) continue;
+        if (nowSec >= entry.exp - SIGN_SAFETY_MARGIN_SEC) {
+          const parts = key.split("\0");
+          const localId = parts[0];
+          const size = parts[1] as BridgeImageSize | undefined;
+          const allowNetwork = parts[2] === "1";
+          if (localId && size) {
+            scheduleSignKey(localId, size, allowNetwork);
+          }
+        }
+      }
+    }, renewalIntervalMs);
+    return () => clearInterval(interval);
+  }, [bridgeOnline, forceOfflinePreview, renewalIntervalMs, scheduleSignKey]);
+
   const getSignedBridgePath = useCallback(
     (localId: string, size: BridgeImageSize, allowNetwork = false): string | null => {
       void cacheVersion;
@@ -496,7 +557,9 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       const entry = signedCacheRef.current.get(key);
       if (!entry) return null;
       const nowSec = Math.floor(Date.now() / 1000);
-      if (nowSec >= entry.exp - SIGN_SAFETY_MARGIN_SEC) {
+      // Stale-while-revalidate: keep returning a still-valid URL until near hard expiry so active
+      // views never flash back to R2/placeholder while requestSignedBridgePath refreshes in background.
+      if (nowSec >= entry.exp - SIGN_HARD_EXPIRY_MARGIN_SEC) {
         signedCacheRef.current.delete(key);
         return null;
       }
@@ -516,6 +579,25 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
     [scheduleSignKey],
   );
 
+  const retainSignedBridgePath = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork = false): (() => void) => {
+      const key = makeCacheKey(localId, size, allowNetwork);
+      activeConsumersRef.current.set(key, (activeConsumersRef.current.get(key) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const next = (activeConsumersRef.current.get(key) ?? 1) - 1;
+        if (next <= 0) {
+          activeConsumersRef.current.delete(key);
+        } else {
+          activeConsumersRef.current.set(key, next);
+        }
+      };
+    },
+    [],
+  );
+
   const invalidateSignedBridgePath = useCallback(
     (localId: string, size: BridgeImageSize, allowNetwork = false) => {
       const key = makeCacheKey(localId, size, allowNetwork);
@@ -525,20 +607,51 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
     [scheduleSignKey],
   );
 
+  const isBridgeAssetFailed = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork = false): boolean => {
+      void cacheVersion;
+      const key = makeCacheKey(localId, size, allowNetwork);
+      const until = failedAssetsRef.current.get(key);
+      if (until === undefined) return false;
+      if (Date.now() >= until) {
+        failedAssetsRef.current.delete(key);
+        return false;
+      }
+      return true;
+    },
+    [cacheVersion],
+  );
+
+  const markBridgeAssetFailed = useCallback(
+    (localId: string, size: BridgeImageSize, allowNetwork = false) => {
+      const key = makeCacheKey(localId, size, allowNetwork);
+      signedCacheRef.current.delete(key);
+      failedAssetsRef.current.set(key, Date.now() + FAILED_ASSET_TTL_MS);
+    },
+    [],
+  );
+
   const reportBridgeMediaFailure = useCallback(() => {
     const bridgeUrl = sessionRef.current?.bridge.bridgeUrl;
     if (
-      bridgeUrl &&
-      bridgeOnlineRef.current &&
-      !forceOfflineRef.current &&
-      !authRetryExhaustedRef.current
+      !bridgeUrl ||
+      !bridgeOnlineRef.current ||
+      forceOfflineRef.current ||
+      authRetryExhaustedRef.current
     ) {
-      void probeBridgeHealth(bridgeUrl);
+      return;
     }
+    // Never abort an in-flight /health probe or storm-probe on concurrent broken assets.
+    if (healthAbortRef.current !== null) return;
+    const now = Date.now();
+    if (now - lastFailureReprobeAtRef.current < HEALTH_FAILURE_REPROBE_COOLDOWN_MS) return;
+    lastFailureReprobeAtRef.current = now;
+    void probeBridgeHealth(bridgeUrl);
   }, [probeBridgeHealth]);
 
   const refreshBridgeStatus = useCallback(async () => {
     authRetryExhaustedRef.current = false;
+    failedAssetsRef.current.clear();
     await loadSessionAndProbe();
   }, [loadSessionAndProbe]);
 
@@ -556,7 +669,10 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       refreshBridgeStatus,
       getSignedBridgePath,
       requestSignedBridgePath,
+      retainSignedBridgePath,
       invalidateSignedBridgePath,
+      isBridgeAssetFailed,
+      markBridgeAssetFailed,
       reportBridgeMediaFailure,
     }),
     [
@@ -572,7 +688,10 @@ export function BridgeSessionProvider({ children }: { children: ReactNode }) {
       refreshBridgeStatus,
       getSignedBridgePath,
       requestSignedBridgePath,
+      retainSignedBridgePath,
       invalidateSignedBridgePath,
+      isBridgeAssetFailed,
+      markBridgeAssetFailed,
       reportBridgeMediaFailure,
     ],
   );

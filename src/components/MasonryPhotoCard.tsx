@@ -3,7 +3,6 @@ import {
   type CSSProperties,
   type ReactNode,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,77 +10,14 @@ import {
 } from "react";
 import { Link } from "react-router";
 import type { AlbumPhoto } from "../models/album.ts";
+import {
+  MASONRY_SPECS,
+  type MasonryVariant,
+  computeMasonryAspectRatio,
+  computeMasonryPositions,
+  resolveContainerColumnCount,
+} from "../models/masonry.ts";
 import { PhotoFrame } from "./PhotoFrame.tsx";
-
-export type MasonryVariant = "gallery" | "action" | "days";
-
-interface MasonrySpec {
-  readonly minCardWidth: number;
-  readonly minCols: number;
-  readonly maxCols: number;
-  readonly gapPx: number;
-}
-
-const MASONRY_SPECS: Record<MasonryVariant, MasonrySpec> = {
-  gallery: { minCardWidth: 150, minCols: 2, maxCols: 6, gapPx: 10 },
-  action: { minCardWidth: 150, minCols: 1, maxCols: 6, gapPx: 10 },
-  days: { minCardWidth: 215, minCols: 1, maxCols: 5, gapPx: 12 },
-};
-
-export function resolveContainerColumnCount(
-  variant: MasonryVariant,
-  containerWidth: number,
-): number {
-  const spec = MASONRY_SPECS[variant];
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return Math.min(spec.maxCols, variant === "days" ? 4 : 6);
-  }
-  const fit = Math.floor((containerWidth + spec.gapPx) / (spec.minCardWidth + spec.gapPx));
-  return Math.max(spec.minCols, Math.min(spec.maxCols, fit));
-}
-
-export interface MasonryPlacement {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly column: number;
-}
-
-export function computeMasonryPositions(
-  itemCount: number,
-  columnCount: number,
-  containerWidth: number,
-  gapPx: number,
-  getHeight: (index: number, colWidth: number) => number,
-): { readonly placements: readonly MasonryPlacement[]; readonly totalHeight: number } {
-  const safeCols = Math.max(1, columnCount);
-  const colWidth = Math.max(1, (containerWidth - gapPx * (safeCols - 1)) / safeCols);
-  const colHeights = new Array<number>(safeCols).fill(0);
-  const placements: MasonryPlacement[] = [];
-
-  for (let i = 0; i < itemCount; i += 1) {
-    let shortestCol = 0;
-    let shortestY = colHeights[0] ?? 0;
-    for (let c = 1; c < safeCols; c += 1) {
-      const h = colHeights[c] ?? 0;
-      if (h < shortestY) {
-        shortestY = h;
-        shortestCol = c;
-      }
-    }
-    const y = shortestY > 0 ? shortestY + gapPx : 0;
-    const x = shortestCol * (colWidth + gapPx);
-    const height = Math.max(1, getHeight(i, colWidth));
-    placements.push({ x, y, width: colWidth, column: shortestCol });
-    colHeights[shortestCol] = y + height;
-  }
-
-  let totalHeight = 0;
-  for (const h of colHeights) {
-    if (h > totalHeight) totalHeight = h;
-  }
-  return { placements, totalHeight };
-}
 
 function MasonryCell({
   itemKey,
@@ -111,10 +47,10 @@ function MasonryCell({
 /**
  * Single-layer DOM waterfall masonry grid:
  * - Preserves exact chronological DOM order for keyboard Tab navigation and screen readers.
+ * - Uses native `left`/`top` coordinates (never `transform: translate3d`) so browser `loading="lazy"`
+ *   intersection checks and subpixel text rendering remain rock-solid without compositor flicker.
  * - Observes actual container width via ResizeObserver (re-binding cleanly across empty <-> non-empty
- *   transitions) so dragging Basalt's resizable sidebar recomputes columns without unmounting cards
- *   or losing keyboard focus.
- * - Keeps sparse collections (<= column count) in a clean horizontal CSS grid.
+ *   transitions) without unmounting cards or losing keyboard focus.
  */
 export function MasonryGrid<T>({
   items,
@@ -136,14 +72,18 @@ export function MasonryGrid<T>({
   const spec = MASONRY_SPECS[variant];
   const hasItems = items.length > 0;
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const containerWidthRef = useRef<number>(0);
   const itemElementsRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const itemObserverRef = useRef<ResizeObserver | null>(null);
 
   const [containerWidth, setContainerWidth] = useState<number>(0);
   const [measuredHeights, setMeasuredHeights] = useState<Record<string, number>>({});
 
+  containerWidthRef.current = containerWidth;
+
   useLayoutEffect(() => {
     if (!hasItems) {
+      containerWidthRef.current = 0;
       setContainerWidth(0);
       return;
     }
@@ -151,6 +91,7 @@ export function MasonryGrid<T>({
     if (!el) return;
     const measureContainer = () => {
       const next = Math.round(el.getBoundingClientRect().width || el.clientWidth);
+      containerWidthRef.current = next;
       setContainerWidth((prev) => (prev === next ? prev : next));
     };
     measureContainer();
@@ -163,9 +104,10 @@ export function MasonryGrid<T>({
     return () => observer.disconnect();
   }, [hasItems]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
+      if (containerWidthRef.current <= 0) return;
       setMeasuredHeights((prev) => {
         let changed = false;
         let next = prev;
@@ -204,9 +146,11 @@ export function MasonryGrid<T>({
     if (node) {
       itemElementsRef.current.set(key, node);
       itemObserverRef.current?.observe(node);
-      const h = Math.ceil(node.getBoundingClientRect().height);
-      if (h > 0) {
-        setMeasuredHeights((prev) => (prev[key] === h ? prev : { ...prev, [key]: h }));
+      if (containerWidthRef.current > 0) {
+        const h = Math.ceil(node.getBoundingClientRect().height);
+        if (h > 0) {
+          setMeasuredHeights((prev) => (prev[key] === h ? prev : { ...prev, [key]: h }));
+        }
       }
     }
   }, []);
@@ -215,6 +159,26 @@ export function MasonryGrid<T>({
 
   const cols = resolveContainerColumnCount(variant, containerWidth);
   const useAbsoluteMasonry = containerWidth > 0 && items.length > cols && cols > 1;
+
+  // After container width is first measured, batch-sync initial card heights once synchronously.
+  useLayoutEffect(() => {
+    if (!useAbsoluteMasonry) return;
+    setMeasuredHeights((prev) => {
+      let changed = false;
+      let next = prev;
+      for (const [key, node] of itemElementsRef.current.entries()) {
+        const h = Math.ceil(node.getBoundingClientRect().height);
+        if (h > 0 && prev[key] !== h) {
+          if (!changed) {
+            next = { ...prev };
+            changed = true;
+          }
+          next[key] = h;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [cols, containerWidth, useAbsoluteMasonry]);
 
   const layout = useMemo(() => {
     if (!useAbsoluteMasonry) return null;
@@ -269,10 +233,9 @@ export function MasonryGrid<T>({
           useAbsoluteMasonry && placement
             ? {
                 position: "absolute",
-                top: 0,
-                left: 0,
+                top: `${placement.y}px`,
+                left: `${placement.x}px`,
                 width: `${placement.width}px`,
-                transform: `translate3d(${placement.x}px, ${placement.y}px, 0)`,
               }
             : undefined;
         return (
@@ -283,28 +246,6 @@ export function MasonryGrid<T>({
       })}
     </div>
   );
-}
-
-export function computeMasonryAspectRatio(
-  pixelWidth: number | null | undefined,
-  pixelHeight: number | null | undefined,
-): number {
-  if (
-    typeof pixelWidth === "number" &&
-    typeof pixelHeight === "number" &&
-    pixelWidth > 0 &&
-    pixelHeight > 0
-  ) {
-    return Math.min(1.65, Math.max(0.66, pixelWidth / pixelHeight));
-  }
-  return 4 / 3;
-}
-
-export function photoMasonryWeight(
-  photo: Pick<AlbumPhoto, "pixelWidth" | "pixelHeight">,
-  extra = 0.42,
-): number {
-  return 1 / computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight) + extra;
 }
 
 export interface MasonryPhotoCardProps {
@@ -343,7 +284,7 @@ export function MasonryPhotoCard({
         photo={photo}
         desiredSize="thumb"
         className="size-full"
-        imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+        imgClassName="size-full object-cover"
         showSourceBadge={showSourceBadge}
       />
       {topLeftBadges ? (

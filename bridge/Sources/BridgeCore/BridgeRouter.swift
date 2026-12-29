@@ -365,18 +365,34 @@ public final class BridgeRouter: Sendable {
     }
 
     public func handle(_ request: HTTPRequestData) async -> HTTPResponseData {
+        let isImageRoute = request.path.hasPrefix("/assets/") && request.path.hasSuffix("/image")
         let origin = request.headers["origin"]
         if let origin, !BridgeAuth.isAllowedOrigin(origin) {
-            return HTTPResponseData.error(code: "FORBIDDEN", message: "Disallowed Origin", status: 403)
+            let extraHeaders = isImageRoute ? ["Cross-Origin-Resource-Policy": "cross-origin"] : [:]
+            return HTTPResponseData.error(
+                code: "FORBIDDEN",
+                message: "Disallowed Origin",
+                status: 403,
+                extraHeaders: extraHeaders
+            )
         }
 
         let corsHeaders = makeCORSHeaders(origin: origin)
 
         if request.method == "OPTIONS" {
             guard origin != nil else {
-                return HTTPResponseData.error(code: "FORBIDDEN", message: "Missing Origin on preflight", status: 403)
+                let extraHeaders = isImageRoute ? ["Cross-Origin-Resource-Policy": "cross-origin"] : [:]
+                return HTTPResponseData.error(
+                    code: "FORBIDDEN",
+                    message: "Missing Origin on preflight",
+                    status: 403,
+                    extraHeaders: extraHeaders
+                )
             }
             var preflight = corsHeaders
+            if isImageRoute {
+                preflight["Cross-Origin-Resource-Policy"] = "cross-origin"
+            }
             preflight["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             preflight["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
             preflight["Access-Control-Max-Age"] = "600"
@@ -420,10 +436,11 @@ public final class BridgeRouter: Sendable {
             return handleMediaSign(request, corsHeaders: corsHeaders)
         }
 
-        if request.path.hasPrefix("/assets/"), request.path.hasSuffix("/image") {
+        if isImageRoute {
             guard request.method == "GET" else {
                 var h = corsHeaders
                 h["Allow"] = "GET"
+                h["Cross-Origin-Resource-Policy"] = "cross-origin"
                 return HTTPResponseData.error(code: "METHOD_NOT_ALLOWED", message: "Method not allowed", status: 405, extraHeaders: h)
             }
             return await handleImage(request, corsHeaders: corsHeaders)
@@ -510,6 +527,7 @@ public final class BridgeRouter: Sendable {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Private-Network": "true",
             "Access-Control-Expose-Headers": "X-Picky-Bridge",
+            "Cross-Origin-Resource-Policy": "cross-origin",
             "Vary": "Origin",
         ]
     }
@@ -573,15 +591,18 @@ public final class BridgeRouter: Sendable {
     }
 
     private func handleImage(_ request: HTTPRequestData, corsHeaders: [String: String]) async -> HTTPResponseData {
+        var imageHeaders = corsHeaders
+        imageHeaders["Cross-Origin-Resource-Policy"] = "cross-origin"
+
         let prefix = "/assets/"
         let suffix = "/image"
         let encodedId = String(request.path.dropFirst(prefix.count).dropLast(suffix.count))
         guard let localId = encodedId.removingPercentEncoding, !localId.isEmpty else {
-            return HTTPResponseData.error(code: "BAD_REQUEST", message: "Invalid asset id", status: 400, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "BAD_REQUEST", message: "Invalid asset id", status: 400, extraHeaders: imageHeaders)
         }
         let sizeStr = request.query["size"] ?? "1024"
         guard let size = BridgeImageSize(rawValue: sizeStr) else {
-            return HTTPResponseData.error(code: "BAD_REQUEST", message: "Unsupported size", status: 400, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "BAD_REQUEST", message: "Unsupported size", status: 400, extraHeaders: imageHeaders)
         }
         let allowNetwork = request.query["network"] == "1"
         guard let expStr = request.query["exp"],
@@ -597,24 +618,24 @@ public final class BridgeRouter: Sendable {
                 nowSec: clock()
               )
         else {
-            return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid or expired media signature", status: 401, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "UNAUTHORIZED", message: "Invalid or expired media signature", status: 401, extraHeaders: imageHeaders)
         }
 
         do {
             let media = try await photoLibrary.renderImage(localId: localId, size: size, allowNetwork: allowNetwork)
             let remainingTTL = max(0, exp - clock())
-            var h = corsHeaders
+            var h = imageHeaders
             h["Content-Type"] = media.contentType
             h["Cache-Control"] = "private, max-age=\(remainingTTL)"
             return HTTPResponseData(status: 200, headers: h, body: media.data)
         } catch BridgeMediaError.notFound {
-            return HTTPResponseData.error(code: "NOT_FOUND", message: "Asset not found", status: 404, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "NOT_FOUND", message: "Asset not found", status: 404, extraHeaders: imageHeaders)
         } catch BridgeMediaError.inCloudRequiresNetwork {
-            return HTTPResponseData.error(code: "IN_CLOUD", message: "Asset original requires iCloud download", status: 409, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "IN_CLOUD", message: "Asset original requires iCloud download", status: 409, extraHeaders: imageHeaders)
         } catch BridgeMediaError.permissionDenied {
-            return HTTPResponseData.error(code: "FORBIDDEN", message: "Photos access denied", status: 403, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "FORBIDDEN", message: "Photos access denied", status: 403, extraHeaders: imageHeaders)
         } catch {
-            return HTTPResponseData.error(code: "INTERNAL_ERROR", message: "Failed to render media", status: 500, extraHeaders: corsHeaders)
+            return HTTPResponseData.error(code: "INTERNAL_ERROR", message: "Failed to render media", status: 500, extraHeaders: imageHeaders)
         }
     }
 

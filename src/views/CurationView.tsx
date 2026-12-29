@@ -21,11 +21,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import {
-  MasonryGrid,
-  MasonryPhotoCard,
-  photoMasonryWeight,
-} from "../components/MasonryPhotoCard.tsx";
+import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import {
   CurationDarkroomSkeleton,
   MasonryPhotoSkeletonGrid,
@@ -39,6 +35,7 @@ import {
   computeFittedLoupeTransform,
   formatClusterKindLabel,
 } from "../models/curation.ts";
+import { photoMasonryWeight } from "../models/masonry.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import { useCurationWorkbench } from "../viewmodels/useCurationWorkbench.ts";
 
@@ -106,17 +103,17 @@ function TopicPhotoGrid({
           const badges = (
             <>
               {photo.isProtected ? (
-                <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                <Badge tone="info" variant="soft" className="shadow-xs">
                   <ShieldCheck aria-hidden="true" className="mr-0.5 size-3" />
                   受保护
                 </Badge>
               ) : null}
               {photo.decision === "stage_delete" ? (
-                <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+                <Badge tone="warning" variant="soft" className="shadow-xs">
                   已待删
                 </Badge>
               ) : photo.decision === "keep" ? (
-                <Badge tone="success" variant="soft" className="backdrop-blur-xs">
+                <Badge tone="success" variant="soft" className="shadow-xs">
                   已保留
                 </Badge>
               ) : null}
@@ -821,33 +818,33 @@ export function CurationView() {
 
                 {/* Top-left Status Overlay */}
                 <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5">
-                  <Badge tone="neutral" variant="soft" className="backdrop-blur-xs">
+                  <Badge tone="neutral" variant="soft" className="shadow-xs">
                     #{displayedMember.rankOrder} · {displayedMember.photo.filename}
                   </Badge>
                   {displayedMember.isProtected ? (
-                    <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                    <Badge tone="info" variant="soft" className="shadow-xs">
                       <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
                       自动保护 · 锁定保留
                     </Badge>
                   ) : keepIds.has(displayedMember.photoId) ? (
-                    <Badge tone="success" variant="soft" className="backdrop-blur-xs">
+                    <Badge tone="success" variant="soft" className="shadow-xs">
                       <Check aria-hidden="true" className="mr-1 size-3" />
                       已选保留
                     </Badge>
                   ) : (
-                    <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+                    <Badge tone="warning" variant="soft" className="shadow-xs">
                       <Trash2 aria-hidden="true" className="mr-1 size-3" />
                       待移入最近删除
                     </Badge>
                   )}
                   {effectiveBlinkActive ? (
-                    <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                    <Badge tone="info" variant="soft" className="shadow-xs">
                       <Eye aria-hidden="true" className="mr-1 size-3" />
                       Blink Diff 对比帧 (#{blinkPartnerIndex + 1})
                     </Badge>
                   ) : null}
                   {loupeEnabled ? (
-                    <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                    <Badge tone="info" variant="soft" className="shadow-xs">
                       {displayedLoupe.isTrueOneToOne
                         ? "1:1 像素放大"
                         : `${displayedLoupe.scale}× 细节放大`}{" "}
@@ -932,12 +929,12 @@ export function CurationView() {
                             desiredSize="thumb"
                             className="size-full"
                           />
-                          <span className="absolute top-1 left-1 rounded bg-basalt-card/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-basalt-foreground backdrop-blur-xs">
+                          <span className="absolute top-1 left-1 rounded bg-basalt-card/95 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-basalt-foreground shadow-xs">
                             {idx + 1}
                           </span>
                           {member.recommendedKeep ? (
                             <span className="pointer-events-none absolute top-1 right-1">
-                              <Badge tone="success" variant="soft" className="backdrop-blur-xs">
+                              <Badge tone="success" variant="soft" className="shadow-xs">
                                 AI 推荐
                               </Badge>
                             </span>

@@ -180,6 +180,36 @@ public enum ImageTranscoder {
     }
 
     public static func encodeJPEG(cgImage: CGImage, quality: CGFloat) -> Data? {
+        if let direct = encodeCGImageToJPEG(cgImage: cgImage, quality: quality) {
+            return direct
+        }
+        // Fallback for non-standard pixel formats (e.g. 16-bit / indexed / alpha PNG screenshots):
+        // flatten onto an opaque 8-bit sRGB bitmap context before JPEG encoding.
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 0, height > 0, let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+            return nil
+        }
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let flattened = ctx.makeImage() else { return nil }
+        return encodeCGImageToJPEG(cgImage: flattened, quality: quality)
+    }
+
+    private static func encodeCGImageToJPEG(cgImage: CGImage, quality: CGFloat) -> Data? {
         let out = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else {
             return nil

@@ -1336,4 +1336,90 @@ struct BridgeRouterTests {
             try CloudRegistrar.validateResponse(status: 403, body: Data("Access denied".utf8))
         }
     }
+
+    @Test("Image route always emits Cross-Origin-Resource-Policy: cross-origin including 200, 401, 403, and 405")
+    func imageRouteCrossOriginResourcePolicy() async {
+        let lib = FakePhotoLibrary()
+        lib.imageBytesByKey["A1/L0/001:512"] = Data([0xFF, 0xD8, 0xFF])
+        let router = BridgeRouter(
+            deviceId: "mac-corp",
+            bridgeSecret: secret,
+            photoLibrary: lib,
+            clock: { [nowSec] in nowSec }
+        )
+
+        let exp = nowSec + 300
+        let sig = BridgeAuth.signMediaURL(
+            localId: "A1/L0/001",
+            size: "512",
+            allowNetwork: false,
+            exp: exp,
+            secret: secret
+        )
+
+        // 200 without Origin header (normal <img> element request)
+        let okRes = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/A1%2FL0%2F001/image",
+                query: ["size": "512", "network": "0", "exp": "\(exp)", "sig": sig],
+                headers: [:],
+                body: Data()
+            )
+        )
+        #expect(okRes.status == 200)
+        #expect(okRes.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+
+        // 401 invalid signature without Origin
+        let unauthRes = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/A1%2FL0%2F001/image",
+                query: ["size": "512", "network": "0", "exp": "\(exp)", "sig": "bad"],
+                headers: [:],
+                body: Data()
+            )
+        )
+        #expect(unauthRes.status == 401)
+        #expect(unauthRes.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+
+        // 403 disallowed Origin
+        let forbiddenRes = await router.handle(
+            HTTPRequestData(
+                method: "GET",
+                path: "/assets/A1%2FL0%2F001/image",
+                query: ["size": "512", "network": "0", "exp": "\(exp)", "sig": sig],
+                headers: ["origin": "https://evil.example"],
+                body: Data()
+            )
+        )
+        #expect(forbiddenRes.status == 403)
+        #expect(forbiddenRes.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+
+        // 405 non-GET without Origin
+        let methodRes = await router.handle(
+            HTTPRequestData(
+                method: "POST",
+                path: "/assets/A1%2FL0%2F001/image",
+                query: [:],
+                headers: [:],
+                body: Data()
+            )
+        )
+        #expect(methodRes.status == 405)
+        #expect(methodRes.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+
+        // 403 OPTIONS without Origin on image route
+        let optionsMissingOrigin = await router.handle(
+            HTTPRequestData(
+                method: "OPTIONS",
+                path: "/assets/A1%2FL0%2F001/image",
+                query: [:],
+                headers: [:],
+                body: Data()
+            )
+        )
+        #expect(optionsMissingOrigin.status == 403)
+        #expect(optionsMissingOrigin.headers["Cross-Origin-Resource-Policy"] == "cross-origin")
+    }
 }

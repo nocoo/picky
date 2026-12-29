@@ -17,12 +17,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import {
-  MasonryGrid,
-  MasonryPhotoCard,
-  computeMasonryAspectRatio,
-  photoMasonryWeight,
-} from "../components/MasonryPhotoCard.tsx";
+import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import {
   MasonryDaySkeletonGrid,
   MasonryPhotoSkeletonGrid,
@@ -37,6 +32,7 @@ import {
   formatTimeOfDay,
   syncPolicyTone,
 } from "../models/album.ts";
+import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import {
   type TimelinePolicyFilter,
@@ -83,7 +79,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
           photo={hero}
           desiredSize="preview"
           className="size-full"
-          imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          imgClassName="size-full object-cover"
         />
       </div>
     );
@@ -98,7 +94,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
             photo={photo}
             desiredSize="thumb"
             className="size-full"
-            imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            imgClassName="size-full object-cover"
           />
         ))}
       </div>
@@ -114,7 +110,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
             photo={photo}
             desiredSize="thumb"
             className={idx === 0 ? "row-span-2 size-full" : "size-full"}
-            imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            imgClassName="size-full object-cover"
           />
         ))}
       </div>
@@ -129,7 +125,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
           photo={photo}
           desiredSize="thumb"
           className="size-full"
-          imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          imgClassName="size-full object-cover"
         />
       ))}
     </div>
@@ -172,17 +168,17 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
       >
         <DayCoverMosaic day={day} />
         <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-sm bg-basalt-card/90 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs backdrop-blur-xs">
+          <span className="rounded-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs">
             {day.dayKey}
           </span>
           {day.pendingCurationCount > 0 ? (
-            <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+            <Badge tone="warning" variant="soft" className="shadow-xs">
               {day.pendingCurationCount} 组待整理
             </Badge>
           ) : null}
         </div>
         <div className="pointer-events-none absolute top-2.5 right-2.5">
-          <span className="rounded-sm bg-basalt-card/90 px-2 py-0.5 text-basalt-xs font-medium tabular-nums text-basalt-foreground shadow-xs backdrop-blur-xs">
+          <span className="rounded-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs font-medium tabular-nums text-basalt-foreground shadow-xs">
             {day.photoCount} 张
           </span>
         </div>
@@ -499,10 +495,10 @@ export function MemoriesView() {
                       className="relative block overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
                     >
                       <DayCoverMosaic day={otdCards.items[0]} />
-                      <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-sm bg-basalt-card/90 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground backdrop-blur-xs">
+                      <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs">
                         {otdCards.items[0].dayKey}
                       </span>
-                      <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-sm bg-basalt-card/90 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground backdrop-blur-xs">
+                      <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground shadow-xs">
                         {otdCards.items[0].photoCount} 张
                       </span>
                     </Link>
@@ -582,17 +578,17 @@ export function MemoriesView() {
                               photo={d.highlights[0]}
                               desiredSize="thumb"
                               className="size-full"
-                              imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                              imgClassName="size-full object-cover"
                             />
                           ) : (
                             <div className="flex size-full items-center justify-center bg-basalt-muted/40 text-basalt-xs text-basalt-muted-foreground">
                               暂无预览
                             </div>
                           )}
-                          <span className="pointer-events-none absolute top-2 left-2 rounded-sm bg-basalt-card/90 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground backdrop-blur-xs">
+                          <span className="pointer-events-none absolute top-2 left-2 rounded-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs">
                             {d.dayKey}
                           </span>
-                          <span className="pointer-events-none absolute top-2 right-2 rounded-sm bg-basalt-card/90 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground backdrop-blur-xs">
+                          <span className="pointer-events-none absolute top-2 right-2 rounded-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground shadow-xs">
                             {d.photoCount} 张
                           </span>
                         </div>

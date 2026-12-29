@@ -31,11 +31,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
-import {
-  MasonryGrid,
-  MasonryPhotoCard,
-  photoMasonryWeight,
-} from "../components/MasonryPhotoCard.tsx";
+import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import { StagingPhotosSkeleton } from "../components/PageSkeletons.tsx";
 import {
   formatBytes,
@@ -48,6 +44,7 @@ import {
   type StagedPhoto,
   formatDeleteJobStatus,
 } from "../models/curation.ts";
+import { photoMasonryWeight } from "../models/masonry.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
 import { useStagingQueue } from "../viewmodels/useStagingQueue.ts";
 
@@ -563,17 +560,17 @@ export function StagingView() {
                       isLocked || isProtected || isMissing ? (
                         <>
                           {isLocked ? (
-                            <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+                            <Badge tone="warning" variant="soft" className="shadow-xs">
                               任务 #{photo.deleteJobId} 锁定中
                             </Badge>
                           ) : null}
                           {isProtected ? (
-                            <Badge tone="info" variant="soft" className="backdrop-blur-xs">
+                            <Badge tone="info" variant="soft" className="shadow-xs">
                               已受保护 · 跳过删除
                             </Badge>
                           ) : null}
                           {isMissing ? (
-                            <Badge tone="neutral" variant="soft" className="backdrop-blur-xs">
+                            <Badge tone="neutral" variant="soft" className="shadow-xs">
                               资产缺失 · 不可执行
                             </Badge>
                           ) : null}

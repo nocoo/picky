@@ -137,7 +137,21 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
 
         // Primary path: request raw image data directly (zero AppKit NSImage/NSApp dependency)
         // and downsample with EXIF orientation applied via ImageIO inside bounded concurrency.
-        if let rawData = try await requestLocalImageData(asset: asset, allowNetwork: allowNetwork) {
+        // Any non-permission error falls through to PhotoKit's local cached preview fallback.
+        var sawInCloudError = false
+        let rawData: Data?
+        do {
+            rawData = try await requestLocalImageData(asset: asset, allowNetwork: allowNetwork)
+        } catch BridgeMediaError.permissionDenied {
+            throw BridgeMediaError.permissionDenied
+        } catch BridgeMediaError.inCloudRequiresNetwork {
+            sawInCloudError = true
+            rawData = nil
+        } catch {
+            rawData = nil
+        }
+
+        if let rawData {
             await originalTranscodeGate.acquire()
             defer {
                 Task { await originalTranscodeGate.release() }
@@ -152,13 +166,12 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             if let jpegData {
                 return RenderedMedia(data: jpegData, contentType: "image/jpeg")
             }
-            throw BridgeMediaError.transcodeFailed
         }
 
-        // Fallback for iCloud-offloaded assets when allowNetwork == false: read local cached preview.
+        // Fallback for iCloud-offloaded or un-transcodable raw assets: read local cached preview.
         let targetSize = CGSize(width: maxEdge, height: maxEdge)
         let reqOpts = PHImageRequestOptions()
-        reqOpts.isNetworkAccessAllowed = false
+        reqOpts.isNetworkAccessAllowed = allowNetwork
         reqOpts.deliveryMode = .fastFormat
         reqOpts.resizeMode = .fast
         reqOpts.version = .current
@@ -196,7 +209,16 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
                           )
                 {
                     cont.resume(returning: jpg)
-                } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true {
+                } else if let error = info?[PHImageErrorKey] as? NSError {
+                    let classified = Self.classifyResourceError(error, allowNetwork: allowNetwork)
+                    if classified == .permissionDenied || classified == .inCloudRequiresNetwork {
+                        cont.resume(throwing: classified)
+                    } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true && !allowNetwork {
+                        cont.resume(throwing: BridgeMediaError.inCloudRequiresNetwork)
+                    } else {
+                        cont.resume(returning: nil)
+                    }
+                } else if (info?[PHImageResultIsInCloudKey] as? Bool) == true && !allowNetwork {
                     cont.resume(throwing: BridgeMediaError.inCloudRequiresNetwork)
                 } else {
                     cont.resume(returning: nil)
@@ -205,7 +227,7 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         }
 
         guard let jpegData = fallbackData else {
-            throw BridgeMediaError.transcodeFailed
+            throw sawInCloudError ? BridgeMediaError.inCloudRequiresNetwork : BridgeMediaError.transcodeFailed
         }
         return RenderedMedia(data: jpegData, contentType: "image/jpeg")
     }
@@ -227,15 +249,11 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
                     return
                 }
                 if (info?[PHImageResultIsInCloudKey] as? Bool) == true && !allowNetwork {
-                    cont.resume(returning: nil)
+                    cont.resume(throwing: BridgeMediaError.inCloudRequiresNetwork)
                     return
                 }
                 if let error = info?[PHImageErrorKey] as? NSError {
                     let classified = Self.classifyResourceError(error, allowNetwork: allowNetwork)
-                    if classified == .inCloudRequiresNetwork && !allowNetwork {
-                        cont.resume(returning: nil)
-                        return
-                    }
                     cont.resume(throwing: classified)
                     return
                 }

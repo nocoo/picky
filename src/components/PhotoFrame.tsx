@@ -28,6 +28,8 @@ export interface PhotoFrameProps {
   readonly onImageUnmount?: () => void;
 }
 
+const BRIDGE_SIGN_WAIT_TIMEOUT_MS = 450;
+
 function sourceBadgeMeta(mode: ResolvedMediaMode) {
   switch (mode) {
     case "bridge":
@@ -41,10 +43,23 @@ function sourceBadgeMeta(mode: ResolvedMediaMode) {
   }
 }
 
+function parseSignedUrlExp(url: string): number | null {
+  const match = /[?&]exp=(\d+)/.exec(url);
+  if (!match?.[1]) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 interface FailureState {
   readonly resourceKey: string;
   readonly failedUrls: readonly string[];
   readonly bridgeResignAttempted: boolean;
+  readonly resigningBridge: boolean;
+}
+
+interface PinnedBridgeState {
+  readonly identityKey: string;
+  readonly url: string;
 }
 
 export function PhotoFrame({
@@ -55,7 +70,7 @@ export function PhotoFrame({
   className = "",
   imgClassName = "size-full object-cover",
   showSourceBadge = false,
-  loading = "lazy",
+  loading = "eager",
   onImageLoad,
   onImageError,
   onImageSrcChange,
@@ -63,28 +78,47 @@ export function PhotoFrame({
 }: PhotoFrameProps) {
   const {
     session,
+    sessionLoading,
     sessionGeneration,
     bridgeOnline,
     forceOfflinePreview,
     getSignedBridgePath,
     requestSignedBridgePath,
+    retainSignedBridgePath,
     invalidateSignedBridgePath,
+    isBridgeAssetFailed,
+    markBridgeAssetFailed,
     reportBridgeMediaFailure,
   } = useBridgeSession();
 
   const bridgeSize = desiredSizeToBridgeParam(desiredSize);
+  const bridgeAssetFailed = isBridgeAssetFailed(photo.localId, bridgeSize, allowNetwork);
   const signedBridgePath =
-    bridgeOnline && !forceOfflinePreview
+    bridgeOnline && !forceOfflinePreview && !bridgeAssetFailed
       ? getSignedBridgePath(photo.localId, bridgeSize, allowNetwork)
       : null;
 
   useEffect(() => {
-    if (bridgeOnline && !forceOfflinePreview && !signedBridgePath) {
+    if (!bridgeOnline || forceOfflinePreview || bridgeAssetFailed) return;
+    return retainSignedBridgePath(photo.localId, bridgeSize, allowNetwork);
+  }, [
+    bridgeOnline,
+    forceOfflinePreview,
+    bridgeAssetFailed,
+    photo.localId,
+    bridgeSize,
+    allowNetwork,
+    retainSignedBridgePath,
+  ]);
+
+  useEffect(() => {
+    if (bridgeOnline && !forceOfflinePreview && !bridgeAssetFailed) {
       requestSignedBridgePath(photo.localId, bridgeSize, allowNetwork);
     }
   }, [
     bridgeOnline,
     forceOfflinePreview,
+    bridgeAssetFailed,
     signedBridgePath,
     sessionGeneration,
     photo.localId,
@@ -93,12 +127,84 @@ export function PhotoFrame({
     requestSignedBridgePath,
   ]);
 
+  // Pin already-painted Bridge images across transparent 401 session token refreshes on the SAME
+  // Bridge (excluding sessionGeneration), while still resetting unloaded failure states on refresh.
+  const mediaIdentityKey = `${photo.localId}|${desiredSize}|${allowNetwork ? 1 : 0}|${bridgeOnline ? 1 : 0}|${forceOfflinePreview ? 1 : 0}|${session?.bridge.bridgeUrl ?? ""}`;
+  const resourceKey = `${mediaIdentityKey}|${sessionGeneration}`;
+
+  const [failureState, setFailureState] = useState<FailureState>({
+    resourceKey,
+    failedUrls: [],
+    bridgeResignAttempted: false,
+    resigningBridge: false,
+  });
+
+  // Once a Bridge image decodes and renders, pin its URL for this mediaIdentityKey so background
+  // signed-URL renewals and same-Bridge session refreshes never unmount an already-painted <img>.
+  const [pinnedBridge, setPinnedBridge] = useState<PinnedBridgeState | null>(null);
+
+  useEffect(() => {
+    setFailureState((prev) =>
+      prev.resourceKey === resourceKey
+        ? prev
+        : {
+            resourceKey,
+            failedUrls: [],
+            bridgeResignAttempted: false,
+            resigningBridge: false,
+          },
+    );
+  }, [resourceKey]);
+
+  useEffect(() => {
+    setPinnedBridge((prev) => (prev?.identityKey === mediaIdentityKey ? prev : null));
+  }, [mediaIdentityKey]);
+
+  const activeFailure =
+    failureState.resourceKey === resourceKey
+      ? failureState
+      : {
+          resourceKey,
+          failedUrls: [],
+          bridgeResignAttempted: false,
+          resigningBridge: false,
+        };
+
+  const activePinnedUrl =
+    pinnedBridge?.identityKey === mediaIdentityKey &&
+    !activeFailure.failedUrls.includes(pinnedBridge.url)
+      ? pinnedBridge.url
+      : null;
+
+  const waitingForSign =
+    !activePinnedUrl &&
+    bridgeOnline &&
+    !forceOfflinePreview &&
+    !bridgeAssetFailed &&
+    !signedBridgePath &&
+    (!activeFailure.bridgeResignAttempted || activeFailure.resigningBridge);
+
+  const waitPhaseKey = `${resourceKey}|${activeFailure.resigningBridge ? "resign" : "init"}`;
+  const [signWaitTimedOutKey, setSignWaitTimedOutKey] = useState<string | null>(null);
+  const signWaitTimedOut = signWaitTimedOutKey === waitPhaseKey;
+
+  useEffect(() => {
+    if (!waitingForSign) {
+      setSignWaitTimedOutKey(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSignWaitTimedOutKey(waitPhaseKey);
+    }, BRIDGE_SIGN_WAIT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [waitPhaseKey, waitingForSign]);
+
   const resolved = useMemo(
     () =>
       resolvePhotoMediaSource({
         photo,
         desiredSize,
-        bridgeOnline,
+        bridgeOnline: bridgeOnline && !bridgeAssetFailed,
         forceOfflinePreview,
         bridgeBaseUrl: session?.bridge.bridgeUrl ?? null,
         signedBridgePath,
@@ -107,35 +213,25 @@ export function PhotoFrame({
       photo,
       desiredSize,
       bridgeOnline,
+      bridgeAssetFailed,
       forceOfflinePreview,
       session?.bridge.bridgeUrl,
       signedBridgePath,
     ],
   );
 
-  const resourceKey = `${photo.localId}|${desiredSize}|${allowNetwork ? 1 : 0}|${bridgeOnline ? 1 : 0}|${forceOfflinePreview ? 1 : 0}|${sessionGeneration}`;
+  // Avoid flashing R2/placeholder during the ~20ms Bridge /media/sign batch (initial or expired
+  // re-sign), or flashing "仅存本机图库" on local-only photos before initial /api/session completes.
+  const hasAnyCloudAsset = Boolean(photo.r2ThumbKey || photo.r2PreviewKey);
+  const awaitingBridgeSign =
+    (waitingForSign && !signWaitTimedOut) ||
+    (!activePinnedUrl && !hasAnyCloudAsset && sessionLoading && !forceOfflinePreview);
 
-  const [failureState, setFailureState] = useState<FailureState>({
-    resourceKey,
-    failedUrls: [],
-    bridgeResignAttempted: false,
-  });
-
-  useEffect(() => {
-    setFailureState((prev) =>
-      prev.resourceKey === resourceKey
-        ? prev
-        : { resourceKey, failedUrls: [], bridgeResignAttempted: false },
-    );
-  }, [resourceKey]);
-
-  const activeFailure =
-    failureState.resourceKey === resourceKey
-      ? failureState
-      : { resourceKey, failedUrls: [], bridgeResignAttempted: false };
-
-  const activeCandidate =
-    resolved.candidates.find((c) => !activeFailure.failedUrls.includes(c.url)) ?? null;
+  const activeCandidate = awaitingBridgeSign
+    ? null
+    : activePinnedUrl
+      ? { mode: "bridge" as const, url: activePinnedUrl }
+      : (resolved.candidates.find((c) => !activeFailure.failedUrls.includes(c.url)) ?? null);
   const activeSrc = activeCandidate?.url ?? null;
   const effectiveMode: ResolvedMediaMode = activeCandidate?.mode ?? "local_only_placeholder";
   const badge = sourceBadgeMeta(effectiveMode);
@@ -151,9 +247,11 @@ export function PhotoFrame({
   return (
     <div
       className={`relative overflow-hidden bg-basalt-muted/40 ${className}`}
-      data-media-mode={effectiveMode}
+      data-media-mode={awaitingBridgeSign ? "loading" : effectiveMode}
     >
-      {!activeCandidate ? (
+      {awaitingBridgeSign ? (
+        <div aria-hidden="true" className="size-full bg-basalt-muted/40" />
+      ) : !activeCandidate ? (
         <div className="flex size-full min-h-24 flex-col items-center justify-center gap-1.5 border border-dashed border-basalt-border/80 bg-basalt-muted/30 p-3 text-center">
           {photo.cloudSyncTier === "none" ? (
             <Laptop aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
@@ -171,36 +269,60 @@ export function PhotoFrame({
           src={activeCandidate.url}
           alt={imgAlt}
           loading={loading}
-          decoding="async"
+          decoding="sync"
           className={imgClassName}
-          onLoad={onImageLoad}
+          onLoad={(event) => {
+            if (activeCandidate.mode === "bridge") {
+              setPinnedBridge({ identityKey: mediaIdentityKey, url: activeCandidate.url });
+              if (activeFailure.resigningBridge) {
+                setFailureState((prev) =>
+                  prev.resourceKey === resourceKey ? { ...prev, resigningBridge: false } : prev,
+                );
+              }
+            }
+            onImageLoad?.(event);
+          }}
           onError={() => {
             onImageError?.();
             const failedUrl = activeCandidate.url;
-            if (activeCandidate.mode === "bridge" && !activeFailure.bridgeResignAttempted) {
-              // Retry signing once in case a lazy-loaded image entered the viewport after its 5m URL expired.
+            if (activeCandidate.mode === "bridge") {
+              setPinnedBridge((prev) => (prev?.url === failedUrl ? null : prev));
+              const exp = parseSignedUrlExp(failedUrl);
+              const nowSec = Math.floor(Date.now() / 1000);
+              const urlExpired = exp !== null && exp <= nowSec;
+              if (urlExpired && !activeFailure.bridgeResignAttempted) {
+                // Retry signing once ONLY when the signed URL has strictly expired.
+                setFailureState({
+                  resourceKey,
+                  failedUrls: [...activeFailure.failedUrls, failedUrl],
+                  bridgeResignAttempted: true,
+                  resigningBridge: true,
+                });
+                invalidateSignedBridgePath(photo.localId, bridgeSize, allowNetwork);
+                return;
+              }
+              markBridgeAssetFailed(photo.localId, bridgeSize, allowNetwork);
               setFailureState({
                 resourceKey,
                 failedUrls: [...activeFailure.failedUrls, failedUrl],
                 bridgeResignAttempted: true,
+                resigningBridge: false,
               });
-              invalidateSignedBridgePath(photo.localId, bridgeSize, allowNetwork);
+              reportBridgeMediaFailure();
               return;
             }
             setFailureState({
               resourceKey,
               failedUrls: [...activeFailure.failedUrls, failedUrl],
               bridgeResignAttempted: activeFailure.bridgeResignAttempted,
+              resigningBridge: false,
             });
-            if (activeCandidate.mode === "bridge") {
-              reportBridgeMediaFailure();
-            }
           }}
         />
       )}
-      {showSourceBadge ? (
+      {showSourceBadge && !awaitingBridgeSign ? (
         <div className="pointer-events-none absolute right-1.5 bottom-1.5">
-          <Badge tone={badge.tone} variant="soft" className="backdrop-blur-xs">
+          <Badge tone={badge.tone} variant="soft" className="shadow-xs">
             {badge.label}
           </Badge>
         </div>

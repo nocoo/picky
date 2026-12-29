@@ -1,5 +1,6 @@
 import { LayerCard, Skeleton } from "@nocoo/basalt";
-import { MasonryGrid, type MasonryVariant } from "./MasonryPhotoCard.tsx";
+import type { MasonryVariant } from "../models/masonry.ts";
+import { MasonryGrid } from "./MasonryPhotoCard.tsx";
 
 const PHOTO_SKELETON_RATIOS = [1.33, 0.78, 1.0, 1.5, 0.85, 1.33, 0.75, 1.4, 0.95, 1.25] as const;
 const DAY_SKELETON_RATIOS = [1.45, 1.25, 1.6, 1.18, 1.5, 1.33] as const;
@@ -213,10 +214,10 @@ export function DayTheaterSkeleton() {
   );
 }
 
-export function PeopleSkeletonGrid({ count = 4 }: { count?: number }) {
+export function PeopleSkeletonGrid({ count = 3 }: { count?: number }) {
   return (
     <div
-      className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+      className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       aria-busy="true"
       aria-label="正在加载人物列表"
     >

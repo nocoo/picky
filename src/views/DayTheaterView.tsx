@@ -25,11 +25,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import {
-  MasonryGrid,
-  MasonryPhotoCard,
-  photoMasonryWeight,
-} from "../components/MasonryPhotoCard.tsx";
+import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import { DayTheaterSkeleton } from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
@@ -42,6 +38,7 @@ import {
   formatTimeOfDay,
   syncPolicyTone,
 } from "../models/album.ts";
+import { photoMasonryWeight } from "../models/masonry.ts";
 import type { DesiredMediaSize } from "../models/media-router.ts";
 import { useBridgeSession } from "../viewmodels/BridgeSessionContext.tsx";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
@@ -76,13 +73,13 @@ function DayPhotoCard({
     photo.isFavorite || photo.decision === "stage_delete" ? (
       <>
         {photo.isFavorite ? (
-          <Badge tone="danger" variant="soft" className="backdrop-blur-xs">
+          <Badge tone="danger" variant="soft" className="shadow-xs">
             <Heart aria-hidden="true" className="mr-0.5 size-3" />
             收藏
           </Badge>
         ) : null}
         {photo.decision === "stage_delete" ? (
-          <Badge tone="warning" variant="soft" className="backdrop-blur-xs">
+          <Badge tone="warning" variant="soft" className="shadow-xs">
             待删
           </Badge>
         ) : null}

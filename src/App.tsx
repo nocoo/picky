@@ -464,7 +464,7 @@ export function AppFrame() {
             <div className="flex min-h-0 min-w-0 flex-1 flex-col md:px-basalt-layout-sm md:pb-basalt-layout-sm">
               <ContentIsland
                 mobileSurface="edge-to-edge"
-                className="p-basalt-space-md md:p-basalt-layout-sm lg:px-basalt-layout"
+                className="p-basalt-space-md md:p-basalt-layout-sm lg:px-basalt-layout [scrollbar-gutter:stable]"
               >
                 {(live && live.status !== "ok") || liveError ? (
                   <div className="mb-basalt-space-md">

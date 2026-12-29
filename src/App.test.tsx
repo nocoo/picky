@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { App } from "./App.tsx";
-import {
-  MasonryGrid,
-  computeMasonryAspectRatio,
-  computeMasonryPositions,
-  resolveContainerColumnCount,
-} from "./components/MasonryPhotoCard.tsx";
+import { MasonryGrid } from "./components/MasonryPhotoCard.tsx";
 import {
   JsonResponseSkeleton,
   MasonryPhotoSkeletonGrid,
   PeopleSkeletonGrid,
 } from "./components/PageSkeletons.tsx";
+import {
+  computeMasonryAspectRatio,
+  computeMasonryPositions,
+  resolveContainerColumnCount,
+} from "./models/masonry.ts";
 import { resolvePageChrome } from "./models/navigation.ts";
 
 function mockMatchMedia(matches: boolean) {
@@ -403,8 +403,9 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
       const cellP1 = view.container.querySelector('[data-masonry-key="p1"]') as HTMLElement;
       const cellP4 = view.container.querySelector('[data-masonry-key="p4"]') as HTMLElement;
       expect(cellP1.style.width).toBe("180px");
-      // p1 (col 0, h=200), p2 (col 1, h=100), p3 (col 2, h=100) -> p4 lands in col 1 (x=190, y=110)
-      expect(cellP4.style.transform).toMatch(/^translate3d\(190px,\s*110px,\s*0(px)?\)$/);
+      // p1 (col 0, h=200), p2 (col 1, h=100), p3 (col 2, h=100) -> p4 lands in col 1 (left=190px, top=110px)
+      expect(cellP4.style.left).toBe("190px");
+      expect(cellP4.style.top).toBe("110px");
 
       // Strict chronological single-layer DOM order inside absolute masonry
       expect(
@@ -438,8 +439,9 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
       const heightBefore = Number.parseFloat(root560.style.height);
       itemHeights.p2 = 220;
       triggerObservers((el) => (el as HTMLElement).dataset?.masonryKey === "p2");
-      // Now col 2 (h=100) is shortest so p4 moves to col 2 (x=380, y=110) and container grows
-      expect(cellP4.style.transform).toMatch(/^translate3d\(380px,\s*110px,\s*0(px)?\)$/);
+      // Now col 2 (h=100) is shortest so p4 moves to col 2 (left=380px, top=110px) and container grows
+      expect(cellP4.style.left).toBe("380px");
+      expect(cellP4.style.top).toBe("110px");
       expect(Number.parseFloat(root560.style.height)).toBeGreaterThan(heightBefore);
 
       // 5. Non-empty -> empty -> resize to 1190px -> non-empty re-binds container observer cleanly
