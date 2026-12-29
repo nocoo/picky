@@ -56,7 +56,7 @@ export function MemoryApiView() {
   } = useMemoryApiExplorer();
 
   return (
-    <div className="space-y-basalt-space-lg">
+    <div className="space-y-basalt-layout-lg">
       {!compact ? (
         <PageHeader
           title="记忆 API"
@@ -79,8 +79,8 @@ export function MemoryApiView() {
         }
       />
 
-      <LayerCard className="space-y-basalt-space-md">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <LayerCard>
+        <LayerCard.Body className="flex flex-wrap items-center justify-between gap-basalt-layout-sm">
           <SegmentControl
             appearance="surface"
             aria-label="选择 Day-Memory API 端点"
@@ -95,12 +95,12 @@ export function MemoryApiView() {
             onValueChange={(val) => setAliasMode(val as AliasMode)}
             options={ALIAS_MODE_OPTIONS}
           />
-        </div>
+        </LayerCard.Body>
 
-        <LayerCard.Well className="space-y-basalt-space-sm p-basalt-space-md">
+        <LayerCard.Well className="space-y-basalt-layout-sm">
           {endpoint === "day" ? (
-            <div className="space-y-basalt-space-sm">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="space-y-basalt-layout">
+              <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
                 <Field label="目标日期 (YYYY-MM-DD)" className="flex-1">
                   <Input
                     value={dayKey}
@@ -114,8 +114,8 @@ export function MemoryApiView() {
                 </Button>
               </div>
               {availableDays.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-basalt-xs text-basalt-muted-foreground">快速切换：</span>
+                <div className="flex flex-wrap items-center gap-basalt-space-md">
+                  <span className="text-basalt-sm text-basalt-muted-foreground">快速切换：</span>
                   {availableDays.slice(0, 8).map((d) => (
                     <Button
                       key={d}
@@ -132,7 +132,7 @@ export function MemoryApiView() {
           ) : null}
 
           {endpoint === "range" ? (
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
               <Field label="开始日期 from" className="flex-1">
                 <Input value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
               </Field>
@@ -147,7 +147,7 @@ export function MemoryApiView() {
           ) : null}
 
           {endpoint === "on-this-day" ? (
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+            <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
               <Field label="月日 md (MM-DD)" className="flex-1">
                 <Input
                   value={monthDay}
@@ -163,7 +163,7 @@ export function MemoryApiView() {
           ) : null}
 
           {endpoint === "search" ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_140px_140px_auto] sm:items-end">
+            <div className="grid grid-cols-1 gap-basalt-layout sm:grid-cols-[1fr_140px_140px_auto] sm:items-end sm:gap-x-basalt-layout-sm">
               <Field label="中文 / 英文检索词 q">
                 <Input
                   value={searchQuery}
@@ -194,25 +194,24 @@ export function MemoryApiView() {
         </LayerCard.Well>
       </LayerCard>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
-        <section className="min-w-0 space-y-basalt-space-sm xl:col-span-5">
-          <SectionRule title="外部调用示例 (cURL)" />
+      <div className="grid grid-cols-1 gap-basalt-layout xl:grid-cols-12 xl:items-start">
+        <SectionRule title="外部调用示例 (cURL)" className="min-w-0 xl:col-span-5">
           <CodeBlock title={`GET /api/v1/memories/${relativeEndpointPath}`}>
             {curlCommand}
           </CodeBlock>
-        </section>
+        </SectionRule>
 
-        <section className="min-w-0 space-y-basalt-space-sm xl:col-span-7">
-          <SectionRule
-            title="实时返回结果"
-            actions={
-              statusMs !== null ? (
-                <Badge tone="success" variant="soft">
-                  200 OK · {statusMs} ms
-                </Badge>
-              ) : null
-            }
-          />
+        <SectionRule
+          title="实时返回结果"
+          className="min-w-0 xl:col-span-7"
+          actions={
+            statusMs !== null ? (
+              <Badge tone="success" variant="soft">
+                200 OK · {statusMs} ms
+              </Badge>
+            ) : null
+          }
+        >
           {error ? (
             <Banner tone="danger" title="请求返回错误" description={error} />
           ) : loading || !responseJson ? (
@@ -222,7 +221,7 @@ export function MemoryApiView() {
               {responseJson}
             </CodeBlock>
           )}
-        </section>
+        </SectionRule>
       </div>
     </div>
   );

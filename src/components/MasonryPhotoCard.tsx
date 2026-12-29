@@ -288,7 +288,7 @@ export function MasonryPhotoCard({
         showSourceBadge={showSourceBadge}
       />
       {topLeftBadges ? (
-        <div className="pointer-events-none absolute top-1.5 left-1.5 flex flex-wrap items-center gap-1">
+        <div className="pointer-events-none absolute top-basalt-space-md left-basalt-space-md flex flex-wrap items-center gap-basalt-space-sm">
           {topLeftBadges}
         </div>
       ) : null}
@@ -296,8 +296,8 @@ export function MasonryPhotoCard({
   );
 
   const bodyBlock = (
-    <div className="space-y-1 p-2">
-      <div className="flex items-center justify-between gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+    <div className="space-y-basalt-space-sm p-basalt-card-sm">
+      <div className="flex items-center justify-between gap-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
         <div className="min-w-0 truncate">{metaLeft}</div>
         {metaRight ? <div className="shrink-0 whitespace-nowrap">{metaRight}</div> : null}
       </div>
@@ -305,7 +305,7 @@ export function MasonryPhotoCard({
         <p className="line-clamp-2 text-basalt-xs leading-snug text-basalt-foreground">{caption}</p>
       ) : null}
       {subMeta ? (
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-basalt-xs tabular-nums text-basalt-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-basalt-space-md gap-y-basalt-space-xs text-basalt-xs tabular-nums text-basalt-muted-foreground">
           {subMeta}
         </div>
       ) : null}
@@ -313,10 +313,7 @@ export function MasonryPhotoCard({
   );
 
   return (
-    <LayerCard
-      padding="none"
-      className="group overflow-hidden transition-colors hover:border-basalt-ring/50"
-    >
+    <LayerCard padding="none" className="group transition-colors hover:ring-basalt-ring/50">
       {href && !footer ? (
         <Link
           to={href}
@@ -355,9 +352,7 @@ export function MasonryPhotoCard({
             mediaBlock
           )}
           {bodyBlock}
-          {footer ? (
-            <div className="border-t border-basalt-border/50 px-2 py-1.5">{footer}</div>
-          ) : null}
+          {footer ? <LayerCard.Footer className="block">{footer}</LayerCard.Footer> : null}
         </>
       )}
     </LayerCard>

@@ -1,6 +1,5 @@
 import { Badge, Button, Input, LayerCard, SegmentControl, StatCard, StatGrid } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
-import { Empty } from "@nocoo/basalt/components/empty";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
@@ -109,6 +108,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
             key={photo.localId}
             photo={photo}
             desiredSize="thumb"
+            compactPlaceholder
             className={idx === 0 ? "row-span-2 size-full" : "size-full"}
             imgClassName="size-full object-cover"
           />
@@ -124,6 +124,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
           key={photo.localId}
           photo={photo}
           desiredSize="thumb"
+          compactPlaceholder
           className="size-full"
           imgClassName="size-full object-cover"
         />
@@ -157,37 +158,34 @@ function dayCardWeight(day: DaySummary): number {
 
 function DayMasonryCard({ day }: { day: DaySummary }) {
   return (
-    <LayerCard
-      padding="none"
-      className="group overflow-hidden transition-colors hover:border-basalt-ring/50"
-    >
+    <LayerCard className="group transition-colors hover:ring-basalt-ring/50">
       <Link
         to={`/day/${day.dayKey}`}
         aria-label={`打开 ${day.dayKey} 单日剧场`}
         className="relative block focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
       >
         <DayCoverMosaic day={day} />
-        <div className="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5">
-          <span className="rounded-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs">
+        <div className="pointer-events-none absolute top-basalt-space-lg left-basalt-space-lg flex flex-wrap items-center gap-basalt-space-md">
+          <span className="rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground">
             {day.dayKey}
           </span>
           {day.pendingCurationCount > 0 ? (
-            <Badge tone="warning" variant="soft" className="shadow-xs">
+            <Badge tone="warning" variant="soft">
               {day.pendingCurationCount} 组待整理
             </Badge>
           ) : null}
         </div>
-        <div className="pointer-events-none absolute top-2.5 right-2.5">
-          <span className="rounded-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs font-medium tabular-nums text-basalt-foreground shadow-xs">
+        <div className="pointer-events-none absolute top-basalt-space-lg right-basalt-space-lg">
+          <span className="rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs font-medium tabular-nums text-basalt-foreground">
             {day.photoCount} 张
           </span>
         </div>
       </Link>
 
-      <div className="space-y-1.5 p-2.5">
-        <div className="flex items-start justify-between gap-1.5">
+      <LayerCard.Body className="space-y-basalt-space-lg">
+        <div className="flex items-start justify-between gap-basalt-space-md">
           <Link to={`/day/${day.dayKey}`} className="min-w-0 flex-1">
-            <h3 className="line-clamp-1 text-basalt-sm font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
+            <h3 className="line-clamp-1 text-basalt-lg font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
               {day.storyTitle ?? `${day.dayKey} 的生活记录`}
             </h3>
           </Link>
@@ -197,20 +195,20 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
         </div>
 
         {day.placeSummary ? (
-          <div className="flex items-center gap-1 text-basalt-xs text-basalt-muted-foreground">
-            <MapPin aria-hidden="true" className="size-3 shrink-0" />
+          <div className="flex items-center gap-basalt-space-sm text-basalt-sm text-basalt-muted-foreground">
+            <MapPin aria-hidden="true" className="size-basalt-icon shrink-0" />
             <span className="truncate">{day.placeSummary}</span>
           </div>
         ) : null}
 
         {day.storyBody ? (
-          <p className="line-clamp-2 text-basalt-xs leading-relaxed text-basalt-muted-foreground">
+          <p className="line-clamp-2 text-basalt-base leading-basalt-relaxed text-basalt-muted-foreground">
             {day.storyBody}
           </p>
         ) : null}
 
         {day.keyActivities.length > 0 || day.moodTags.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+          <div className="flex flex-wrap items-center gap-basalt-space-sm">
             {day.keyActivities.slice(0, 2).map((act) => (
               <Badge key={act} tone="neutral" variant="soft">
                 {act}
@@ -223,10 +221,10 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
             ))}
           </div>
         ) : null}
-      </div>
+      </LayerCard.Body>
 
-      <div className="flex items-center justify-between gap-1.5 border-t border-basalt-border/50 px-2.5 py-1.5">
-        <span className="truncate text-basalt-xs tabular-nums text-basalt-muted-foreground">
+      <LayerCard.Footer className="justify-between gap-basalt-space-md">
+        <span className="truncate text-basalt-sm tabular-nums text-basalt-muted-foreground">
           {day.photoCount} 张照片
         </span>
         <Button asChild size="sm" variant="ghost" className="shrink-0 whitespace-nowrap px-2">
@@ -235,7 +233,7 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
             <ChevronRight aria-hidden="true" className="ml-0.5 size-3.5" />
           </Link>
         </Button>
-      </div>
+      </LayerCard.Footer>
     </LayerCard>
   );
 }
@@ -283,7 +281,7 @@ export function MemoriesView() {
   );
 
   return (
-    <div className="space-y-basalt-space-lg">
+    <div className="space-y-basalt-layout-lg">
       {!compact ? (
         <PageHeader
           title="时光回忆"
@@ -344,7 +342,7 @@ export function MemoriesView() {
 
       <LayerCard
         padding="sm"
-        className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"
+        className="flex flex-col gap-basalt-layout-sm lg:flex-row lg:items-center lg:justify-between"
       >
         <div className="relative min-w-0 flex-1">
           <Search
@@ -391,17 +389,16 @@ export function MemoriesView() {
       ) : null}
 
       {isSearching ? (
-        <section className="space-y-basalt-space-md">
-          <SectionRule
-            title={`检索结果：「${searchInput.trim()}」`}
-            actions={
-              searchResult ? (
-                <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
-                  命中 {searchResult.photos.length} 张照片 · {searchResult.days.length} 天
-                </span>
-              ) : null
-            }
-          />
+        <SectionRule
+          title={`检索结果：「${searchInput.trim()}」`}
+          actions={
+            searchResult ? (
+              <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
+                命中 {searchResult.photos.length} 张照片 · {searchResult.days.length} 天
+              </span>
+            ) : null
+          }
+        >
           {searchError ? (
             <Banner tone="danger" title="检索失败" description={searchError} />
           ) : searchLoading ? (
@@ -420,17 +417,17 @@ export function MemoriesView() {
               />
             </LayerCard>
           ) : searchResult ? (
-            <div className="space-y-basalt-space-md">
+            <div className="space-y-basalt-layout">
               {searchResult.days.length > 0 ? (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+                <div className="grid grid-cols-1 gap-basalt-layout-sm md:grid-cols-2 xl:grid-cols-3">
                   {searchResult.days.map((d) => (
                     <LayerCard
                       key={d.dayKey}
                       padding="sm"
-                      className="flex items-center justify-between gap-3"
+                      className="flex items-center justify-between gap-basalt-layout-sm"
                     >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 space-y-basalt-space-sm">
+                        <div className="flex items-center gap-basalt-space-lg">
                           <Link
                             to={`/day/${d.dayKey}`}
                             className="font-mono text-basalt-sm font-semibold text-basalt-primary hover:underline"
@@ -470,24 +467,23 @@ export function MemoriesView() {
               />
             </div>
           ) : null}
-        </section>
+        </SectionRule>
       ) : (
         <>
           {otdCards ? (
-            <section className="space-y-basalt-space-sm">
-              <SectionRule
-                title={otdCards.title}
-                actions={
-                  <span className="flex items-center gap-1 text-basalt-xs text-basalt-muted-foreground">
-                    <Clock aria-hidden="true" className="size-3.5" />
-                    跨年份同期回顾
-                  </span>
-                }
-              />
+            <SectionRule
+              title={otdCards.title}
+              actions={
+                <span className="flex items-center gap-basalt-space-sm text-basalt-sm text-basalt-muted-foreground">
+                  <Clock aria-hidden="true" className="size-basalt-icon" />
+                  跨年份同期回顾
+                </span>
+              }
+            >
               {otdCards.items.length === 1 && otdCards.items[0] ? (
                 <LayerCard
                   padding="none"
-                  className="group overflow-hidden transition-colors hover:border-basalt-ring/50"
+                  className="group transition-colors hover:ring-basalt-ring/50"
                 >
                   <div className="grid grid-cols-1 md:grid-cols-[240px_1fr]">
                     <Link
@@ -495,17 +491,17 @@ export function MemoriesView() {
                       className="relative block overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
                     >
                       <DayCoverMosaic day={otdCards.items[0]} />
-                      <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs">
+                      <span className="pointer-events-none absolute top-basalt-space-lg left-basalt-space-lg rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground">
                         {otdCards.items[0].dayKey}
                       </span>
-                      <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground shadow-xs">
+                      <span className="pointer-events-none absolute top-basalt-space-lg right-basalt-space-lg rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground">
                         {otdCards.items[0].photoCount} 张
                       </span>
                     </Link>
-                    <div className="flex min-w-0 flex-col justify-between gap-3 p-4">
-                      <div className="space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-basalt-xs text-basalt-muted-foreground">
+                    <div className="flex min-w-0 flex-col justify-between gap-basalt-layout-sm p-basalt-card">
+                      <div className="space-y-basalt-space-lg">
+                        <div className="flex flex-wrap items-center gap-basalt-space-lg">
+                          <span className="text-basalt-sm text-basalt-muted-foreground">
                             {formatDayHeading(otdCards.items[0].dayKey)}
                           </span>
                           <Badge tone={syncPolicyTone(otdCards.items[0].syncPolicy)} variant="soft">
@@ -520,19 +516,19 @@ export function MemoriesView() {
                           </h3>
                         </Link>
                         {otdCards.items[0].placeSummary ? (
-                          <p className="flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
-                            <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+                          <p className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-muted-foreground">
+                            <MapPin aria-hidden="true" className="size-basalt-icon shrink-0" />
                             <span className="truncate">{otdCards.items[0].placeSummary}</span>
                           </p>
                         ) : null}
                         {otdCards.items[0].storyBody ? (
-                          <p className="line-clamp-3 text-basalt-sm leading-relaxed text-basalt-muted-foreground">
+                          <p className="line-clamp-3 text-basalt-base leading-basalt-relaxed text-basalt-muted-foreground">
                             {otdCards.items[0].storyBody}
                           </p>
                         ) : null}
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg pt-basalt-space-sm">
+                        <div className="flex flex-wrap items-center gap-basalt-space-md">
                           {otdCards.items[0].keyActivities.slice(0, 3).map((act) => (
                             <Badge key={act} tone="neutral" variant="soft">
                               {act}
@@ -558,15 +554,15 @@ export function MemoriesView() {
                 <div
                   className={
                     otdCards.items.length === 2
-                      ? "grid grid-cols-1 gap-3 md:grid-cols-2"
-                      : "grid grid-cols-1 gap-3 md:grid-cols-3"
+                      ? "grid grid-cols-1 gap-basalt-layout md:grid-cols-2"
+                      : "grid grid-cols-1 gap-basalt-layout md:grid-cols-3"
                   }
                 >
                   {otdCards.items.slice(0, 3).map((d) => (
                     <LayerCard
                       key={d.dayKey}
                       padding="none"
-                      className="group overflow-hidden transition-colors hover:border-basalt-ring/50"
+                      className="group transition-colors hover:ring-basalt-ring/50"
                     >
                       <Link
                         to={`/day/${d.dayKey}`}
@@ -585,19 +581,19 @@ export function MemoriesView() {
                               暂无预览
                             </div>
                           )}
-                          <span className="pointer-events-none absolute top-2 left-2 rounded-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground shadow-xs">
+                          <span className="pointer-events-none absolute top-basalt-space-lg left-basalt-space-lg rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground">
                             {d.dayKey}
                           </span>
-                          <span className="pointer-events-none absolute top-2 right-2 rounded-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground shadow-xs">
+                          <span className="pointer-events-none absolute top-basalt-space-lg right-basalt-space-lg rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs tabular-nums text-basalt-foreground">
                             {d.photoCount} 张
                           </span>
                         </div>
-                        <div className="space-y-0.5 p-3">
-                          <p className="line-clamp-1 text-basalt-sm font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
+                        <div className="space-y-basalt-space-sm p-basalt-card-sm">
+                          <p className="line-clamp-1 text-basalt-lg font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
                             {d.storyTitle ?? d.placeSummary ?? d.dayKey}
                           </p>
                           {d.placeSummary ? (
-                            <p className="truncate text-basalt-xs text-basalt-muted-foreground">
+                            <p className="truncate text-basalt-sm text-basalt-muted-foreground">
                               {d.placeSummary}
                             </p>
                           ) : null}
@@ -607,29 +603,28 @@ export function MemoriesView() {
                   ))}
                 </div>
               )}
-            </section>
+            </SectionRule>
           ) : null}
 
-          <section className="space-y-basalt-space-md">
-            <SectionRule
-              title="每日时光流"
-              actions={
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
-                    {filteredTotalDays > days.length
-                      ? `已加载 ${days.length} / 共 ${filteredTotalDays} 天`
-                      : `共 ${filteredTotalDays} 天`}
-                  </span>
-                  <SegmentControl
-                    appearance="surface"
-                    aria-label="时光流浏览模式"
-                    value={viewMode}
-                    onValueChange={(val) => setViewMode(val as TimelineViewMode)}
-                    options={TIMELINE_VIEW_OPTIONS}
-                  />
-                </div>
-              }
-            />
+          <SectionRule
+            title="每日时光流"
+            actions={
+              <div className="flex flex-wrap items-center gap-basalt-layout-sm">
+                <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
+                  {filteredTotalDays > days.length
+                    ? `已加载 ${days.length} / 共 ${filteredTotalDays} 天`
+                    : `共 ${filteredTotalDays} 天`}
+                </span>
+                <SegmentControl
+                  appearance="surface"
+                  aria-label="时光流浏览模式"
+                  value={viewMode}
+                  onValueChange={(val) => setViewMode(val as TimelineViewMode)}
+                  options={TIMELINE_VIEW_OPTIONS}
+                />
+              </div>
+            }
+          >
             {loading && days.length === 0 ? (
               viewMode === "photos" ? (
                 <MasonryPhotoSkeletonGrid count={12} />
@@ -638,7 +633,7 @@ export function MemoriesView() {
               )
             ) : days.length === 0 ? (
               <LayerCard>
-                <Empty
+                <LayerCard.Empty
                   title="当前筛选下暂无回忆记录"
                   description="切换云端同步策略筛选，或在 Mac 本机运行同步任务写入最新照片数据。"
                   icon={<Calendar aria-hidden="true" className="size-5" />}
@@ -652,7 +647,7 @@ export function MemoriesView() {
                 />
               </LayerCard>
             ) : viewMode === "photos" ? (
-              <div className="space-y-basalt-space-md">
+              <div className="space-y-basalt-layout">
                 {waterfallHighlights.length > 0 ? (
                   <MasonryGrid
                     items={waterfallHighlights}
@@ -676,7 +671,7 @@ export function MemoriesView() {
                   />
                 ) : (
                   <LayerCard>
-                    <Empty
+                    <LayerCard.Empty
                       title="暂无可展示的精选照片"
                       description="切换回「故事卡片」视图查看全部日期记录。"
                       icon={<Image aria-hidden="true" className="size-5" />}
@@ -684,7 +679,7 @@ export function MemoriesView() {
                   </LayerCard>
                 )}
                 {hasMore ? (
-                  <div className="flex justify-center pt-1">
+                  <div className="flex justify-center">
                     <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
                       加载更多日期（剩余 {filteredTotalDays - days.length} 天）
                     </Button>
@@ -692,7 +687,7 @@ export function MemoriesView() {
                 ) : null}
               </div>
             ) : (
-              <div className="space-y-basalt-space-md">
+              <div className="space-y-basalt-layout">
                 <MasonryGrid
                   items={days}
                   variant="days"
@@ -701,7 +696,7 @@ export function MemoriesView() {
                   renderItem={(day) => <DayMasonryCard day={day} />}
                 />
                 {hasMore ? (
-                  <div className="flex justify-center pt-1">
+                  <div className="flex justify-center">
                     <Button variant="secondary" loading={loadingMore} onClick={loadMore}>
                       加载更多日期（剩余 {filteredTotalDays - days.length} 天）
                     </Button>
@@ -709,7 +704,7 @@ export function MemoriesView() {
                 ) : null}
               </div>
             )}
-          </section>
+          </SectionRule>
         </>
       )}
     </div>

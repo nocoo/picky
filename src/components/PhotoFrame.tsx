@@ -21,6 +21,7 @@ export interface PhotoFrameProps {
   readonly className?: string;
   readonly imgClassName?: string;
   readonly showSourceBadge?: boolean;
+  readonly compactPlaceholder?: boolean;
   readonly loading?: "lazy" | "eager";
   readonly onImageLoad?: (event: SyntheticEvent<HTMLImageElement>) => void;
   readonly onImageError?: () => void;
@@ -70,6 +71,7 @@ export function PhotoFrame({
   className = "",
   imgClassName = "size-full object-cover",
   showSourceBadge = false,
+  compactPlaceholder = false,
   loading = "eager",
   onImageLoad,
   onImageError,
@@ -252,17 +254,30 @@ export function PhotoFrame({
       {awaitingBridgeSign ? (
         <div aria-hidden="true" className="size-full bg-basalt-muted/40" />
       ) : !activeCandidate ? (
-        <div className="flex size-full min-h-24 flex-col items-center justify-center gap-1.5 border border-dashed border-basalt-border/80 bg-basalt-muted/30 p-3 text-center">
-          {photo.cloudSyncTier === "none" ? (
-            <Laptop aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
-          ) : (
-            <Cloud aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
-          )}
-          <span className="text-basalt-xs font-medium text-basalt-foreground">仅存本机图库</span>
-          <span className="text-basalt-xs text-basalt-muted-foreground">
-            {forceOfflinePreview ? "离线模拟：未同步云端预览" : "连接 Mac Bridge 后可直出原图"}
-          </span>
-        </div>
+        compactPlaceholder ? (
+          <div
+            title={forceOfflinePreview ? "离线模拟：未同步云端预览" : "仅存本机图库"}
+            className="flex size-full items-center justify-center border border-dashed border-basalt-border/80 bg-basalt-muted/30 text-basalt-muted-foreground"
+          >
+            {photo.cloudSyncTier === "none" ? (
+              <Laptop aria-hidden="true" className="size-4" />
+            ) : (
+              <Cloud aria-hidden="true" className="size-4" />
+            )}
+          </div>
+        ) : (
+          <div className="flex size-full min-h-24 flex-col items-center justify-center gap-basalt-space-md border border-dashed border-basalt-border/80 bg-basalt-muted/30 p-basalt-card-sm text-center">
+            {photo.cloudSyncTier === "none" ? (
+              <Laptop aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
+            ) : (
+              <Cloud aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
+            )}
+            <span className="text-basalt-xs font-medium text-basalt-foreground">仅存本机图库</span>
+            <span className="text-basalt-xs text-basalt-muted-foreground">
+              {forceOfflinePreview ? "离线模拟：未同步云端预览" : "连接 Mac Bridge 后可直出原图"}
+            </span>
+          </div>
+        )
       ) : (
         <img
           key={activeCandidate.url}
@@ -321,8 +336,8 @@ export function PhotoFrame({
         />
       )}
       {showSourceBadge && !awaitingBridgeSign ? (
-        <div className="pointer-events-none absolute right-1.5 bottom-1.5">
-          <Badge tone={badge.tone} variant="soft" className="shadow-xs">
+        <div className="pointer-events-none absolute right-basalt-space-md bottom-basalt-space-md">
+          <Badge tone={badge.tone} variant="soft">
             {badge.label}
           </Badge>
         </div>

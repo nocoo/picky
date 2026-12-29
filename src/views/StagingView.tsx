@@ -15,7 +15,6 @@ import {
   StatGrid,
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
-import { Empty } from "@nocoo/basalt/components/empty";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
@@ -133,7 +132,7 @@ export function StagingView() {
   };
 
   return (
-    <div className="space-y-basalt-space-lg">
+    <div className="space-y-basalt-layout-lg">
       {!compact ? (
         <PageHeader
           title="待删队列"
@@ -281,8 +280,8 @@ export function StagingView() {
       ) : null}
 
       {/* Primary Execution Card */}
-      <LayerCard className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0 flex-1 space-y-2">
+      <LayerCard className="flex flex-col gap-basalt-layout lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 flex-1 space-y-basalt-space-lg">
           <h2 className="text-basalt-lg font-semibold text-basalt-foreground">
             {canExecuteSelectedLibraryLocally
               ? "Mac Bridge 已在线：可一键安全移入系统「最近删除」"
@@ -378,23 +377,22 @@ export function StagingView() {
 
       {/* Delete Jobs History & Queued / Running Cross-Device Recovery */}
       {(data?.deleteJobs.length ?? 0) > 0 ? (
-        <section className="space-y-basalt-space-sm">
-          <SectionRule
-            title="删除任务记录与跨端队列"
-            actions={
-              <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
-                显示 {data?.deleteJobs.length ?? 0} 条（全部活动任务 + 历史记录）
-              </span>
-            }
-          />
-          <div className="space-y-2">
+        <SectionRule
+          title="删除任务记录与跨端队列"
+          actions={
+            <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
+              显示 {data?.deleteJobs.length ?? 0} 条（全部活动任务 + 历史记录）
+            </span>
+          }
+        >
+          <div className="space-y-basalt-layout-sm">
             {(data?.deleteJobs ?? []).map((job) => {
               const badge = formatDeleteJobStatus(job.status);
               return (
                 <LayerCard
                   key={job.id}
                   padding="sm"
-                  className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                  className="flex flex-col gap-basalt-space-lg sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -492,7 +490,7 @@ export function StagingView() {
             })}
           </div>
           {data?.pagination?.hasMoreHistory ? (
-            <div className="flex justify-center pt-1">
+            <div className="flex justify-center">
               <Button
                 size="sm"
                 variant="secondary"
@@ -503,25 +501,23 @@ export function StagingView() {
               </Button>
             </div>
           ) : null}
-        </section>
+        </SectionRule>
       ) : null}
 
       {/* Staged Photos Grouped by Day */}
-      <section className="space-y-basalt-space-md">
-        <SectionRule
-          title="待删暂存照片清单"
-          actions={
-            <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
-              共 {data?.stagedPhotos.length ?? 0} 张
-            </span>
-          }
-        />
-
+      <SectionRule
+        title="待删暂存照片清单"
+        actions={
+          <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
+            共 {data?.stagedPhotos.length ?? 0} 张
+          </span>
+        }
+      >
         {loading && !data ? (
           <StagingPhotosSkeleton />
         ) : groupedByDay.length === 0 ? (
           <LayerCard>
-            <Empty
+            <LayerCard.Empty
               title="待删队列为空"
               description="前往「精选整理」对连拍组或美食/截图进行审片，标记待删的照片将在此汇总。"
               icon={<Trash2 aria-hidden="true" className="size-5" />}
@@ -533,17 +529,17 @@ export function StagingView() {
             />
           </LayerCard>
         ) : (
-          <div className="space-y-basalt-space-lg">
+          <div className="space-y-basalt-layout-lg">
             {groupedByDay.map(([dayKey, photos]) => (
-              <div key={dayKey} className="space-y-basalt-space-sm">
-                <div className="flex items-center justify-between gap-2">
+              <div key={dayKey} className="space-y-basalt-layout-sm">
+                <div className="flex items-center justify-between gap-basalt-space-lg">
                   <Link
                     to={`/day/${dayKey}`}
                     className="text-basalt-base font-semibold text-basalt-foreground hover:text-basalt-primary hover:underline"
                   >
                     {formatDayHeading(dayKey)}
                   </Link>
-                  <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                  <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
                     {photos.length} 张待删
                   </span>
                 </div>
@@ -560,17 +556,17 @@ export function StagingView() {
                       isLocked || isProtected || isMissing ? (
                         <>
                           {isLocked ? (
-                            <Badge tone="warning" variant="soft" className="shadow-xs">
+                            <Badge tone="warning" variant="soft">
                               任务 #{photo.deleteJobId} 锁定中
                             </Badge>
                           ) : null}
                           {isProtected ? (
-                            <Badge tone="info" variant="soft" className="shadow-xs">
+                            <Badge tone="info" variant="soft">
                               已受保护 · 跳过删除
                             </Badge>
                           ) : null}
                           {isMissing ? (
-                            <Badge tone="neutral" variant="soft" className="shadow-xs">
+                            <Badge tone="neutral" variant="soft">
                               资产缺失 · 不可执行
                             </Badge>
                           ) : null}
@@ -615,7 +611,7 @@ export function StagingView() {
             ))}
           </div>
         )}
-      </section>
+      </SectionRule>
     </div>
   );
 }

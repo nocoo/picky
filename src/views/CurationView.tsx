@@ -1,6 +1,5 @@
 import { Badge, Button, Kbd, LayerCard, SegmentControl, StatCard, StatGrid } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
-import { Empty } from "@nocoo/basalt/components/empty";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
@@ -79,7 +78,7 @@ function TopicPhotoGrid({
   if (photos.length === 0) {
     return (
       <LayerCard>
-        <Empty
+        <LayerCard.Empty
           title={readOnly ? "当前无受保护照片" : "当前专题已全部清理完毕"}
           description={
             readOnly
@@ -93,7 +92,7 @@ function TopicPhotoGrid({
   }
 
   return (
-    <div className="space-y-basalt-space-md">
+    <div className="space-y-basalt-layout">
       <MasonryGrid
         items={photos}
         variant="action"
@@ -103,17 +102,17 @@ function TopicPhotoGrid({
           const badges = (
             <>
               {photo.isProtected ? (
-                <Badge tone="info" variant="soft" className="shadow-xs">
+                <Badge tone="info" variant="soft">
                   <ShieldCheck aria-hidden="true" className="mr-0.5 size-3" />
                   受保护
                 </Badge>
               ) : null}
               {photo.decision === "stage_delete" ? (
-                <Badge tone="warning" variant="soft" className="shadow-xs">
+                <Badge tone="warning" variant="soft">
                   已待删
                 </Badge>
               ) : photo.decision === "keep" ? (
-                <Badge tone="success" variant="soft" className="shadow-xs">
+                <Badge tone="success" variant="soft">
                   已保留
                 </Badge>
               ) : null}
@@ -612,7 +611,7 @@ export function CurationView() {
   );
 
   return (
-    <div className="space-y-basalt-space-lg">
+    <div className="space-y-basalt-layout-lg">
       {!compact ? (
         <PageHeader
           title="精选整理"
@@ -682,19 +681,34 @@ export function CurationView() {
         activeTab === "clusters" ? (
           <CurationDarkroomSkeleton />
         ) : (
-          <MasonryPhotoSkeletonGrid
-            count={12}
-            variant="action"
-            withFooter
-            footerMode={activeTab === "protectedDocs" ? "readonly" : "actions"}
-          />
+          <SectionRule
+            title={
+              activeTab === "food"
+                ? "美食打卡专题清理"
+                : activeTab === "screenshot"
+                  ? "屏幕截图清理"
+                  : activeTab === "lowQuality"
+                    ? "严重模糊与误触筛查"
+                    : "自动保护资产（只读）"
+            }
+          >
+            <MasonryPhotoSkeletonGrid
+              count={12}
+              variant="action"
+              withFooter
+              footerMode={activeTab === "protectedDocs" ? "readonly" : "actions"}
+            />
+          </SectionRule>
         )
       ) : activeTab === "clusters" ? (
         activeCluster && focusedMember && displayedMember ? (
-          <div className="space-y-basalt-space-md">
+          <div className="space-y-basalt-layout">
             {/* Cluster Context Header */}
-            <LayerCard padding="sm" className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <LayerCard
+              padding="sm"
+              className="flex flex-wrap items-center justify-between gap-basalt-layout-sm"
+            >
+              <div className="flex min-w-0 flex-wrap items-center gap-basalt-space-lg">
                 <Badge tone="info" variant="soft">
                   {formatClusterKindLabel(activeCluster.kind)}
                 </Badge>
@@ -755,7 +769,7 @@ export function CurationView() {
             </LayerCard>
 
             {/* Darkroom Primary Stage (dual-mounted eager frames with decode gate for true 0ms Blink Diff) */}
-            <LayerCard padding="none" className="overflow-hidden">
+            <LayerCard>
               <div
                 ref={stageRef}
                 className="relative flex h-[380px] items-center justify-center overflow-hidden bg-basalt-muted/60 dark:bg-basalt-background md:h-[460px]"
@@ -817,34 +831,34 @@ export function CurationView() {
                 ) : null}
 
                 {/* Top-left Status Overlay */}
-                <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5">
-                  <Badge tone="neutral" variant="soft" className="shadow-xs">
+                <div className="pointer-events-none absolute top-basalt-card-sm left-basalt-card-sm z-20 flex flex-wrap items-center gap-basalt-space-md">
+                  <Badge tone="neutral" variant="soft">
                     #{displayedMember.rankOrder} · {displayedMember.photo.filename}
                   </Badge>
                   {displayedMember.isProtected ? (
-                    <Badge tone="info" variant="soft" className="shadow-xs">
+                    <Badge tone="info" variant="soft">
                       <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
                       自动保护 · 锁定保留
                     </Badge>
                   ) : keepIds.has(displayedMember.photoId) ? (
-                    <Badge tone="success" variant="soft" className="shadow-xs">
+                    <Badge tone="success" variant="soft">
                       <Check aria-hidden="true" className="mr-1 size-3" />
                       已选保留
                     </Badge>
                   ) : (
-                    <Badge tone="warning" variant="soft" className="shadow-xs">
+                    <Badge tone="warning" variant="soft">
                       <Trash2 aria-hidden="true" className="mr-1 size-3" />
                       待移入最近删除
                     </Badge>
                   )}
                   {effectiveBlinkActive ? (
-                    <Badge tone="info" variant="soft" className="shadow-xs">
+                    <Badge tone="info" variant="soft">
                       <Eye aria-hidden="true" className="mr-1 size-3" />
                       Blink Diff 对比帧 (#{blinkPartnerIndex + 1})
                     </Badge>
                   ) : null}
                   {loupeEnabled ? (
-                    <Badge tone="info" variant="soft" className="shadow-xs">
+                    <Badge tone="info" variant="soft">
                       {displayedLoupe.isTrueOneToOne
                         ? "1:1 像素放大"
                         : `${displayedLoupe.scale}× 细节放大`}{" "}
@@ -854,7 +868,7 @@ export function CurationView() {
                 </div>
 
                 {/* Top-right Loupe & Blink Diff Controls */}
-                <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5">
+                <div className="absolute top-basalt-card-sm right-basalt-card-sm z-20 flex flex-wrap items-center justify-end gap-basalt-space-md">
                   <Button
                     size="sm"
                     variant={loupeEnabled ? "default" : "secondary"}
@@ -899,15 +913,15 @@ export function CurationView() {
               </div>
 
               {/* Filmstrip Multi-Keep Selector */}
-              <div className="space-y-basalt-space-sm border-t border-basalt-border p-basalt-space-md">
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
+              <LayerCard.Body className="border-t border-basalt-border">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-basalt-space-lg">
                   {members.map((member, idx) => {
                     const isKept = member.isProtected || keepIds.has(member.photoId);
                     const isFocused = idx === safeFocusedIndex;
                     return (
                       <div
                         key={member.photoId}
-                        className={`overflow-hidden rounded-md border-2 transition-colors ${
+                        className={`overflow-hidden rounded-basalt-sm border-2 transition-colors ${
                           isFocused
                             ? "border-basalt-primary"
                             : isKept
@@ -927,20 +941,21 @@ export function CurationView() {
                           <PhotoFrame
                             photo={member.photo}
                             desiredSize="thumb"
+                            compactPlaceholder
                             className="size-full"
                           />
-                          <span className="absolute top-1 left-1 rounded bg-basalt-card/95 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-basalt-foreground shadow-xs">
+                          <span className="absolute top-basalt-space-sm left-basalt-space-sm rounded-basalt-xs bg-basalt-card/95 px-1.5 py-0.5 font-mono text-basalt-xs font-semibold text-basalt-foreground">
                             {idx + 1}
                           </span>
                           {member.recommendedKeep ? (
-                            <span className="pointer-events-none absolute top-1 right-1">
-                              <Badge tone="success" variant="soft" className="shadow-xs">
+                            <span className="pointer-events-none absolute top-basalt-space-sm right-basalt-space-sm">
+                              <Badge tone="success" variant="soft">
                                 AI 推荐
                               </Badge>
                             </span>
                           ) : null}
                         </button>
-                        <div className="flex items-center justify-between gap-1 bg-basalt-card px-2 py-1.5">
+                        <div className="flex items-center justify-between gap-basalt-space-sm bg-basalt-card px-basalt-space-lg py-basalt-space-md">
                           <span className="truncate text-basalt-xs tabular-nums text-basalt-muted-foreground">
                             {member.choiceProb !== null
                               ? `${Math.round(member.choiceProb * 100)}%`
@@ -962,52 +977,52 @@ export function CurationView() {
                     );
                   })}
                 </div>
+              </LayerCard.Body>
 
-                {/* Action & Shortcut Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-basalt-border/50 pt-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={submitting}
-                      onClick={applyKeepAll}
-                    >
-                      全留 <Kbd className="ml-1">A</Kbd>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={submitting}
-                      onClick={applyStageAll}
-                    >
-                      全待删 <Kbd className="ml-1">D</Kbd>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={submitting}
-                      onClick={resetToAiRecommended}
-                    >
-                      恢复 AI 推荐 <Kbd className="ml-1">R</Kbd>
-                    </Button>
-                    <span className="hidden text-basalt-xs text-basalt-muted-foreground xl:inline">
-                      数字键 <Kbd>1</Kbd>–<Kbd>9</Kbd> 多选保留 · <Kbd>←</Kbd>/<Kbd>→</Kbd> 切帧 ·{" "}
-                      <Kbd>K</Kbd> 保留 · <Kbd>X</Kbd> 待删
-                    </span>
-                  </div>
-
-                  <Button loading={submitting} onClick={() => void confirmCurrentCluster()}>
-                    <Check aria-hidden="true" className="mr-1.5 size-4" />
-                    确认本组（保留 {plannedKeepCount} · 待删 {plannedStageCount}）
-                    <Kbd className="ml-2">↵</Kbd>
+              {/* Action & Shortcut Bar */}
+              <LayerCard.Footer className="justify-between gap-basalt-layout-sm">
+                <div className="flex flex-wrap items-center gap-basalt-space-md">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={submitting}
+                    onClick={applyKeepAll}
+                  >
+                    全留 <Kbd className="ml-1">A</Kbd>
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={submitting}
+                    onClick={applyStageAll}
+                  >
+                    全待删 <Kbd className="ml-1">D</Kbd>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={submitting}
+                    onClick={resetToAiRecommended}
+                  >
+                    恢复 AI 推荐 <Kbd className="ml-1">R</Kbd>
+                  </Button>
+                  <span className="hidden text-basalt-xs text-basalt-muted-foreground xl:inline">
+                    数字键 <Kbd>1</Kbd>–<Kbd>9</Kbd> 多选保留 · <Kbd>←</Kbd>/<Kbd>→</Kbd> 切帧 ·{" "}
+                    <Kbd>K</Kbd> 保留 · <Kbd>X</Kbd> 待删
+                  </span>
                 </div>
-              </div>
+
+                <Button loading={submitting} onClick={() => void confirmCurrentCluster()}>
+                  <Check aria-hidden="true" className="mr-1.5 size-4" />
+                  确认本组（保留 {plannedKeepCount} · 待删 {plannedStageCount}）
+                  <Kbd className="ml-2">↵</Kbd>
+                </Button>
+              </LayerCard.Footer>
             </LayerCard>
           </div>
         ) : (
           <LayerCard>
-            <Empty
+            <LayerCard.Empty
               title="所有连拍组均已完成精选整理"
               description="你可以前往「待删队列」统一移入系统最近删除，或在上方切换到「美食 / 截图 / 糊片」专题继续整理。"
               icon={<Sparkles aria-hidden="true" className="size-5" />}
@@ -1020,18 +1035,17 @@ export function CurationView() {
           </LayerCard>
         )
       ) : (
-        <section className="space-y-basalt-space-sm">
-          <SectionRule
-            title={
-              activeTab === "food"
-                ? "美食打卡专题清理"
-                : activeTab === "screenshot"
-                  ? "屏幕截图清理"
-                  : activeTab === "lowQuality"
-                    ? "严重模糊与误触筛查"
-                    : "自动保护资产（只读）"
-            }
-          />
+        <SectionRule
+          title={
+            activeTab === "food"
+              ? "美食打卡专题清理"
+              : activeTab === "screenshot"
+                ? "屏幕截图清理"
+                : activeTab === "lowQuality"
+                  ? "严重模糊与误触筛查"
+                  : "自动保护资产（只读）"
+          }
+        >
           <TopicPhotoGrid
             photos={
               activeTab === "food"
@@ -1060,7 +1074,7 @@ export function CurationView() {
             }
             onToggleFavorite={(id, nextFav, ver) => void toggleFavorite(id, nextFav, ver)}
           />
-        </section>
+        </SectionRule>
       )}
     </div>
   );

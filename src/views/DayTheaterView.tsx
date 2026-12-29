@@ -10,7 +10,6 @@ import {
   SegmentControl,
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
-import { Empty } from "@nocoo/basalt/components/empty";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
 import {
@@ -73,13 +72,13 @@ function DayPhotoCard({
     photo.isFavorite || photo.decision === "stage_delete" ? (
       <>
         {photo.isFavorite ? (
-          <Badge tone="danger" variant="soft" className="shadow-xs">
+          <Badge tone="danger" variant="soft">
             <Heart aria-hidden="true" className="mr-0.5 size-3" />
             收藏
           </Badge>
         ) : null}
         {photo.decision === "stage_delete" ? (
-          <Badge tone="warning" variant="soft" className="shadow-xs">
+          <Badge tone="warning" variant="soft">
             待删
           </Badge>
         ) : null}
@@ -152,7 +151,7 @@ export function DayTheaterView() {
   const fallbackHeading = dayKey ? formatDayHeading(dayKey) : "单日剧场";
 
   const dayNavActions = (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-basalt-space-lg">
       <Button
         size="sm"
         variant="secondary"
@@ -180,7 +179,7 @@ export function DayTheaterView() {
 
   if (loading && !detail) {
     return (
-      <div className="space-y-basalt-space-lg">
+      <div className="space-y-basalt-layout-lg">
         {!compact ? (
           <PageHeader
             title={fallbackHeading}
@@ -197,7 +196,7 @@ export function DayTheaterView() {
 
   if (error) {
     return (
-      <div className="space-y-basalt-space-lg">
+      <div className="space-y-basalt-layout-lg">
         {!compact ? (
           <PageHeader title={fallbackHeading} description="单日剧场加载遇到异常" />
         ) : null}
@@ -213,12 +212,12 @@ export function DayTheaterView() {
 
   if (!detail) {
     return (
-      <div className="space-y-basalt-space-lg">
+      <div className="space-y-basalt-layout-lg">
         {!compact ? (
           <PageHeader title="单日剧场" description="时间轴、地点轨迹、场景章节与每日还原故事" />
         ) : null}
         <LayerCard>
-          <Empty
+          <LayerCard.Empty
             title="尚未归档任何日期"
             description="请先在 Mac 本机运行同步，导入照片与每日故事。"
             icon={<Calendar aria-hidden="true" className="size-5" />}
@@ -234,7 +233,7 @@ export function DayTheaterView() {
   const policyDisabled = loading || updatingPolicy || day.dayKey !== resolvedDayKey;
 
   return (
-    <div className="space-y-basalt-space-lg">
+    <div className="space-y-basalt-layout-lg">
       {!compact ? (
         <PageHeader
           title={formatDayHeading(day.dayKey)}
@@ -246,14 +245,14 @@ export function DayTheaterView() {
       )}
 
       {/* Story + Cloud Sync Policy Controls */}
-      <LayerCard className="space-y-basalt-space-md">
-        <div className="flex flex-col gap-basalt-space-md lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
+      <LayerCard>
+        <LayerCard.Body className="flex flex-col gap-basalt-layout lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 flex-1 space-y-basalt-space-lg">
+            <div className="flex flex-wrap items-center gap-basalt-space-lg">
               <Badge tone={syncPolicyTone(day.syncPolicy)} variant="soft">
                 云端策略：{formatSyncPolicyLabel(day.syncPolicy)}
               </Badge>
-              <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
+              <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
                 {day.photoCount} 张照片 · {scenes.length} 个场景
               </span>
               {day.storyModel ? (
@@ -262,19 +261,19 @@ export function DayTheaterView() {
                 </span>
               ) : null}
             </div>
-            <h2 className="text-basalt-xl font-semibold text-basalt-foreground">
+            <h2 className="font-basalt-display text-basalt-xl font-semibold text-balance text-basalt-foreground">
               {day.storyTitle ?? `${day.dayKey} 的这一天`}
             </h2>
             {day.placeSummary ? (
-              <p className="flex items-center gap-1.5 text-basalt-sm text-basalt-muted-foreground">
-                <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+              <p className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-muted-foreground">
+                <MapPin aria-hidden="true" className="size-basalt-icon shrink-0" />
                 <span>{day.placeSummary}</span>
               </p>
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-col items-start gap-1.5 lg:items-end">
-            <span className="text-basalt-xs text-basalt-muted-foreground">
+          <div className="flex shrink-0 flex-col items-start gap-basalt-space-lg lg:items-end">
+            <span className="text-basalt-sm text-basalt-muted-foreground">
               切换当日云端缓存档位（降级将立即清理 R2 对象）
             </span>
             <SegmentControl
@@ -286,79 +285,88 @@ export function DayTheaterView() {
               options={DAY_SYNC_POLICY_OPTIONS}
             />
           </div>
-        </div>
+        </LayerCard.Body>
 
         {day.storyBody ? (
-          <LayerCard.Well className="p-basalt-space-md">
-            <p className="text-basalt-base leading-relaxed text-basalt-foreground">
+          <LayerCard.Well>
+            <p className="text-basalt-base leading-basalt-relaxed text-pretty text-basalt-foreground">
               {day.storyBody}
             </p>
           </LayerCard.Well>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {day.keyActivities.map((act) => (
-              <Badge key={act} tone="neutral" variant="soft">
-                {act}
-              </Badge>
-            ))}
-            {day.moodTags.map((mood) => (
-              <Badge key={mood} tone="info" variant="soft">
-                {mood}
-              </Badge>
-            ))}
-          </div>
-          {burstClusters.length > 0 ? (
-            <Button asChild size="sm" variant="secondary" className="shrink-0">
-              <Link to={`/curation?day=${day.dayKey}`}>
-                <Sparkles aria-hidden="true" className="mr-1.5 size-3.5" />
-                当日 {burstClusters.length} 组连拍待精选
-              </Link>
-            </Button>
-          ) : null}
-        </div>
+        {day.keyActivities.length > 0 || day.moodTags.length > 0 || burstClusters.length > 0 ? (
+          <LayerCard.Footer className="justify-between gap-basalt-layout-sm">
+            <div className="flex flex-wrap items-center gap-basalt-space-md">
+              {day.keyActivities.map((act) => (
+                <Badge key={act} tone="neutral" variant="soft">
+                  {act}
+                </Badge>
+              ))}
+              {day.moodTags.map((mood) => (
+                <Badge key={mood} tone="info" variant="soft">
+                  {mood}
+                </Badge>
+              ))}
+            </div>
+            {burstClusters.length > 0 ? (
+              <Button asChild size="sm" variant="secondary" className="shrink-0">
+                <Link to={`/curation?day=${day.dayKey}`}>
+                  <Sparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+                  当日 {burstClusters.length} 组连拍待精选
+                </Link>
+              </Button>
+            ) : null}
+          </LayerCard.Footer>
+        ) : null}
       </LayerCard>
 
       {/* Scene Chapters */}
-      <div className="space-y-basalt-space-lg">
+      <div className="space-y-basalt-layout-lg">
         {scenes.map((scene) => {
           const sceneTz = scene.photos[0]?.captureTzOffset ?? defaultTzOffset;
           return (
-            <section key={scene.id} className="space-y-basalt-space-sm">
-              <SectionRule
-                variant="heading"
-                title={
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-basalt-sm tabular-nums text-basalt-primary">
-                      {formatTimeOfDay(scene.startTs, sceneTz)}–
-                      {formatTimeOfDay(scene.endTs, sceneTz)}
-                    </span>
-                    <span>{scene.sceneTitle ?? `场景 #${scene.seqIndex + 1}`}</span>
+            <SectionRule
+              key={scene.id}
+              variant="heading"
+              title={
+                <span className="flex flex-wrap items-center gap-basalt-space-lg">
+                  <span className="font-mono text-basalt-sm tabular-nums text-basalt-primary">
+                    {formatTimeOfDay(scene.startTs, sceneTz)}–
+                    {formatTimeOfDay(scene.endTs, sceneTz)}
                   </span>
-                }
-                actions={
-                  <div className="flex items-center gap-2 text-basalt-xs text-basalt-muted-foreground">
-                    {scene.placeLabel ? (
-                      <span className="flex items-center gap-1">
-                        <MapPin aria-hidden="true" className="size-3.5" />
-                        {scene.placeLabel}
-                      </span>
-                    ) : null}
-                    <span className="tabular-nums">{scene.photoCount} 张</span>
-                  </div>
-                }
-              />
-              {scene.storySnippet ? (
-                <p className="text-basalt-sm leading-relaxed text-basalt-muted-foreground">
-                  {scene.storySnippet}
-                </p>
-              ) : null}
-              {scene.decisionTip ? (
-                <p className="flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
-                  <Layers aria-hidden="true" className="size-3.5 shrink-0 text-basalt-primary" />
-                  <span>精选提示：{scene.decisionTip}</span>
-                </p>
+                  <span>{scene.sceneTitle ?? `场景 #${scene.seqIndex + 1}`}</span>
+                </span>
+              }
+              actions={
+                <div className="flex items-center gap-basalt-space-lg text-basalt-sm text-basalt-muted-foreground">
+                  {scene.placeLabel ? (
+                    <span className="flex items-center gap-basalt-space-sm">
+                      <MapPin aria-hidden="true" className="size-basalt-icon" />
+                      {scene.placeLabel}
+                    </span>
+                  ) : null}
+                  <span className="tabular-nums">{scene.photoCount} 张</span>
+                </div>
+              }
+            >
+              {scene.storySnippet || scene.decisionTip ? (
+                <LayerCard padding="sm" className="space-y-basalt-space-md">
+                  {scene.storySnippet ? (
+                    <p className="max-w-[65ch] text-basalt-base leading-basalt-relaxed text-pretty text-basalt-foreground">
+                      {scene.storySnippet}
+                    </p>
+                  ) : null}
+                  {scene.decisionTip ? (
+                    <p className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-muted-foreground">
+                      <Layers
+                        aria-hidden="true"
+                        className="size-basalt-icon shrink-0 text-basalt-primary"
+                      />
+                      <span>精选提示：{scene.decisionTip}</span>
+                    </p>
+                  ) : null}
+                </LayerCard>
               ) : null}
               <MasonryGrid
                 items={scene.photos}
@@ -369,20 +377,19 @@ export function DayTheaterView() {
                   <DayPhotoCard photo={photo} onSelect={(id) => setSelectedPhotoId(id)} />
                 )}
               />
-            </section>
+            </SectionRule>
           );
         })}
 
         {unassignedPhotos.length > 0 ? (
-          <section className="space-y-basalt-space-sm">
-            <SectionRule
-              title="当日其余照片"
-              actions={
-                <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
-                  {unassignedPhotos.length} 张
-                </span>
-              }
-            />
+          <SectionRule
+            title="当日其余照片"
+            actions={
+              <span className="text-basalt-sm tabular-nums text-basalt-muted-foreground">
+                {unassignedPhotos.length} 张
+              </span>
+            }
+          >
             <MasonryGrid
               items={unassignedPhotos}
               variant="gallery"
@@ -392,7 +399,7 @@ export function DayTheaterView() {
                 <DayPhotoCard photo={photo} onSelect={(id) => setSelectedPhotoId(id)} />
               )}
             />
-          </section>
+          </SectionRule>
         ) : null}
       </div>
 
@@ -403,12 +410,12 @@ export function DayTheaterView() {
           if (!open) setSelectedPhotoId(null);
         }}
       >
-        <DialogContent size="xl" className="max-h-[90vh] overflow-y-auto">
+        <DialogContent size="xl">
           {selectedPhoto ? (
             <>
               <DialogHeader>
-                <DialogTitle className="flex flex-wrap items-center gap-2 pr-8">
-                  <span className="font-mono text-basalt-base">{selectedPhoto.filename}</span>
+                <DialogTitle className="flex flex-wrap items-center gap-basalt-space-lg">
+                  <span className="font-mono">{selectedPhoto.filename}</span>
                   <Badge tone="neutral" variant="soft">
                     {formatCategoryLabel(selectedPhoto.effectiveCategory)}
                   </Badge>
@@ -425,8 +432,8 @@ export function DayTheaterView() {
                 </DialogDescription>
               </DialogHeader>
 
-              <div className="space-y-basalt-space-md">
-                <div className="relative overflow-hidden rounded-md bg-basalt-background">
+              <div className="space-y-basalt-layout">
+                <div className="relative overflow-hidden rounded-basalt-md bg-basalt-background">
                   <PhotoFrame
                     photo={selectedPhoto}
                     desiredSize={lightboxSize}
@@ -437,8 +444,8 @@ export function DayTheaterView() {
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
+                  <div className="flex items-center gap-basalt-space-lg">
                     <Button
                       size="sm"
                       variant="secondary"
@@ -451,7 +458,7 @@ export function DayTheaterView() {
                       <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
                       上一张
                     </Button>
-                    <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                    <span className="font-mono text-basalt-sm tabular-nums text-basalt-muted-foreground">
                       {selectedIndex + 1} / {photos.length}
                     </span>
                     <Button
@@ -483,14 +490,14 @@ export function DayTheaterView() {
                 </div>
 
                 {selectedPhoto.captionZh ? (
-                  <LayerCard.Well className="p-basalt-space-sm">
-                    <p className="text-basalt-base text-basalt-foreground">
+                  <LayerCard padding="sm">
+                    <p className="text-basalt-base leading-basalt-relaxed text-basalt-foreground">
                       {selectedPhoto.captionZh}
                     </p>
-                  </LayerCard.Well>
+                  </LayerCard>
                 ) : null}
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-basalt-space-md">
                   {(selectedPhoto.faces ?? [])
                     .filter((f) => f.personLabel)
                     .map((face) => (

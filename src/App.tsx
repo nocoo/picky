@@ -216,10 +216,10 @@ function SidebarMonitoringCard({
       collapsedIcon={collapsedIcon}
       dot={collapsedDot}
       tooltip={collapsedTooltip}
-      className="space-y-2"
+      className="space-y-basalt-space-lg"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex items-center justify-between gap-basalt-space-lg">
+        <div className="flex min-w-0 items-center gap-basalt-space-md">
           <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${bridgeDotClass}`} />
           <span className="truncate text-basalt-xs font-semibold text-basalt-foreground">
             {bridgeStatusText}
@@ -253,8 +253,8 @@ function SidebarMonitoringCard({
         {bridgeDetail}
       </p>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-basalt-border/50 pt-2">
-        <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-basalt-space-lg gap-y-basalt-space-md border-t border-basalt-border/50 pt-basalt-space-lg">
+        <div className="flex shrink-0 items-center gap-basalt-space-md">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${cloudDotClass}`} />
           <span
             className={`whitespace-nowrap text-basalt-xs ${
@@ -320,7 +320,7 @@ function SidebarContent({
           logo={
             <span
               aria-hidden="true"
-              className="flex size-full items-center justify-center rounded-sm bg-basalt-primary text-xs font-bold text-basalt-primary-foreground"
+              className="flex size-full items-center justify-center rounded-basalt-sm bg-basalt-primary text-basalt-sm font-bold text-basalt-primary-foreground"
             >
               P
             </span>
@@ -461,13 +461,10 @@ export function AppFrame() {
               }
               actions={<ThemeToggle aria-label="切换明暗主题" />}
             />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col md:px-basalt-layout-sm md:pb-basalt-layout-sm">
-              <ContentIsland
-                mobileSurface="edge-to-edge"
-                className="p-basalt-space-md md:p-basalt-layout-sm lg:px-basalt-layout [scrollbar-gutter:stable]"
-              >
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
+              <ContentIsland className="[scrollbar-gutter:stable]">
                 {(live && live.status !== "ok") || liveError ? (
-                  <div className="mb-basalt-space-md">
+                  <div className="mb-basalt-layout-lg">
                     <Banner
                       tone="danger"
                       size="sm"
