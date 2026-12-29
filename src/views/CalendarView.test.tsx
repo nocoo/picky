@@ -25,6 +25,7 @@ describe("calendar math, CalendarView month/year switching, and PhotosView day j
     cleanup();
     globalThis.fetch = originalFetch;
     window.localStorage.clear();
+    window.sessionStorage.clear();
   });
 
   test("buildMonthGridCells produces Monday-first 7-column weeks and steps months cleanly", () => {
@@ -914,5 +915,107 @@ describe("calendar math, CalendarView month/year switching, and PhotosView day j
     fireEvent.click(nextBtn);
     expect(maxView.getByTestId("loc").textContent).toBe("/?month=2200-12");
     maxView.unmount();
+  });
+
+  test("waits for initial Bridge session probe (single calendar fetch), renders zero backdrop-blur/scale layers, and avoids background health re-probe re-render storms", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = nowSec + 300;
+    let releaseSession: ((res: Response) => void) | null = null;
+    let cloudCalendarCalls = 0;
+    let bridgeCalendarCalls = 0;
+    let healthCalls = 0;
+
+    globalThis.fetch = mock(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/session")) {
+        return new Promise<Response>((resolve) => {
+          releaseSession = resolve;
+        });
+      }
+      if (url.endsWith("/health")) {
+        healthCalls += 1;
+        return Response.json({
+          online: true,
+          version: "0.5.0",
+          deleteProtocolVersion: 3,
+          deviceId: "mac-cal-noflicker",
+          libraryId: "LIB-CAL-NF/L0/040",
+          canConsumeGrant: true,
+          canOrganize: true,
+          photosAuthorized: true,
+          authorizationStatus: "authorized",
+          assetCount: 22,
+        });
+      }
+      if (url.includes("/days/calendar")) {
+        bridgeCalendarCalls += 1;
+        return Response.json({
+          totalDays: 1,
+          offset: 0,
+          limit: 60,
+          hasMore: false,
+          nextOffset: 1,
+          availableYears: [2026],
+          signExp: exp,
+          items: [
+            {
+              dayKey: "2026-11-15",
+              photoCount: 14,
+              coverLocalId: "NOV15/L0/001",
+              coverSignedThumbPath: `/assets/NOV15%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=n15`,
+              latestTs: nowSec,
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/calendar")) {
+        cloudCalendarCalls += 1;
+        return Response.json({ availableYears: [2026], days: [] });
+      }
+      return Response.json({}, { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const { container, findByLabelText } = render(
+      <MemoryRouter initialEntries={["/?month=2026-11"]}>
+        <BridgeSessionProvider>
+          <CalendarView />
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    // While /api/session is still pending, Calendar MUST wait instead of firing a throwaway cloud-only call!
+    await waitFor(() => {
+      expect(releaseSession).not.toBeNull();
+    });
+    expect(cloudCalendarCalls).toBe(0);
+    expect(bridgeCalendarCalls).toBe(0);
+
+    releaseSession!(
+      Response.json({
+        user: { email: "nocoo@gmail.com", name: "Nocoo" },
+        environment: "local",
+        bridge: {
+          registered: true,
+          available: true,
+          deviceId: "mac-cal-noflicker",
+          bridgeUrl: "https://picky-bridge.dev.hexly.ai",
+          libraryId: "LIB-CAL-NF/L0/040",
+          sessionToken: "tok-nf",
+          expiresAt: nowSec + 600,
+        },
+      }),
+    );
+
+    await findByLabelText("2026-11-15 · 14 张 · 待整理");
+    // Exactly ONE cloud fetch + ONE Bridge fetch (zero double-fetch / aborted retry!)
+    expect(cloudCalendarCalls).toBe(1);
+    expect(bridgeCalendarCalls).toBe(1);
+    expect(healthCalls).toBe(1);
+
+    // Zero GPU-heavy backdrop-blur or hover scale transform classes inside calendar grid
+    const html = container.innerHTML;
+    expect(html).not.toContain("backdrop-blur");
+    expect(html).not.toContain("scale-[1.04]");
+    expect(html).not.toContain("scale-105");
   });
 });

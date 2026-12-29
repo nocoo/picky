@@ -28,8 +28,14 @@ interface LoadedCalendarSnapshot {
 
 export function useCalendarOverview() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { bridgeOnline, bridgeHealth, forceOfflinePreview, fetchBridgeCalendarScope } =
-    useBridgeSession();
+  const {
+    sessionLoading,
+    bridgeOnline,
+    bridgeHealth,
+    forceOfflinePreview,
+    fetchBridgeCalendarScope,
+  } = useBridgeSession();
+  const awaitingInitialBridge = sessionLoading && !forceOfflinePreview;
   const canUseBridge = bridgeOnline && !forceOfflinePreview;
   const bridgeScopeKey = canUseBridge ? (bridgeHealth?.libraryId ?? "bridge") : "cloud";
 
@@ -166,6 +172,13 @@ export function useCalendarOverview() {
   }, []);
 
   useEffect(() => {
+    // Wait for initial /api/session + /health probe before querying so cold page loads don't
+    // fire a throwaway cloud-only request and immediately abort/re-flash skeletons once Bridge connects.
+    if (awaitingInitialBridge) {
+      setLoading(true);
+      return;
+    }
+
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -260,6 +273,7 @@ export function useCalendarOverview() {
       controller.abort();
     };
   }, [
+    awaitingInitialBridge,
     bridgeScopeKey,
     canUseBridge,
     currentDataScopeKey,
@@ -271,7 +285,9 @@ export function useCalendarOverview() {
     year,
   ]);
 
-  const entries = snapshot?.scopeKey === currentDataScopeKey ? snapshot.entries : EMPTY_ENTRIES;
+  const scopeMatches = snapshot?.scopeKey === currentDataScopeKey;
+  const entries = scopeMatches ? snapshot.entries : EMPTY_ENTRIES;
+  const effectiveLoading = awaitingInitialBridge || loading || !scopeMatches;
   const availableYears = useMemo(() => {
     const base =
       availableYearsState.bridgeScopeKey === bridgeScopeKey
@@ -291,7 +307,7 @@ export function useCalendarOverview() {
     entries,
     availableYears,
     stats,
-    loading,
+    loading: effectiveLoading,
     error,
     canUseBridge,
     canGoPrev,

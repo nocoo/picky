@@ -164,6 +164,7 @@ function SidebarMonitoringCard({
   envName: string | undefined;
 }) {
   const {
+    sessionLoading,
     bridgeOnline,
     bridgeProbing,
     bridgeHealth,
@@ -185,13 +186,17 @@ function SidebarMonitoringCard({
     ? "离线降级预览"
     : bridgeOnline
       ? "Mac Bridge 在线"
-      : "云端 R2 模式";
+      : sessionLoading || bridgeProbing
+        ? "Bridge 探测中"
+        : "云端 R2 模式";
 
   const bridgeDetail = forceOfflinePreview
     ? "云端 R2 预览"
     : bridgeOnline && bridgeHealth
       ? `${bridgeHealth.assetCount.toLocaleString()} 张 · v${bridgeHealth.version}`
-      : "云端 R2 预览";
+      : sessionLoading || bridgeProbing
+        ? "检测本机通道..."
+        : "云端 R2 预览";
 
   const cloudDotClass = cloudDegraded
     ? "bg-basalt-danger-solid"

@@ -125,7 +125,25 @@ const FAILED_ASSET_TTL_MS = 60_000;
 const HEALTH_FAILURE_REPROBE_COOLDOWN_MS = 5_000;
 const SIGN_BATCH_MAX = 100;
 const HEALTH_PROBE_TIMEOUT_MS = 800;
+const BACKGROUND_HEALTH_PROBE_TIMEOUT_MS = 2500;
 const SIGN_REQUEST_TIMEOUT_MS = 5000;
+
+function isSameBridgeHealth(a: BridgeHealthInfo | null, b: BridgeHealthInfo | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.online === b.online &&
+    a.version === b.version &&
+    a.deleteProtocolVersion === b.deleteProtocolVersion &&
+    a.deviceId === b.deviceId &&
+    a.libraryId === b.libraryId &&
+    a.canConsumeGrant === b.canConsumeGrant &&
+    a.canOrganize === b.canOrganize &&
+    a.photosAuthorized === b.photosAuthorized &&
+    a.authorizationStatus === b.authorizationStatus &&
+    a.assetCount === b.assetCount
+  );
+}
 
 function makeCacheKey(localId: string, size: BridgeImageSize, allowNetwork: boolean): string {
   return `${localId}\0${size}\0${allowNetwork ? "1" : "0"}`;
@@ -232,40 +250,44 @@ export function BridgeSessionProvider({
     [cancelPendingSigning],
   );
 
-  const probeBridgeHealth = useCallback(async (bridgeUrl: string): Promise<boolean> => {
-    healthAbortRef.current?.abort();
-    const controller = new AbortController();
-    healthAbortRef.current = controller;
-    const probeSeq = healthProbeSeqRef.current + 1;
-    healthProbeSeqRef.current = probeSeq;
-    const probeGen = generationRef.current;
+  const probeBridgeHealth = useCallback(
+    async (bridgeUrl: string, options?: { readonly background?: boolean }): Promise<boolean> => {
+      const isBackground = options?.background === true;
+      healthAbortRef.current?.abort();
+      const controller = new AbortController();
+      healthAbortRef.current = controller;
+      const probeSeq = healthProbeSeqRef.current + 1;
+      healthProbeSeqRef.current = probeSeq;
+      const probeGen = generationRef.current;
 
-    setBridgeProbing(true);
-    const timer = setTimeout(() => controller.abort(), HEALTH_PROBE_TIMEOUT_MS);
-    const isCurrentProbe = () =>
-      mountedRef.current &&
-      healthProbeSeqRef.current === probeSeq &&
-      generationRef.current === probeGen;
-
-    try {
-      const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/health`, {
-        method: "GET",
-        signal: controller.signal,
-      });
-      if (!isCurrentProbe()) return false;
-      if (!res.ok) {
-        setBridgeOnline(false);
-        bridgeOnlineRef.current = false;
-        setBridgeHealth(null);
-        return false;
+      if (!isBackground) {
+        setBridgeProbing(true);
       }
-      const data = (await res.json()) as Partial<BridgeHealthInfo>;
-      if (!isCurrentProbe()) return false;
-      const ok = data.online === true;
-      setBridgeOnline(ok);
-      bridgeOnlineRef.current = ok;
-      setBridgeHealth(
-        ok
+      const timeoutMs = isBackground ? BACKGROUND_HEALTH_PROBE_TIMEOUT_MS : HEALTH_PROBE_TIMEOUT_MS;
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const isCurrentProbe = () =>
+        mountedRef.current &&
+        healthProbeSeqRef.current === probeSeq &&
+        generationRef.current === probeGen;
+
+      try {
+        const res = await fetch(`${bridgeUrl.replace(/\/+$/, "")}/health`, {
+          method: "GET",
+          signal: controller.signal,
+        });
+        if (!isCurrentProbe()) return false;
+        if (!res.ok) {
+          setBridgeOnline(false);
+          bridgeOnlineRef.current = false;
+          setBridgeHealth(null);
+          return false;
+        }
+        const data = (await res.json()) as Partial<BridgeHealthInfo>;
+        if (!isCurrentProbe()) return false;
+        const ok = data.online === true;
+        setBridgeOnline(ok);
+        bridgeOnlineRef.current = ok;
+        const nextHealth: BridgeHealthInfo | null = ok
           ? {
               online: true,
               version: typeof data.version === "string" ? data.version : "unknown",
@@ -277,31 +299,34 @@ export function BridgeSessionProvider({
               libraryId: typeof data.libraryId === "string" ? data.libraryId : null,
               canConsumeGrant:
                 typeof data.canConsumeGrant === "boolean" ? data.canConsumeGrant : undefined,
+              canOrganize: typeof data.canOrganize === "boolean" ? data.canOrganize : undefined,
               photosAuthorized: data.photosAuthorized === true,
               authorizationStatus:
                 typeof data.authorizationStatus === "string" ? data.authorizationStatus : "unknown",
               assetCount: typeof data.assetCount === "number" ? data.assetCount : 0,
             }
-          : null,
-      );
-      return ok;
-    } catch {
-      if (isCurrentProbe()) {
-        setBridgeOnline(false);
-        bridgeOnlineRef.current = false;
-        setBridgeHealth(null);
+          : null;
+        setBridgeHealth((prev) => (isSameBridgeHealth(prev, nextHealth) ? prev : nextHealth));
+        return ok;
+      } catch {
+        if (isCurrentProbe()) {
+          setBridgeOnline(false);
+          bridgeOnlineRef.current = false;
+          setBridgeHealth(null);
+        }
+        return false;
+      } finally {
+        clearTimeout(timer);
+        if (healthAbortRef.current === controller) {
+          healthAbortRef.current = null;
+        }
+        if (!isBackground && mountedRef.current && healthProbeSeqRef.current === probeSeq) {
+          setBridgeProbing(false);
+        }
       }
-      return false;
-    } finally {
-      clearTimeout(timer);
-      if (healthAbortRef.current === controller) {
-        healthAbortRef.current = null;
-      }
-      if (mountedRef.current && healthProbeSeqRef.current === probeSeq) {
-        setBridgeProbing(false);
-      }
-    }
-  }, []);
+    },
+    [],
+  );
 
   const loadSessionAndProbe = useCallback(async (): Promise<boolean> => {
     if (refreshPromiseRef.current) {
@@ -1014,7 +1039,7 @@ export function BridgeSessionProvider({
     const now = Date.now();
     if (now - lastFailureReprobeAtRef.current < HEALTH_FAILURE_REPROBE_COOLDOWN_MS) return;
     lastFailureReprobeAtRef.current = now;
-    void probeBridgeHealth(bridgeUrl);
+    void probeBridgeHealth(bridgeUrl, { background: true });
   }, [probeBridgeHealth]);
 
   const refreshBridgeStatus = useCallback(async () => {

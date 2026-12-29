@@ -63,7 +63,7 @@ function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
   return (
     <span
       title="待整理"
-      className="inline-flex size-5 items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-[2px]"
+      className="inline-flex size-5 items-center justify-center rounded-full bg-black/60 text-white/95 shadow-sm"
     >
       <CircleDashed aria-hidden="true" className="size-3" />
     </span>
@@ -119,7 +119,7 @@ function MonthCalendarGrid({
                 <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
                   {cell.dayNumber}
                 </span>
-                <Skeleton className="mt-2 h-14 w-full rounded-basalt-sm md:h-20" />
+                <Skeleton width="100%" height={64} className="mt-2 rounded-basalt-sm" />
               </div>
             );
           }
@@ -152,7 +152,7 @@ function MonthCalendarGrid({
               key={cell.dayKey}
               to={`/photos?day=${encodeURIComponent(cell.dayKey)}`}
               aria-label={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
-              className="group relative block h-24 overflow-hidden bg-basalt-muted/40 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring md:h-32"
+              className="group relative block h-24 overflow-hidden bg-basalt-muted/40 hover:ring-2 hover:ring-inset hover:ring-basalt-primary focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring md:h-32"
             >
               {entry.coverPhoto ? (
                 <div className="pointer-events-none absolute inset-0 z-0">
@@ -161,7 +161,7 @@ function MonthCalendarGrid({
                     desiredSize="thumb"
                     compactPlaceholder
                     className="size-full"
-                    imgClassName="size-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                    imgClassName="size-full object-cover"
                   />
                 </div>
               ) : null}
@@ -177,7 +177,7 @@ function MonthCalendarGrid({
                     className={
                       cell.isToday
                         ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm"
-                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-black/45 px-1.5 font-mono text-basalt-xs font-semibold tabular-nums text-white backdrop-blur-[2px]"
+                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-black/60 px-1.5 font-mono text-basalt-xs font-semibold tabular-nums text-white"
                     }
                   >
                     {cell.dayNumber}
@@ -261,10 +261,30 @@ function YearCalendarGrid({
 
               {loading && monthCovers.length === 0 ? (
                 <div className="grid grid-cols-4 gap-1">
-                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
-                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
-                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
-                  <Skeleton className="aspect-square w-full rounded-basalt-sm" />
+                  <Skeleton
+                    width="100%"
+                    height="auto"
+                    style={{ aspectRatio: "1" }}
+                    className="rounded-basalt-sm"
+                  />
+                  <Skeleton
+                    width="100%"
+                    height="auto"
+                    style={{ aspectRatio: "1" }}
+                    className="rounded-basalt-sm"
+                  />
+                  <Skeleton
+                    width="100%"
+                    height="auto"
+                    style={{ aspectRatio: "1" }}
+                    className="rounded-basalt-sm"
+                  />
+                  <Skeleton
+                    width="100%"
+                    height="auto"
+                    style={{ aspectRatio: "1" }}
+                    className="rounded-basalt-sm"
+                  />
                 </div>
               ) : monthCovers.length > 0 ? (
                 <div className="grid grid-cols-4 gap-1">
@@ -281,7 +301,7 @@ function YearCalendarGrid({
                           desiredSize="thumb"
                           compactPlaceholder
                           className="size-full"
-                          imgClassName="size-full object-cover transition-transform duration-200 hover:scale-105"
+                          imgClassName="size-full object-cover"
                         />
                       ) : null}
                     </Link>
