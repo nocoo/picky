@@ -294,11 +294,26 @@ function MonthCalendarGrid({
 
           if (loading && !hasPhotos) {
             return (
-              <div key={cell.dayKey} className="flex min-h-0 flex-col bg-basalt-card p-1.5 sm:p-2">
-                <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
+              <div
+                key={cell.dayKey}
+                data-calendar-day-skeleton="true"
+                className="relative min-h-0 overflow-hidden bg-basalt-card"
+              >
+                <Skeleton
+                  variant="block"
+                  width="100%"
+                  height="100%"
+                  className="size-full rounded-none"
+                />
+                <span
+                  className={
+                    cell.isToday
+                      ? "pointer-events-none absolute top-1.5 left-1.5 z-10 inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm md:top-2 md:left-2"
+                      : "pointer-events-none absolute top-1.5 left-1.5 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-basalt-background/80 px-1.5 font-mono text-basalt-xs font-medium tabular-nums text-basalt-muted-foreground/80 md:top-2 md:left-2"
+                  }
+                >
                   {cell.dayNumber}
                 </span>
-                <Skeleton width="100%" height="100%" className="mt-1.5 flex-1 rounded-basalt-sm" />
               </div>
             );
           }
@@ -500,11 +515,31 @@ function YearCalendarGrid({
               </div>
 
               {loading && monthCovers.length === 0 ? (
-                <div className="grid h-16 grid-cols-4 gap-1">
-                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
-                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
-                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
-                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
+                <div className="grid h-16 grid-cols-4 gap-1 overflow-hidden rounded-basalt-sm">
+                  <Skeleton
+                    variant="block"
+                    width="100%"
+                    height="100%"
+                    className="rounded-basalt-sm"
+                  />
+                  <Skeleton
+                    variant="block"
+                    width="100%"
+                    height="100%"
+                    className="rounded-basalt-sm"
+                  />
+                  <Skeleton
+                    variant="block"
+                    width="100%"
+                    height="100%"
+                    className="rounded-basalt-sm"
+                  />
+                  <Skeleton
+                    variant="block"
+                    width="100%"
+                    height="100%"
+                    className="rounded-basalt-sm"
+                  />
                 </div>
               ) : monthCovers.length > 0 ? (
                 <div

@@ -7,7 +7,7 @@ import { Link, useSearchParams } from "react-router";
 import { ImmersiveLightbox } from "../components/ImmersiveLightbox.tsx";
 import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
-import { MasonryPhotoSkeletonGrid } from "../components/PageSkeletons.tsx";
+import { GroupedPhotosSkeleton, MasonryPhotoSkeletonGrid } from "../components/PageSkeletons.tsx";
 import {
   type AlbumPhoto,
   type DaySummary,
@@ -585,7 +585,11 @@ export function PhotosView() {
       ) : null}
 
       {isLoadingInitial ? (
-        <MasonryPhotoSkeletonGrid count={18} />
+        effectiveGroupByDay ? (
+          <GroupedPhotosSkeleton />
+        ) : (
+          <MasonryPhotoSkeletonGrid count={18} captionLines={1} />
+        )
       ) : isEmpty ? (
         <LayerCard>
           <LayerCard.Empty

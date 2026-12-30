@@ -1405,4 +1405,54 @@ describe("calendar math, CalendarView month/year switching, and PhotosView day j
     expect(container.innerHTML).not.toContain("backdrop-blur");
     expect(container.innerHTML).not.toContain("group-hover:scale");
   });
+
+  test("renders full-bleed edge-to-edge calendar day skeletons with zero extra padding or border radius while loading", async () => {
+    let releaseCalendar!: () => void;
+    const calendarGate = new Promise<void>((resolve) => {
+      releaseCalendar = resolve;
+    });
+
+    globalThis.fetch = mock(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/bridge/status") {
+        return Response.json({ online: false, bridgeUrl: null, deviceId: null });
+      }
+      if (url.includes("/api/calendar")) {
+        await calendarGate;
+        return Response.json({ availableYears: [2026], days: [] });
+      }
+      return Response.json({}, { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const { container, findByText } = render(
+      <MemoryRouter initialEntries={["/?month=2026-12"]}>
+        <BridgeSessionProvider>
+          <CalendarView />
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    await findByText("照片日历");
+    await waitFor(() => {
+      expect(container.querySelectorAll("[data-calendar-day-skeleton='true']").length).toBe(31);
+    });
+
+    const firstSkeletonCell = container.querySelector<HTMLElement>(
+      "[data-calendar-day-skeleton='true']",
+    );
+    expect(firstSkeletonCell).not.toBeNull();
+    // Zero cell padding on loading cell so it matches full-bleed photo & empty cells
+    expect(firstSkeletonCell?.className).not.toMatch(/\bp-/);
+    const blockSkeleton = firstSkeletonCell?.querySelector<HTMLElement>(
+      '[data-slot="skeleton"][data-variant="block"]',
+    );
+    expect(blockSkeleton).not.toBeNull();
+    expect(blockSkeleton?.className).toContain("rounded-none");
+    expect(blockSkeleton?.className).not.toContain("rounded-basalt-sm");
+
+    releaseCalendar();
+    await waitFor(() => {
+      expect(container.querySelectorAll("[data-calendar-day-skeleton='true']").length).toBe(0);
+    });
+  });
 });

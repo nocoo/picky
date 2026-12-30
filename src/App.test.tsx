@@ -3,8 +3,12 @@ import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-libra
 import { App } from "./App.tsx";
 import { MasonryGrid } from "./components/MasonryPhotoCard.tsx";
 import {
+  CurationDarkroomSkeleton,
+  GroupedPhotosSkeleton,
   JsonResponseSkeleton,
+  MasonryDaySkeletonGrid,
   MasonryPhotoSkeletonGrid,
+  OrganizeDaySkeleton,
   PeopleSkeletonGrid,
 } from "./components/PageSkeletons.tsx";
 import {
@@ -530,7 +534,7 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     }
   });
 
-  test("PageSkeletons pass explicit Basalt width/height/auto props so inline width:100% never crushes images, avatars, or JSON lines", () => {
+  test("PageSkeletons pass explicit Basalt width/height/auto props and match each route's actual layout", () => {
     const photoView = render(<MasonryPhotoSkeletonGrid count={2} withFooter />);
     const photoSkeletons = Array.from(
       photoView.container.querySelectorAll<HTMLElement>('[data-slot="skeleton"]'),
@@ -541,6 +545,27 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     expect(mediaSkeleton.style.aspectRatio).toMatch(/^1\.33(\s*\/\s*1)?$/);
     photoView.unmount();
 
+    const groupedView = render(<GroupedPhotosSkeleton groups={2} />);
+    expect(groupedView.container.querySelectorAll("section").length).toBe(2);
+    expect(groupedView.container.querySelectorAll("[data-masonry-key]").length).toBe(18);
+    groupedView.unmount();
+
+    const dayView = render(<MasonryDaySkeletonGrid count={3} />);
+    // Multi-photo days render a 2-column mini-waterfall cover while single-photo days use full-bleed cover
+    expect(dayView.container.querySelectorAll(".grid-cols-2").length).toBe(2);
+    dayView.unmount();
+
+    const organizeView = render(<OrganizeDaySkeleton />);
+    expect(
+      organizeView.container.querySelector("[data-organize-day-skeleton='true']"),
+    ).not.toBeNull();
+    expect(organizeView.container.querySelectorAll("[data-masonry-key]").length).toBe(8);
+    organizeView.unmount();
+
+    const curationView = render(<CurationDarkroomSkeleton />);
+    expect(curationView.container.querySelectorAll("[data-masonry-key]").length).toBe(6);
+    curationView.unmount();
+
     const peopleView = render(<PeopleSkeletonGrid count={1} />);
     const peopleSkeletons = Array.from(
       peopleView.container.querySelectorAll<HTMLElement>('[data-slot="skeleton"]'),
@@ -548,19 +573,20 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     const avatarSkeleton = peopleSkeletons[0] as HTMLElement;
     expect(avatarSkeleton.style.width).toBe("64px");
     expect(avatarSkeleton.style.height).toBe("64px");
-    const squareSampleSkeleton = peopleSkeletons[peopleSkeletons.length - 1] as HTMLElement;
-    expect(squareSampleSkeleton.style.height).toBe("auto");
-    expect(squareSampleSkeleton.style.aspectRatio).toMatch(/^1(\s*\/\s*1)?$/);
+    expect(peopleView.container.querySelector(".grid-cols-2")).not.toBeNull();
+    const sampleSkeleton = peopleSkeletons[peopleSkeletons.length - 1] as HTMLElement;
+    expect(sampleSkeleton.style.height).toBe("auto");
+    expect(sampleSkeleton.style.aspectRatio).toMatch(/^1\.33(\s*\/\s*1)?$/);
     peopleView.unmount();
 
     const jsonView = render(<JsonResponseSkeleton />);
     const jsonSkeletons = Array.from(
       jsonView.container.querySelectorAll<HTMLElement>('[data-slot="skeleton"]'),
     );
-    // index 0 & 1 are header title & copy pill; index 2 is line number (20px), index 3 is first code line (24%)
-    expect(jsonSkeletons[2]?.style.width).toBe("20px");
-    expect(jsonSkeletons[2]?.style.height).toBe("14px");
-    expect(jsonSkeletons[3]?.style.width).toBe("24%");
+    // index 0..2 are header icon, title & copy pill; index 3..14 are 12 line numbers (20px); index 15 is first code line (24%)
+    expect(jsonSkeletons[3]?.style.width).toBe("20px");
+    expect(jsonSkeletons[3]?.style.height).toBe("14px");
+    expect(jsonSkeletons[15]?.style.width).toBe("24%");
     jsonView.unmount();
   });
 

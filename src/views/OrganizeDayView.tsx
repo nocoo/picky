@@ -55,6 +55,7 @@ import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState 
 import { Link, useNavigate, useParams } from "react-router";
 import { ImmersiveLightbox } from "../components/ImmersiveLightbox.tsx";
 import { MasonryGrid } from "../components/MasonryPhotoCard.tsx";
+import { OrganizeDaySkeleton } from "../components/PageSkeletons.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
   type AlbumPhoto,
@@ -1072,12 +1073,7 @@ export function OrganizeDayView() {
       ) : null}
 
       {org.loadingPhotos || (org.calendarLoading && !org.activeDayKey) ? (
-        <LayerCard>
-          <LayerCard.Body className="flex items-center justify-center gap-3 py-16 text-basalt-sm text-basalt-muted-foreground">
-            <Spinner size="sm" />
-            <span>加载中...</span>
-          </LayerCard.Body>
-        </LayerCard>
+        <OrganizeDaySkeleton />
       ) : org.photos.length === 0 ? (
         <LayerCard>
           <LayerCard.Empty
