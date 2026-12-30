@@ -6,6 +6,24 @@ export type CalendarDayStatus = "done" | "in_progress" | "unstarted" | "empty";
 export type CalendarCollageLayout =
   "single" | "split-x" | "split-y" | "bento-left" | "bento-top" | "grid-2x2";
 
+export type CalendarEmptyIconId =
+  | "coffee"
+  | "cloud-sun"
+  | "feather"
+  | "leaf"
+  | "aperture"
+  | "wind"
+  | "book-open"
+  | "moon-star"
+  | "compass"
+  | "sparkles";
+
+export interface CalendarEmptyMotif {
+  readonly icon: CalendarEmptyIconId;
+  readonly label: string;
+  readonly kind: "empty" | "future";
+}
+
 export interface CalendarCollageProfile {
   readonly cap: 1 | 2 | 3 | 4;
   readonly splitLayout: "split-x" | "split-y";
@@ -360,6 +378,47 @@ export function mergeCalendarDayEntries(
     };
   }
   return merged;
+}
+
+const QUIET_DAY_MOTIFS: readonly Omit<CalendarEmptyMotif, "kind">[] = [
+  { icon: "coffee", label: "小憩" },
+  { icon: "cloud-sun", label: "晴云" },
+  { icon: "feather", label: "轻盈" },
+  { icon: "leaf", label: "静好" },
+  { icon: "aperture", label: "休镜" },
+  { icon: "wind", label: "微风" },
+  { icon: "book-open", label: "翻阅" },
+  { icon: "moon-star", label: "晚安" },
+  { icon: "compass", label: "漫步" },
+];
+
+/**
+ * Picks a deterministic, lightly stylized motif for empty calendar days.
+ * Step 2 mod 9 over UTC epoch days guarantees that every 8-connected neighbor
+ * (+1, +6, +7, +8 in a 7-column grid) displays a distinct icon.
+ */
+export function resolveCalendarEmptyMotif(dayKey: string, todayKey: string): CalendarEmptyMotif {
+  if (todayKey && dayKey > todayKey) {
+    return { icon: "sparkles", label: "未至", kind: "future" };
+  }
+  const m = DAY_KEY_RE.exec(dayKey);
+  let idx: number;
+  if (m) {
+    const epochDay = Math.floor(
+      Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86_400_000,
+    );
+    idx =
+      (((epochDay * 2) % QUIET_DAY_MOTIFS.length) + QUIET_DAY_MOTIFS.length) %
+      QUIET_DAY_MOTIFS.length;
+  } else {
+    let hash = 0;
+    for (let i = 0; i < dayKey.length; i += 1) {
+      hash = (hash * 31 + dayKey.charCodeAt(i)) >>> 0;
+    }
+    idx = hash % QUIET_DAY_MOTIFS.length;
+  }
+  const chosen = QUIET_DAY_MOTIFS[idx] ?? QUIET_DAY_MOTIFS[0];
+  return { icon: chosen.icon, label: chosen.label, kind: "empty" };
 }
 
 export function summarizeCalendarEntries(

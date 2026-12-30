@@ -9,15 +9,25 @@ import {
   SelectValue,
 } from "@nocoo/basalt/components/select";
 import {
+  Aperture,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CircleDashed,
   Clock,
+  CloudSun,
+  Coffee,
+  Compass,
+  Feather,
   Image,
+  Leaf,
+  MoonStar,
   RefreshCw,
+  Sparkles,
+  Wind,
 } from "@nocoo/basalt/icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import type { AlbumPhoto } from "../models/album.ts";
@@ -25,12 +35,15 @@ import {
   type CalendarCollageProfile,
   type CalendarDayEntry,
   type CalendarDayStatus,
+  type CalendarEmptyIconId,
   type CalendarViewMode,
   WEEKDAY_LABELS,
   buildMonthGridCells,
+  formatDayKey,
   formatMonthKey,
   resolveCalendarCollageLayout,
   resolveCalendarCollageProfile,
+  resolveCalendarEmptyMotif,
   summarizeCalendarEntries,
 } from "../models/calendar.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
@@ -42,6 +55,49 @@ const VIEW_MODE_OPTIONS = [
 ] as const;
 
 const MONTH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+
+const EMPTY_CELL_PATTERN_STYLE: CSSProperties = {
+  backgroundImage:
+    "radial-gradient(circle, hsl(var(--basalt-muted-foreground) / 0.14) 1px, transparent 1px)",
+  backgroundSize: "12px 12px",
+};
+
+const OUT_OF_MONTH_PATTERN_STYLE: CSSProperties = {
+  backgroundImage:
+    "repeating-linear-gradient(-45deg, transparent 0 7px, hsl(var(--basalt-border) / 0.42) 7px 8px)",
+};
+
+function EmptyDayGlyph({
+  icon,
+  className,
+}: {
+  readonly icon: CalendarEmptyIconId;
+  readonly className: string;
+}) {
+  const props = { "aria-hidden": true as const, className, strokeWidth: 1.6 };
+  switch (icon) {
+    case "coffee":
+      return <Coffee {...props} />;
+    case "cloud-sun":
+      return <CloudSun {...props} />;
+    case "feather":
+      return <Feather {...props} />;
+    case "leaf":
+      return <Leaf {...props} />;
+    case "aperture":
+      return <Aperture {...props} />;
+    case "wind":
+      return <Wind {...props} />;
+    case "book-open":
+      return <BookOpen {...props} />;
+    case "moon-star":
+      return <MoonStar {...props} />;
+    case "compass":
+      return <Compass {...props} />;
+    case "sparkles":
+      return <Sparkles {...props} />;
+  }
+}
 
 function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
   if (status === "done") {
@@ -223,8 +279,13 @@ function MonthCalendarGrid({
 
           if (!cell.inCurrentMonth) {
             return (
-              <div key={cell.dayKey} className="min-h-0 bg-basalt-background/60 p-1.5 sm:p-2">
-                <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/40">
+              <div
+                key={cell.dayKey}
+                data-calendar-filler="out-of-month"
+                style={OUT_OF_MONTH_PATTERN_STYLE}
+                className="min-h-0 bg-basalt-background/85 p-1.5 sm:p-2"
+              >
+                <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/35">
                   {cell.dayNumber}
                 </span>
               </div>
@@ -243,17 +304,69 @@ function MonthCalendarGrid({
           }
 
           if (!hasPhotos || !entry) {
+            const motif = resolveCalendarEmptyMotif(cell.dayKey, todayKey);
+            const isFuture = motif.kind === "future";
+            const roomy = collageProfile.cap >= 3;
             return (
-              <div key={cell.dayKey} className="min-h-0 bg-basalt-card p-1.5 sm:p-2">
-                <span
+              <div
+                key={cell.dayKey}
+                data-empty-day-state={motif.kind}
+                data-empty-day-icon={motif.icon}
+                style={EMPTY_CELL_PATTERN_STYLE}
+                className={`relative flex min-h-0 flex-col overflow-hidden p-1.5 md:p-2 ${
+                  isFuture ? "bg-basalt-muted/35" : "bg-basalt-muted/55"
+                }`}
+              >
+                <div className="relative z-10 flex items-start justify-between">
+                  <span
+                    className={
+                      cell.isToday
+                        ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm"
+                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-basalt-background/75 px-1.5 font-mono text-basalt-xs font-medium tabular-nums text-basalt-muted-foreground/80"
+                    }
+                  >
+                    {cell.dayNumber}
+                  </span>
+                </div>
+
+                <div
+                  aria-hidden="true"
                   className={
-                    cell.isToday
-                      ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-semibold tabular-nums text-basalt-primary-foreground"
-                      : "font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/65"
+                    roomy
+                      ? "pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 select-none"
+                      : "pointer-events-none flex flex-1 items-center justify-center select-none"
                   }
                 >
-                  {cell.dayNumber}
-                </span>
+                  <span
+                    className={`inline-flex items-center justify-center rounded-full border border-dashed ${
+                      roomy ? "size-9" : "size-7"
+                    } ${
+                      cell.isToday
+                        ? "border-basalt-primary/40 bg-basalt-primary/5 text-basalt-primary/70"
+                        : isFuture
+                          ? "border-basalt-border/65 bg-basalt-background/50 text-basalt-muted-foreground/45"
+                          : "border-basalt-border/90 bg-basalt-background/75 text-basalt-muted-foreground/65"
+                    }`}
+                  >
+                    <EmptyDayGlyph
+                      icon={motif.icon}
+                      className={roomy ? "size-[17px]" : "size-3.5"}
+                    />
+                  </span>
+                  {roomy ? (
+                    <span
+                      className={`text-[11px] font-medium tracking-wide ${
+                        cell.isToday
+                          ? "text-basalt-primary/75"
+                          : isFuture
+                            ? "text-basalt-muted-foreground/45"
+                            : "text-basalt-muted-foreground/60"
+                      }`}
+                    >
+                      {cell.isToday ? "今日留白" : motif.label}
+                    </span>
+                  ) : null}
+                </div>
               </div>
             );
           }
@@ -417,7 +530,31 @@ function YearCalendarGrid({
                     </Link>
                   ))}
                 </div>
-              ) : null}
+              ) : (
+                (() => {
+                  const monthMotif = resolveCalendarEmptyMotif(formatDayKey(year, m, 1), todayKey);
+                  const isFutureMonth = monthMotif.kind === "future";
+                  return (
+                    <div
+                      aria-hidden="true"
+                      data-year-empty-month={String(m)}
+                      style={EMPTY_CELL_PATTERN_STYLE}
+                      className={`flex h-16 items-center justify-center gap-2 rounded-basalt-sm border border-dashed select-none ${
+                        isFutureMonth
+                          ? "border-basalt-border/60 bg-basalt-muted/30 text-basalt-muted-foreground/45"
+                          : "border-basalt-border/75 bg-basalt-muted/45 text-basalt-muted-foreground/60"
+                      }`}
+                    >
+                      <span className="inline-flex size-7 items-center justify-center rounded-full border border-dashed border-basalt-border/80 bg-basalt-background/70">
+                        <EmptyDayGlyph icon={monthMotif.icon} className="size-3.5" />
+                      </span>
+                      <span className="text-[11px] font-medium tracking-wide">
+                        {isFutureMonth ? "尚未到来" : "本月留白"}
+                      </span>
+                    </div>
+                  );
+                })()
+              )}
 
               <div className="mt-auto space-y-1">
                 <div className="grid grid-cols-7 gap-0.5 text-center text-[11px] text-basalt-muted-foreground/70">

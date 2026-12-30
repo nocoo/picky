@@ -9,6 +9,7 @@ import {
   resolveCalendarCollageCap,
   resolveCalendarCollageLayout,
   resolveCalendarCollageProfile,
+  resolveCalendarEmptyMotif,
   stepMonth,
   summarizeCalendarEntries,
 } from "../models/calendar.ts";
@@ -1359,5 +1360,49 @@ describe("calendar math, CalendarView month/year switching, and PhotosView day j
     } finally {
       globalThis.ResizeObserver = origResizeObserver;
     }
+  });
+
+  test("renders stylized deterministic gray placeholders on empty & future days without neighbor collisions", async () => {
+    // 8-connected neighbors in a 7-column calendar grid (+1, +6, +7, +8) never repeat icons
+    const todayKey = "2026-12-30";
+    const dec10 = resolveCalendarEmptyMotif("2026-12-10", todayKey);
+    expect(dec10.kind).toBe("empty");
+    expect(resolveCalendarEmptyMotif("2026-12-11", todayKey).icon).not.toBe(dec10.icon);
+    expect(resolveCalendarEmptyMotif("2026-12-16", todayKey).icon).not.toBe(dec10.icon);
+    expect(resolveCalendarEmptyMotif("2026-12-17", todayKey).icon).not.toBe(dec10.icon);
+    expect(resolveCalendarEmptyMotif("2026-12-18", todayKey).icon).not.toBe(dec10.icon);
+    // Future date receives distinct future motif
+    const future = resolveCalendarEmptyMotif("2026-12-31", todayKey);
+    expect(future.kind).toBe("future");
+    expect(future.icon).toBe("sparkles");
+
+    globalThis.fetch = mock(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "/api/bridge/status") {
+        return Response.json({ online: false, bridgeUrl: null, deviceId: null });
+      }
+      if (url.includes("/api/calendar")) {
+        return Response.json({ availableYears: [2026], days: [] });
+      }
+      return Response.json({}, { status: 404 });
+    }) as unknown as typeof fetch;
+
+    const { container, findByText } = render(
+      <MemoryRouter initialEntries={["/?month=2026-12"]}>
+        <BridgeSessionProvider>
+          <CalendarView />
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    await findByText("照片日历");
+    await waitFor(() => {
+      expect(container.querySelectorAll("[data-empty-day-state]").length).toBe(31);
+    });
+    expect(container.querySelectorAll("[data-calendar-filler='out-of-month']").length).toBe(4);
+    expect(container.querySelectorAll("[data-empty-day-state='empty']").length).toBeGreaterThan(0);
+    // Verify no backdrop-blur or hover scale was introduced on placeholder cells
+    expect(container.innerHTML).not.toContain("backdrop-blur");
+    expect(container.innerHTML).not.toContain("group-hover:scale");
   });
 });
