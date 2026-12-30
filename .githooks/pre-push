@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${PICKY_SKIP_VERSION_BUMP:-0}" = "1" ]; then
+  exit 0
+fi
+
+ZERO_OID="0000000000000000000000000000000000000000"
+HEAD_OID="$(git rev-parse HEAD 2>/dev/null || true)"
+HEAD_BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_ref:-}" ] && continue
+
+  # Skip branch/tag deletions, no-op pushes, and non-main branches.
+  if [ "${local_sha}" = "${ZERO_OID}" ] || [ "${local_sha}" = "${remote_sha}" ]; then
+    continue
+  fi
+  if [ "${remote_ref}" != "refs/heads/main" ]; then
+    continue
+  fi
+
+  # Verify package.json and BridgeRouter.swift match at the pushed commit.
+  local_pkg_ver="$(git show "${local_sha}:package.json" | bun -e 'const d = JSON.parse(await Bun.stdin.text()); console.log(d.version ?? "");')"
+  local_bridge_ver="$(git show "${local_sha}:bridge/Sources/BridgeCore/BridgeRouter.swift" | sed -nE 's/.*public static let version = "([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' | head -n 1)"
+
+  if [ -z "${local_pkg_ver}" ] || [ "${local_pkg_ver}" != "${local_bridge_ver}" ]; then
+    echo "[pre-push] ERROR: version mismatch at ${local_sha}: package.json='${local_pkg_ver}' vs BridgeRouter.swift='${local_bridge_ver}'." >&2
+    echo "[pre-push] Run 'bun run version:bump ${local_pkg_ver:-patch}' to resync before pushing." >&2
+    exit 1
+  fi
+
+  # Initial push to an empty remote branch needs no delta check.
+  if [ "${remote_sha}" = "${ZERO_OID}" ]; then
+    echo "[pre-push] ✔ initial push to main at v${local_pkg_ver}"
+    continue
+  fi
+
+  remote_pkg_ver="$(git show "${remote_sha}:package.json" 2>/dev/null | bun -e 'const t = await Bun.stdin.text(); if (!t.trim()) process.exit(0); const d = JSON.parse(t); console.log(d.version ?? "");' || true)"
+  if [ -z "${remote_pkg_ver}" ]; then
+    continue
+  fi
+
+  cmp="$(bun -e '
+    import { compareSemver } from "./scripts/bump-version.ts";
+    console.log(compareSemver(process.argv[1], process.argv[2]));
+  ' "${local_pkg_ver}" "${remote_pkg_ver}")"
+
+  if [ "${cmp}" -gt 0 ]; then
+    echo "[pre-push] ✔ version incremented: v${remote_pkg_ver} -> v${local_pkg_ver}"
+    continue
+  fi
+
+  # Local version has not increased since remote main: auto-bump patch and commit on main.
+  if [ "${HEAD_BRANCH}" != "main" ] || [ "${local_sha}" != "${HEAD_OID}" ]; then
+    echo "[pre-push] ERROR: pushing ${local_sha} to main without incrementing version (v${local_pkg_ver} <= v${remote_pkg_ver})." >&2
+    echo "[pre-push] Checkout main and run 'bun run version:bump' (or 'bun run push')." >&2
+    exit 1
+  fi
+
+  staged_dirty="$(git diff --cached --name-only)"
+  version_dirty="$(git status --porcelain -- package.json bridge/Sources/BridgeCore/BridgeRouter.swift)"
+  if [ -n "${staged_dirty}" ] || [ -n "${version_dirty}" ]; then
+    echo "[pre-push] ERROR: cannot auto-bump version while staged changes or version file edits exist." >&2
+    echo "[pre-push] Commit or stash pending changes, then re-run 'git push' (or 'bun run push')." >&2
+    exit 1
+  fi
+
+  bun scripts/bump-version.ts patch
+  next_ver="$(bun -e 'const d = await Bun.file("package.json").json(); console.log(d.version);')"
+  git add package.json bridge/Sources/BridgeCore/BridgeRouter.swift
+  git commit -m "chore(release): bump version to v${next_ver}"
+
+  echo "[pre-push] ✔ auto-bumped version v${local_pkg_ver} -> v${next_ver} and committed on main."
+  echo "[pre-push] Re-run 'git push' to publish v${next_ver} (or use 'bun run push' for single-step bump+push)."
+  exit 1
+done
+
+exit 0

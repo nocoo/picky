@@ -321,7 +321,7 @@ private final class DeleteExecutionLedger: @unchecked Sendable {
 }
 
 public final class BridgeRouter: Sendable {
-    public static let version = "0.5.0"
+    public static let version = "0.6.0"
     public static let deleteProtocolVersion = 3
     public static let mediaUrlTTLSec: Int64 = 300
     public static let reconcileProofTTLSec: Int64 = 30

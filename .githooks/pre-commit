@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "${STAGED_FILES}" ]; then
+  exit 0
+fi
+
+# Verify version consistency whenever version files are staged.
+if printf '%s\n' "${STAGED_FILES}" | grep -Eq '^(package\.json|bridge/Sources/BridgeCore/BridgeRouter\.swift)$'; then
+  bun scripts/bump-version.ts --check
+fi
+
+# Run fast staged format + lint checks when JS/TS/JSON files are staged.
+if printf '%s\n' "${STAGED_FILES}" | grep -Eq '\.(ts|tsx|js|jsx|mjs|cjs|json)$'; then
+  bun fmt --check --staged --no-script
+  bun lint --staged --no-script --max-warnings=0
+fi

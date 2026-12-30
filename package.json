@@ -1,7 +1,7 @@
 {
   "name": "picky",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.6.0",
   "type": "module",
   "packageManager": "bun@1.5.0",
   "scripts": {
@@ -20,6 +20,10 @@
     "test:worker": "bun test worker/test --timeout 15000",
     "test:api": "bun test tests/api --timeout 15000",
     "test:bridge": "PICKY_TEST_MODE=1 swift test --package-path bridge",
+    "version:bump": "bun scripts/bump-version.ts",
+    "version:check": "bun scripts/bump-version.ts --check",
+    "push": "bun scripts/push.ts",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true",
     "db:migrate:prod": "cf d1 migrations apply c2d4d492-855a-465d-af65-d6b7f697b0fa --dir worker/migrations"
   },
   "dependencies": {
