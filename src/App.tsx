@@ -23,7 +23,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@nocoo/basalt";
-import { AppHeader, AppHeaderMenuButton } from "@nocoo/basalt/components/app-header";
+import { AppHeader, AppHeaderMenuButton, HexlyLink } from "@nocoo/basalt/components/app-header";
 import { AppMain, AppShell, AppSkipLink } from "@nocoo/basalt/components/app-shell";
 import { AvatarInitials } from "@nocoo/basalt/components/avatar";
 import { Banner } from "@nocoo/basalt/components/banner";
@@ -335,12 +335,13 @@ function SidebarContent({
       <SidebarHeader>
         <SidebarBrand
           logo={
-            <span
-              aria-hidden="true"
-              className="flex size-full items-center justify-center rounded-basalt-sm bg-basalt-primary text-basalt-sm font-bold text-basalt-primary-foreground"
-            >
-              P
-            </span>
+            <img
+              src="/brand/mark-32.png"
+              width={32}
+              height={32}
+              alt=""
+              className="size-full object-contain"
+            />
           }
           name="Picky"
           version={`v${version}`}
@@ -476,7 +477,20 @@ export function AppFrame() {
                   />
                 ) : undefined
               }
-              actions={<ThemeToggle aria-label="切换明暗主题" />}
+              actions={
+                <>
+                  <HexlyLink
+                    project="picky"
+                    name="Picky"
+                    label="在 hexly.ai 查看 Picky"
+                    newTabLabel="（新标签页打开）"
+                  />
+                  <ThemeToggle
+                    aria-label="切换明暗主题"
+                    labels={{ light: "切换到浅色", dark: "切换到深色", system: "跟随系统主题" }}
+                  />
+                </>
+              }
             />
             <div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
               <ContentIsland className="flex flex-col [scrollbar-gutter:stable]">

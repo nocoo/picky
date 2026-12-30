@@ -1,3 +1,4 @@
+<p align="center"><img src="../logo.png" width="128" alt="Picky logo" /></p>
 <h1 align="center">Picky</h1>
 
 <p align="center">Personal hybrid-cloud smart photo album, daily memory journal, and burst-triage workbench built on Apple Photos.</p>
