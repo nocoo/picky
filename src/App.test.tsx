@@ -259,6 +259,22 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     window.history.pushState({}, "", "/");
   });
 
+  test("sidebar and header use the approved transparent logo and Hexly project entry", async () => {
+    mockMatchMedia(false);
+    globalThis.fetch = makeStubFetch();
+    const { container, findByText } = render(<App />);
+    await findByText("带小团子公园散步");
+    const logo = container.querySelector('[data-slot="sidebar-brand-logo"] img');
+    expect(logo?.getAttribute("src")).toBe("/brand/mark-32.png");
+    expect(logo?.getAttribute("alt")).toBe("");
+    const entry = container.querySelector('[data-project-link="hexly"]');
+    expect(entry?.getAttribute("href")).toBe("https://hexly.ai/projects/picky");
+    expect(entry?.getAttribute("target")).toBe("_blank");
+    expect(entry?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(entry?.getAttribute("aria-label")).toContain("在 hexly.ai 查看 Picky");
+    expect(entry?.nextElementSibling?.getAttribute("data-theme")).not.toBeNull();
+  });
+
   test("resolvePageChrome builds consistent ancestor breadcrumbs and normalizes trailing slashes", () => {
     expect(resolvePageChrome("/")).toEqual({ title: "照片日历", breadcrumbs: [] });
     expect(resolvePageChrome("/photos")).toEqual({

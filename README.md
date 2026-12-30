@@ -1,3 +1,4 @@
+<p align="center"><img src="logo.png" width="128" alt="Picky logo" /></p>
 <h1 align="center">Picky</h1>
 
 <p align="center">以 Apple Photos 为原图母库的个人混合云智能相册、每日回忆与连拍清理工作台。</p>
