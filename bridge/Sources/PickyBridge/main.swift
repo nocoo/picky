@@ -174,15 +174,21 @@ enum PickyBridgeMain {
 
             let ledgerURL = stateURL.deletingLastPathComponent().appendingPathComponent("delete-ledger.json")
             let prepareLedgerURL = stateURL.deletingLastPathComponent().appendingPathComponent("staged-prepare-ledger.json")
-            let geocodeCacheURL = stateURL.deletingLastPathComponent().appendingPathComponent("geocode-cache.json")
+            let contextCacheURL = stateURL.deletingLastPathComponent().appendingPathComponent("context-cache.sqlite")
             let port = UInt16(env["PICKY_BRIDGE_PORT"] ?? "7073") ?? 7073
             let magpieBase = env["PICKY_MAGPIE_URL"] ?? "http://127.0.0.1:3425/v1"
             let prepareLedger: StagedPrepareLedger? = isTestMode
                 ? nil
                 : try StagedPrepareLedger(fileURL: prepareLedgerURL)
+            let contextSQLiteCache: ContextSQLiteCache? = isTestMode
+                ? nil
+                : ContextSQLiteCache(fileURL: contextCacheURL, deferOpen: true)
             let dayContextEnricher = isTestMode
                 ? DayContextEnricher(geocoder: NoopReverseGeocoder(), weatherProvider: NoopWeatherProvider())
-                : DayContextEnricher(geocoder: LiveReverseGeocoder(cacheFileURL: geocodeCacheURL))
+                : DayContextEnricher(
+                    geocoder: LiveReverseGeocoder(persistentCache: contextSQLiteCache),
+                    weatherProvider: LiveOpenMeteoWeatherProvider(persistentCache: contextSQLiteCache)
+                )
             let liveOrganizer: LiveDayOrganizer? = isTestMode
                 ? nil
                 : LiveDayOrganizer(
@@ -205,6 +211,10 @@ enum PickyBridgeMain {
             guard router.hasExclusiveLedgerLock else {
                 fputs("[PickyBridge] Fatal: Another live PickyBridge instance already holds the execution ledger lock for \(stateURL.deletingLastPathComponent().path)\n", stderr)
                 exit(2)
+            }
+            // P1-1: Open SQLite context cache ONLY after acquiring exclusive process lock!
+            if let contextSQLiteCache {
+                await contextSQLiteCache.openIfNeeded()
             }
             let server = LoopbackHTTPServer(port: port, router: router)
             let boundPort = try await server.start()

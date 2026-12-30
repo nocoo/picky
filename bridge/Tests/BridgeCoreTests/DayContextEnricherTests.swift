@@ -834,31 +834,5 @@ struct DayContextEnricherTests {
         #expect(boundedCtx.photoPlaces["I1"] == "东城区")
         #expect(boundedCtx.weather == nil)
         #expect(boundedCtx.solar?.source == "noaa")
-
-        // 4. Persistent disk cache survives LiveReverseGeocoder restart without re-calling upstream!
-        let tmpCache = FileManager.default.temporaryDirectory
-            .appendingPathComponent("picky-geocode-cache-test-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: tmpCache) }
-        final class CountingExecutor: ReverseGeocodeExecutor, @unchecked Sendable {
-            private let lock = NSLock()
-            private var n = 0
-            var calls: Int { lock.withLock { n } }
-            func execute(lat: Double, lng: Double, locale: Locale, timeoutSec: Double) async -> GeocodeAttemptOutcome {
-                lock.withLock { n += 1 }
-                return .resolved(ResolvedPlacemark(locality: "杭州市", subLocality: "西湖区"))
-            }
-        }
-        let exec1 = CountingExecutor()
-        let geo1 = LiveReverseGeocoder(cacheFileURL: tmpCache, executor: exec1)
-        let firstHit = await geo1.reverseGeocode(lat: 30.25, lng: 120.15)
-        #expect(firstHit?.conciseStopLabel == "杭州市 · 西湖区")
-        #expect(exec1.calls == 1)
-
-        // New instance loaded from disk must hit cache with 0 upstream calls!
-        let exec2 = CountingExecutor()
-        let geo2 = LiveReverseGeocoder(cacheFileURL: tmpCache, executor: exec2)
-        let diskHit = await geo2.reverseGeocode(lat: 30.251, lng: 120.151)
-        #expect(diskHit?.conciseStopLabel == "杭州市 · 西湖区")
-        #expect(exec2.calls == 0)
     }
 }

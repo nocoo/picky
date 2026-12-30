@@ -527,10 +527,10 @@ private actor AsyncSerialGate {
 }
 
 /// Serialized reverse geocoder with:
-/// - In-flight coalescing per ~1.1km spatial grid key (district/city resolution, high cache reuse).
+/// - L1 in-memory LRU cache + L2 SQLite persistent cache (~1.1km spatial grid, city/district reuse).
+/// - In-flight coalescing per spatial grid key (concurrent requests for same zone share 1 lookup).
 /// - Strict FIFO serial execution across distinct coordinates (preventing CoreLocation rate-limit bursts).
 /// - Non-blocking timeout & parent task cancellation without poisoning negative cache.
-/// - Deterministic LRU eviction + optional 0600 disk persistence for resolved hits.
 public actor LiveReverseGeocoder: ReverseGeocoderPort {
     private enum CacheValue {
         case hit(ResolvedPlacemark)
@@ -555,7 +555,7 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
     private let locale: Locale
     private let timeoutSec: Double
     private let missTTLSec: TimeInterval
-    private let cacheFileURL: URL?
+    private let persistentCache: ContextSQLiteCache?
     private let executor: ReverseGeocodeExecutor
     private let clock: @Sendable () -> Date
     private let serialGate = AsyncSerialGate()
@@ -565,7 +565,7 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
         timeoutSec: Double = 2.0,
         maxCacheEntries: Int = 5_000,
         missTTLSec: TimeInterval = 60,
-        cacheFileURL: URL? = nil,
+        persistentCache: ContextSQLiteCache? = nil,
         executor: ReverseGeocodeExecutor = CoreLocationGeocodeExecutor(),
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -573,44 +573,34 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
         self.timeoutSec = max(0.05, timeoutSec)
         self.maxCacheEntries = max(1, maxCacheEntries)
         self.missTTLSec = max(1, missTTLSec)
-        self.cacheFileURL = cacheFileURL
+        self.persistentCache = persistentCache
         self.executor = executor
         self.clock = clock
-
-        if let cacheFileURL,
-           let data = try? Data(contentsOf: cacheFileURL),
-           let persisted = try? JSONDecoder().decode([String: ResolvedPlacemark].self, from: data)
-        {
-            var seq: UInt64 = 0
-            for (k, pm) in persisted.sorted(by: { $0.key < $1.key }).prefix(self.maxCacheEntries) {
-                seq &+= 1
-                self.cache[k] = CacheRecord(value: .hit(pm), lastUsedSeq: seq)
-            }
-            self.accessSeq = seq
-        }
     }
 
     public func reverseGeocode(lat: Double, lng: Double) async -> ResolvedPlacemark? {
         guard !Task.isCancelled, lat.isFinite, lng.isFinite, abs(lat) <= 90, abs(lng) <= 180 else {
             return nil
         }
-        let key = Self.gridKey(lat: lat, lng: lng)
+        let buckets = Self.gridBuckets(lat: lat, lng: lng)
+        let key = buckets.key
         let now = clock().timeIntervalSince1970
 
-        if var rec = cache[key] {
-            switch rec.value {
-            case .hit(let placemark):
-                accessSeq &+= 1
-                rec.lastUsedSeq = accessSeq
-                cache[key] = rec
-                return placemark
-            case .miss(let expiresAt) where now < expiresAt:
-                accessSeq &+= 1
-                rec.lastUsedSeq = accessSeq
-                cache[key] = rec
-                return nil
-            case .miss:
-                cache.removeValue(forKey: key)
+        if let hit = lookupMemoryCache(key: key, now: now) {
+            return hit
+        }
+
+        if let persistentCache {
+            let nowMs = ContextSQLiteCache.clampedEpochMs(from: now)
+            let diskHit = await persistentCache.getGeocode(gridKey: key, nowMs: nowMs)
+            if Task.isCancelled { return nil }
+            if let diskHit {
+                writeCache(key: key, value: .hit(diskHit))
+                return diskHit
+            }
+            // Re-check L1 after suspension in case another caller resolved the same zone.
+            if let hit = lookupMemoryCache(key: key, now: clock().timeIntervalSince1970) {
+                return hit
             }
         }
 
@@ -627,7 +617,7 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
                     return
                 }
                 let generation = UUID()
-                let task = Task { [executor, locale, timeoutSec, serialGate] in
+                let task = Task { [executor, locale, timeoutSec, serialGate, persistentCache, clock] in
                     let acquired = await serialGate.acquire()
                     guard acquired else {
                         self.finishInFlight(key: key, generation: generation, outcome: .cancelled)
@@ -635,6 +625,20 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
                     }
                     let res = await executor.execute(lat: lat, lng: lng, locale: locale, timeoutSec: timeoutSec)
                     await serialGate.release()
+                    if case .resolved(let pm) = res,
+                       !Task.isCancelled,
+                       let persistentCache,
+                       self.isActiveGeneration(key: key, generation: generation)
+                    {
+                        let finishNowMs = ContextSQLiteCache.clampedEpochMs(from: clock().timeIntervalSince1970)
+                        await persistentCache.putGeocode(
+                            gridKey: key,
+                            latBucket: buckets.lat,
+                            lngBucket: buckets.lng,
+                            placemark: pm,
+                            nowMs: finishNowMs
+                        )
+                    }
                     self.finishInFlight(key: key, generation: generation, outcome: res)
                 }
                 inFlight[key] = InFlightEntry(generation: generation, waiters: [waiterId: cont], task: task)
@@ -647,6 +651,29 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
             return pm
         }
         return nil
+    }
+
+    private func lookupMemoryCache(key: String, now: TimeInterval) -> ResolvedPlacemark?? {
+        guard var rec = cache[key] else { return nil }
+        switch rec.value {
+        case .hit(let placemark):
+            accessSeq &+= 1
+            rec.lastUsedSeq = accessSeq
+            cache[key] = rec
+            return .some(placemark)
+        case .miss(let expiresAt) where now < expiresAt:
+            accessSeq &+= 1
+            rec.lastUsedSeq = accessSeq
+            cache[key] = rec
+            return .some(nil)
+        case .miss:
+            cache.removeValue(forKey: key)
+            return nil
+        }
+    }
+
+    private func isActiveGeneration(key: String, generation: UUID) -> Bool {
+        inFlight[key]?.generation == generation
     }
 
     private func cancelWaiter(key: String, waiterId: UUID) {
@@ -696,39 +723,15 @@ public actor LiveReverseGeocoder: ReverseGeocoderPort {
             }
         }
         cache[key] = CacheRecord(value: value, lastUsedSeq: accessSeq)
-        if case .hit = value {
-            persistHitsLocked()
-        }
     }
 
-    private func persistHitsLocked() {
-        guard let cacheFileURL else { return }
-        var hits: [String: ResolvedPlacemark] = [:]
-        hits.reserveCapacity(cache.count)
-        for (k, rec) in cache {
-            if case .hit(let pm) = rec.value {
-                hits[k] = pm
-            }
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(hits) else { return }
-        let dir = cacheFileURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let tmp = dir.appendingPathComponent(".\(cacheFileURL.lastPathComponent).\(UUID().uuidString).tmp")
-        if FileManager.default.createFile(atPath: tmp.path, contents: data, attributes: [.posixPermissions: 0o600]) {
-            _ = try? FileManager.default.replaceItemAt(cacheFileURL, withItemAt: tmp)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: cacheFileURL.path)
-        }
-    }
-
-    private static func gridKey(lat: Double, lng: Double) -> String {
+    private static func gridBuckets(lat: Double, lng: Double) -> (lat: Int, lng: Int, key: String) {
         // ~0.01 deg ~= 1.1km grid for district/city resolution
         let latBucket = Int((lat * 100.0).rounded())
         var lngBucket = Int((lng * 100.0).rounded())
         // Wrap ±180° identically across the antimeridian.
         if lngBucket == -18_000 { lngBucket = 18_000 }
-        return "\(latBucket),\(lngBucket)"
+        return (latBucket, lngBucket, "\(latBucket),\(lngBucket)")
     }
 }
 
@@ -759,11 +762,11 @@ public struct LiveOpenMeteoHTTPTransport: OpenMeteoHTTPTransport, Sendable {
     }
 }
 
-/// Open-Meteo historical weather & solar fetcher with in-flight coalescing, deterministic LRU eviction,
-/// and separate TTLs for recent forecasts (15m) vs finalized archive dates (24h).
+/// Open-Meteo historical weather & solar fetcher with L1 LRU + L2 SQLite persistence, in-flight
+/// coalescing, and separate policies for recent forecasts (15m TTL) vs finalized archive dates (permanent in SQLite).
 public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
     private enum WeatherOutcome: Sendable {
-        case hit(WeatherLookupResult, ttlSec: TimeInterval)
+        case hit(WeatherLookupResult, expiresAt: TimeInterval)
         case miss
         case cancelled
     }
@@ -791,6 +794,7 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
     private let recentHitTTLSec: TimeInterval
     private let archiveHitTTLSec: TimeInterval
     private let missTTLSec: TimeInterval
+    private let persistentCache: ContextSQLiteCache?
     private let transport: OpenMeteoHTTPTransport
     private let clock: @Sendable () -> Date
 
@@ -800,6 +804,7 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
         recentHitTTLSec: TimeInterval = 900,
         archiveHitTTLSec: TimeInterval = 86_400,
         missTTLSec: TimeInterval = 90,
+        persistentCache: ContextSQLiteCache? = nil,
         transport: OpenMeteoHTTPTransport? = nil,
         clock: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -807,6 +812,7 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
         self.recentHitTTLSec = max(1, recentHitTTLSec)
         self.archiveHitTTLSec = max(1, archiveHitTTLSec)
         self.missTTLSec = max(1, missTTLSec)
+        self.persistentCache = persistentCache
         self.transport = transport ?? LiveOpenMeteoHTTPTransport(timeoutSec: timeoutSec)
         self.clock = clock
     }
@@ -819,34 +825,44 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
             return nil
         }
 
-        let key = Self.cacheKey(dayKey: dayKey, lat: lat, lng: lng)
+        let buckets = Self.cacheKeyBuckets(dayKey: dayKey, lat: lat, lng: lng)
+        let key = buckets.key
         let now = clock().timeIntervalSince1970
-        if var rec = cache[key] {
-            switch rec.value {
-            case .hit(let res, let expiresAt) where now < expiresAt:
-                accessSeq &+= 1
-                rec.lastUsedSeq = accessSeq
-                cache[key] = rec
-                return res
-            case .miss(let expiresAt) where now < expiresAt:
-                accessSeq &+= 1
-                rec.lastUsedSeq = accessSeq
-                cache[key] = rec
-                return nil
-            default:
-                cache.removeValue(forKey: key)
-            }
+
+        if let hit = lookupMemoryCache(key: key, now: now) {
+            return hit
         }
 
         guard let targetDate = DayContextMath.parseDayKeyUTCNoon(dayKey) else {
             return nil
         }
-        let ageDays = (clock().timeIntervalSince1970 - targetDate.timeIntervalSince1970) / 86_400.0
+        let ageDays = (now - targetDate.timeIntervalSince1970) / 86_400.0
         if ageDays < -1.0 {
             return nil
         }
 
         let isRecent = ageDays <= 7.0
+        if let persistentCache {
+            let nowMs = ContextSQLiteCache.clampedEpochMs(from: now)
+            let rec = await persistentCache.getWeatherRecord(cacheKey: key, nowMs: nowMs)
+            if Task.isCancelled { return nil }
+            if let rec {
+                let l1Exp: TimeInterval
+                if rec.isFinalized {
+                    l1Exp = now + archiveHitTTLSec
+                } else if let expMs = rec.expiresAtMs {
+                    l1Exp = TimeInterval(expMs) / 1000.0
+                } else {
+                    l1Exp = now + recentHitTTLSec
+                }
+                writeCache(key: key, value: .hit(rec.result, expiresAt: l1Exp))
+                return rec.result
+            }
+            if let hit = lookupMemoryCache(key: key, now: clock().timeIntervalSince1970) {
+                return hit
+            }
+        }
+
         let hitTTL = isRecent ? recentHitTTLSec : archiveHitTTLSec
         let waiterId = UUID()
 
@@ -862,7 +878,7 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
                     return
                 }
                 let generation = UUID()
-                let task = Task { [transport] in
+                let task = Task { [transport, persistentCache, clock] in
                     let res = await Self.performLookup(
                         transport: transport,
                         isRecent: isRecent,
@@ -873,7 +889,26 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
                     if Task.isCancelled {
                         self.finishInFlight(key: key, generation: generation, outcome: .cancelled)
                     } else if let res {
-                        self.finishInFlight(key: key, generation: generation, outcome: .hit(res, ttlSec: hitTTL))
+                        let finishNow = clock().timeIntervalSince1970
+                        let expiresAt = finishNow + hitTTL
+                        if !Task.isCancelled,
+                           let persistentCache,
+                           self.isActiveGeneration(key: key, generation: generation)
+                        {
+                            let finishNowMs = ContextSQLiteCache.clampedEpochMs(from: finishNow)
+                            let expiresAtMs: Int64? = isRecent ? ContextSQLiteCache.epochMs(from: expiresAt) : nil
+                            await persistentCache.putWeather(
+                                cacheKey: key,
+                                dayKey: dayKey,
+                                latBucket: buckets.lat,
+                                lngBucket: buckets.lng,
+                                result: res,
+                                isFinalized: !isRecent,
+                                expiresAtMs: expiresAtMs,
+                                nowMs: finishNowMs
+                            )
+                        }
+                        self.finishInFlight(key: key, generation: generation, outcome: .hit(res, expiresAt: expiresAt))
                     } else {
                         self.finishInFlight(key: key, generation: generation, outcome: .miss)
                     }
@@ -888,6 +923,29 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
             return res
         }
         return nil
+    }
+
+    private func lookupMemoryCache(key: String, now: TimeInterval) -> WeatherLookupResult?? {
+        guard var rec = cache[key] else { return nil }
+        switch rec.value {
+        case .hit(let res, let expiresAt) where now < expiresAt:
+            accessSeq &+= 1
+            rec.lastUsedSeq = accessSeq
+            cache[key] = rec
+            return .some(res)
+        case .miss(let expiresAt) where now < expiresAt:
+            accessSeq &+= 1
+            rec.lastUsedSeq = accessSeq
+            cache[key] = rec
+            return .some(nil)
+        default:
+            cache.removeValue(forKey: key)
+            return nil
+        }
+    }
+
+    private func isActiveGeneration(key: String, generation: UUID) -> Bool {
+        inFlight[key]?.generation == generation
     }
 
     private func cancelWaiter(key: String, waiterId: UUID) {
@@ -912,8 +970,8 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
 
         let now = clock().timeIntervalSince1970
         switch outcome {
-        case .hit(let res, let ttlSec):
-            writeCache(key: key, value: .hit(res, expiresAt: now + ttlSec))
+        case .hit(let res, let expiresAt):
+            writeCache(key: key, value: .hit(res, expiresAt: expiresAt))
         case .miss:
             if case .hit(_, let expiresAt) = cache[key]?.value, now < expiresAt {
                 break
@@ -938,11 +996,11 @@ public actor LiveOpenMeteoWeatherProvider: WeatherProviderPort {
         cache[key] = CacheRecord(value: value, lastUsedSeq: accessSeq)
     }
 
-    private static func cacheKey(dayKey: String, lat: Double, lng: Double) -> String {
+    private static func cacheKeyBuckets(dayKey: String, lat: Double, lng: Double) -> (lat: Int, lng: Int, key: String) {
         let latBucket = Int((lat * 50.0).rounded())
         var lngBucket = Int((lng * 50.0).rounded())
         if lngBucket == -9_000 { lngBucket = 9_000 }
-        return "\(dayKey)|\(latBucket)|\(lngBucket)"
+        return (latBucket, lngBucket, "\(dayKey)|\(latBucket)|\(lngBucket)")
     }
 
     private static func performLookup(
