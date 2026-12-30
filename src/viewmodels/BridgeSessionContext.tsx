@@ -940,6 +940,46 @@ export function BridgeSessionProvider({
     [callAuthenticatedBridge],
   );
 
+  const primeCalendarItems = useCallback(
+    (data: BridgeDayCalendarResponse) => {
+      if (!Array.isArray(data.items) || typeof data.signExp !== "number") return;
+      const seen = new Set<string>();
+      const entries: Array<{
+        readonly localId: string;
+        readonly size: "512";
+        readonly allowNetwork: false;
+        readonly path: string;
+        readonly exp: number;
+      }> = [];
+      const pushUnique = (localId: string | undefined, path: string | undefined) => {
+        if (!localId || !path || seen.has(localId)) return;
+        seen.add(localId);
+        entries.push({
+          localId,
+          size: "512",
+          allowNetwork: false,
+          path,
+          exp: data.signExp,
+        });
+      };
+      for (const item of data.items) {
+        if (
+          Array.isArray(item.previewLocalIds) &&
+          Array.isArray(item.previewSignedThumbPaths) &&
+          item.previewLocalIds.length > 0
+        ) {
+          const len = Math.min(item.previewLocalIds.length, item.previewSignedThumbPaths.length);
+          for (let i = 0; i < len; i += 1) {
+            pushUnique(item.previewLocalIds[i], item.previewSignedThumbPaths[i]);
+          }
+        }
+        pushUnique(item.coverLocalId, item.coverSignedThumbPath);
+      }
+      primeSignedBridgePaths(entries);
+    },
+    [primeSignedBridgePaths],
+  );
+
   const fetchBridgeDayCalendar = useCallback(
     async (
       offset = 0,
@@ -958,22 +998,10 @@ export function BridgeSessionProvider({
         method: "GET",
         signal,
         errorLabel: "本机日期目录接口",
-        onSuccess: (data) => {
-          if (Array.isArray(data.items) && typeof data.signExp === "number") {
-            primeSignedBridgePaths(
-              data.items.map((item) => ({
-                localId: item.coverLocalId,
-                size: "512" as const,
-                allowNetwork: false,
-                path: item.coverSignedThumbPath,
-                exp: data.signExp,
-              })),
-            );
-          }
-        },
+        onSuccess: primeCalendarItems,
       });
     },
-    [callAuthenticatedBridge, primeSignedBridgePaths],
+    [callAuthenticatedBridge, primeCalendarItems],
   );
 
   const fetchBridgeCalendarScope = useCallback(
@@ -991,22 +1019,10 @@ export function BridgeSessionProvider({
         method: "GET",
         signal,
         errorLabel: "本机日历视图接口",
-        onSuccess: (data) => {
-          if (Array.isArray(data.items) && typeof data.signExp === "number") {
-            primeSignedBridgePaths(
-              data.items.map((item) => ({
-                localId: item.coverLocalId,
-                size: "512" as const,
-                allowNetwork: false,
-                path: item.coverSignedThumbPath,
-                exp: data.signExp,
-              })),
-            );
-          }
-        },
+        onSuccess: primeCalendarItems,
       });
     },
-    [callAuthenticatedBridge, primeSignedBridgePaths],
+    [callAuthenticatedBridge, primeCalendarItems],
   );
 
   const analyzeBridgeDay = useCallback(

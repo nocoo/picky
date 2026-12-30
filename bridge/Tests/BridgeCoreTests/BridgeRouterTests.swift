@@ -95,25 +95,35 @@ final class FakePhotoLibrary: PhotoLibraryPort, @unchecked Sendable {
         let cal = Calendar.autoupdatingCurrent
         let sorted = Array(assets.values).sorted { $0.creationTs > $1.creationTs }
         var orderedKeys: [String] = []
-        var counts: [String: Int] = [:]
-        var covers: [String: String] = [:]
+        var bucketsDesc: [String: [LivePhotoKitAdapter.CalendarPreviewCandidate]] = [:]
         var latestTs: [String: Double] = [:]
         for asset in sorted {
             let c = cal.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: asset.creationTs))
             guard let y = c.year, let m = c.month, let d = c.day else { continue }
             let key = String(format: "%04d-%02d-%02d", y, m, d)
-            if counts[key] == nil {
+            let candidate = LivePhotoKitAdapter.CalendarPreviewCandidate(
+                localId: asset.localId,
+                burstId: asset.burstId,
+                isFavorite: asset.isFavorite
+            )
+            if bucketsDesc[key] == nil {
                 orderedKeys.append(key)
-                covers[key] = asset.localId
                 latestTs[key] = asset.creationTs
-                counts[key] = 1
+                bucketsDesc[key] = [candidate]
             } else {
-                counts[key]! += 1
+                bucketsDesc[key]!.append(candidate)
             }
         }
         let all = orderedKeys.compactMap { k -> DayCalendarSummary? in
-            guard let c = counts[k], let cov = covers[k], let ts = latestTs[k] else { return nil }
-            return DayCalendarSummary(dayKey: k, photoCount: c, coverLocalId: cov, latestTs: ts)
+            guard let desc = bucketsDesc[k], !desc.isEmpty, let ts = latestTs[k] else { return nil }
+            let previews = LivePhotoKitAdapter.selectCalendarPreviewIds(from: Array(desc.reversed()), maxCount: 4)
+            return DayCalendarSummary(
+                dayKey: k,
+                photoCount: desc.count,
+                coverLocalId: previews.first ?? desc[0].localId,
+                previewLocalIds: previews,
+                latestTs: ts
+            )
         }
         let availableYears = Array(Set(all.compactMap { Int($0.dayKey.prefix(4)) })).sorted(by: >)
         if let month {

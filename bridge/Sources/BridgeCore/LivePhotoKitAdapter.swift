@@ -269,6 +269,105 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
         return records
     }
 
+    public struct CalendarPreviewCandidate: Sendable, Equatable {
+        public let localId: String
+        public let burstId: String?
+        public let isFavorite: Bool
+
+        public init(localId: String, burstId: String?, isFavorite: Bool) {
+            self.localId = localId
+            self.burstId = burstId
+            self.isFavorite = isFavorite
+        }
+    }
+
+    /// Selects up to `maxCount` (default 4) diverse representative photos for a single calendar day.
+    /// Spreads picks across the day's timeline, collapses duplicate bursts, and promotes the first
+    /// favorite to index 0 so single-photo views (mobile, year cover) always highlight favorites.
+    public static func selectCalendarPreviewIds(
+        from chronological: [CalendarPreviewCandidate],
+        maxCount: Int = 4
+    ) -> [String] {
+        guard maxCount > 0, !chronological.isEmpty else { return [] }
+        var seen = Set<String>()
+        var unique: [CalendarPreviewCandidate] = []
+        unique.reserveCapacity(chronological.count)
+        for item in chronological where !item.localId.isEmpty {
+            if seen.insert(item.localId).inserted {
+                unique.append(item)
+            }
+        }
+        guard !unique.isEmpty else { return [] }
+
+        func promoteFirstFavorite(_ list: [CalendarPreviewCandidate]) -> [String] {
+            var ordered = list
+            if let favIdx = ordered.firstIndex(where: \.isFavorite), favIdx > 0 {
+                let fav = ordered.remove(at: favIdx)
+                ordered.insert(fav, at: 0)
+            }
+            return ordered.map(\.localId)
+        }
+
+        let targetCount = min(maxCount, unique.count)
+
+        // Collapse photos sharing the same burstIdentifier into one representative (favorite preferred)
+        // for all input sizes (including <= maxCount) so distinct moments precede burst backfill.
+        var distinct: [CalendarPreviewCandidate] = []
+        var burstIndexById: [String: Int] = [:]
+        for item in unique {
+            if let bid = item.burstId, !bid.isEmpty {
+                if let existingIdx = burstIndexById[bid] {
+                    if !distinct[existingIdx].isFavorite && item.isFavorite {
+                        distinct[existingIdx] = item
+                    }
+                } else {
+                    burstIndexById[bid] = distinct.count
+                    distinct.append(item)
+                }
+            } else {
+                distinct.append(item)
+            }
+        }
+
+        if distinct.count >= targetCount {
+            var chosen: [CalendarPreviewCandidate] = []
+            chosen.reserveCapacity(targetCount)
+            let total = distinct.count
+            for slot in 0..<targetCount {
+                let start = (slot * total) / targetCount
+                let end = max(start + 1, ((slot + 1) * total) / targetCount)
+                let slice = distinct[start..<end]
+                if let fav = slice.first(where: \.isFavorite) {
+                    chosen.append(fav)
+                } else if slot == 0 {
+                    chosen.append(distinct[start])
+                } else if slot == targetCount - 1 {
+                    chosen.append(distinct[end - 1])
+                } else {
+                    chosen.append(distinct[(start + end - 1) / 2])
+                }
+            }
+            return promoteFirstFavorite(chosen)
+        }
+
+        // Fewer distinct bursts than targetCount (e.g. a single large burst or mixed <=4 burst+solo):
+        // keep distinct representatives first (favorite promoted to index 0), then append evenly-spaced backfill.
+        let primary = promoteFirstFavorite(distinct)
+        let primarySet = Set(primary)
+        let remaining = unique.filter { !primarySet.contains($0.localId) }
+        let needed = targetCount - primary.count
+        let countToPick = min(needed, remaining.count)
+        var backfill: [String] = []
+        if countToPick > 0 {
+            backfill.reserveCapacity(countToPick)
+            for slot in 0..<countToPick {
+                let idx = (slot * remaining.count) / countToPick
+                backfill.append(remaining[idx].localId)
+            }
+        }
+        return Array((primary + backfill).prefix(targetCount))
+    }
+
     public func fetchDayCalendar(
         offset: Int,
         limit: Int,
@@ -287,8 +386,7 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
             let result = PHAsset.fetchAssets(with: opts)
             let cal = Calendar.autoupdatingCurrent
             var orderedKeys: [String] = []
-            var counts: [String: Int] = [:]
-            var covers: [String: String] = [:]
+            var bucketsDesc: [String: [CalendarPreviewCandidate]] = [:]
             var latestTsByDay: [String: Double] = [:]
 
             result.enumerateObjects { asset, _, _ in
@@ -296,20 +394,32 @@ public final class LivePhotoKitAdapter: PhotoLibraryPort, @unchecked Sendable {
                 let c = cal.dateComponents([.year, .month, .day], from: dt)
                 guard let y = c.year, let m = c.month, let d = c.day else { return }
                 let key = String(format: "%04d-%02d-%02d", y, m, d)
-                if counts[key] == nil {
+                let candidate = CalendarPreviewCandidate(
+                    localId: asset.localIdentifier,
+                    burstId: asset.burstIdentifier,
+                    isFavorite: asset.isFavorite
+                )
+                if bucketsDesc[key] == nil {
                     orderedKeys.append(key)
-                    covers[key] = asset.localIdentifier
                     latestTsByDay[key] = dt.timeIntervalSince1970
-                    counts[key] = 1
+                    bucketsDesc[key] = [candidate]
                 } else {
-                    counts[key]! += 1
+                    bucketsDesc[key]!.append(candidate)
                 }
             }
             return orderedKeys.compactMap { key in
-                guard let count = counts[key], let cover = covers[key], let ts = latestTsByDay[key] else {
+                guard let desc = bucketsDesc[key], !desc.isEmpty, let ts = latestTsByDay[key] else {
                     return nil
                 }
-                return DayCalendarSummary(dayKey: key, photoCount: count, coverLocalId: cover, latestTs: ts)
+                let previews = Self.selectCalendarPreviewIds(from: Array(desc.reversed()), maxCount: 4)
+                let cover = previews.first ?? desc[0].localId
+                return DayCalendarSummary(
+                    dayKey: key,
+                    photoCount: desc.count,
+                    coverLocalId: cover,
+                    previewLocalIds: previews,
+                    latestTs: ts
+                )
             }
         }
         let availableYears = Array(

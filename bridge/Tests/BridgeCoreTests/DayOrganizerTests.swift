@@ -1055,5 +1055,79 @@ struct DayOrganizerTests {
         #expect(page2Items.last?["dayKey"] as? String == "1965-04-10")
         #expect(page2Items.last?["captureTzOffset"] as? Int == 28800)
         #expect(page2Items.last?["creationTs"] as? Double == ts1965)
+
+        // Multi-photo calendar collage previews: diverse burst deduplication + favorite preference + <=4 cap
+        let multiCandidates: [LivePhotoKitAdapter.CalendarPreviewCandidate] = [
+            .init(localId: "B1", burstId: "burst-a", isFavorite: false),
+            .init(localId: "B2", burstId: "burst-a", isFavorite: true),
+            .init(localId: "B3", burstId: "burst-a", isFavorite: false),
+            .init(localId: "S1", burstId: nil, isFavorite: false),
+            .init(localId: "S2", burstId: nil, isFavorite: true),
+            .init(localId: "S3", burstId: nil, isFavorite: false),
+            .init(localId: "S4", burstId: nil, isFavorite: false),
+        ]
+        let picked = LivePhotoKitAdapter.selectCalendarPreviewIds(from: multiCandidates, maxCount: 4)
+        #expect(picked.count == 4)
+        #expect(picked.first == "B2")
+        #expect(picked.contains("S2"))
+        #expect(!picked.contains("B1"))
+        #expect(!picked.contains("B3"))
+
+        // Single huge burst with favorite at the end promotes favorite to index 0 before evenly-spaced backfill
+        let singleBurst = (1...6).map {
+            LivePhotoKitAdapter.CalendarPreviewCandidate(localId: "F\($0)", burstId: "same", isFavorite: $0 == 6)
+        }
+        let burstPicked = LivePhotoKitAdapter.selectCalendarPreviewIds(from: singleBurst, maxCount: 4)
+        #expect(burstPicked.count == 4)
+        #expect(Set(burstPicked).count == 4)
+        #expect(burstPicked.first == "F6")
+
+        // <= 4 photos still promotes favorite to index 0 for single-photo / year covers
+        let smallDay: [LivePhotoKitAdapter.CalendarPreviewCandidate] = [
+            .init(localId: "M1", burstId: nil, isFavorite: false),
+            .init(localId: "M2", burstId: nil, isFavorite: true),
+            .init(localId: "M3", burstId: nil, isFavorite: false),
+        ]
+        #expect(LivePhotoKitAdapter.selectCalendarPreviewIds(from: smallDay, maxCount: 4) == ["M2", "M1", "M3"])
+
+        // <= 4 mixed burst + solo puts favorite burst representative AND solo photo ahead of burst backfill
+        let smallMixedBurst: [LivePhotoKitAdapter.CalendarPreviewCandidate] = [
+            .init(localId: "B1", burstId: "burst-a", isFavorite: false),
+            .init(localId: "B2", burstId: "burst-a", isFavorite: true),
+            .init(localId: "B3", burstId: "burst-a", isFavorite: false),
+            .init(localId: "S1", burstId: nil, isFavorite: false),
+        ]
+        #expect(
+            LivePhotoKitAdapter.selectCalendarPreviewIds(from: smallMixedBurst, maxCount: 4)
+                == ["B2", "S1", "B1", "B3"]
+        )
+
+        // Month calendar signs all <=4 previews while year calendar omits redundant preview* arrays
+        for i in 2...5 {
+            lib.assets["DEC14_EXTRA_\(i)/L0/001"] = PhotoAssetRecord(
+                localId: "DEC14_EXTRA_\(i)/L0/001", filename: "E\(i).JPG",
+                creationTs: 1_797_240_000 + Double(i * 600),
+                dayKey: "2026-12-14", captureTzOffset: 28800,
+                pixelWidth: 4000, pixelHeight: 3000, isFavorite: false, isScreenshot: false,
+                isLivePhoto: false, isUserAdjusted: false, canDelete: true, lat: nil, lng: nil
+            )
+        }
+        let multiMonthResp = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["month": "2026-12"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        let multiMonthJson = try #require(try JSONSerialization.jsonObject(with: multiMonthResp.body) as? [String: Any])
+        let multiMonthItems = try #require(multiMonthJson["items"] as? [[String: Any]])
+        let dec14Month = try #require(multiMonthItems.first(where: { ($0["dayKey"] as? String) == "2026-12-14" }))
+        let dec14Ids = try #require(dec14Month["previewLocalIds"] as? [String])
+        let dec14Paths = try #require(dec14Month["previewSignedThumbPaths"] as? [String])
+        #expect(dec14Ids.count == 4)
+        #expect(dec14Paths.count == 4)
+        #expect(dec14Month["coverLocalId"] as? String == dec14Ids.first)
+
+        let compactYearResp = await router.handle(HTTPRequestData(method: "GET", path: "/days/calendar", query: ["year": "2026"], headers: ["authorization": "Bearer \(token)"], body: Data()))
+        let compactYearJson = try #require(try JSONSerialization.jsonObject(with: compactYearResp.body) as? [String: Any])
+        let compactYearItems = try #require(compactYearJson["items"] as? [[String: Any]])
+        let dec14Year = try #require(compactYearItems.first(where: { ($0["dayKey"] as? String) == "2026-12-14" }))
+        #expect(dec14Year["previewLocalIds"] == nil)
+        #expect(dec14Year["previewSignedThumbPaths"] == nil)
+        #expect(dec14Year["coverLocalId"] as? String != nil)
     }
 }

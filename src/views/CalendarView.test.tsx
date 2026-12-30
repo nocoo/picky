@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import {
   buildMonthGridCells,
   formatMonthKey,
   mergeCalendarDayEntries,
   parseMonthKey,
+  resolveCalendarCollageCap,
+  resolveCalendarCollageLayout,
+  resolveCalendarCollageProfile,
   stepMonth,
   summarizeCalendarEntries,
 } from "../models/calendar.ts";
@@ -1017,5 +1020,344 @@ describe("calendar math, CalendarView month/year switching, and PhotosView day j
     expect(html).not.toContain("backdrop-blur");
     expect(html).not.toContain("scale-[1.04]");
     expect(html).not.toContain("scale-105");
+  });
+
+  test("adapts 1-4 photo collages by photo count and measured cell dimensions with zero extra /media/sign calls", async () => {
+    // Pure layout & density rules across phone, narrow tablet, medium, and desktop/wide cells
+    expect(resolveCalendarCollageCap(48, 76)).toBe(1);
+    expect(resolveCalendarCollageCap(104, 88)).toBe(2);
+    expect(resolveCalendarCollageCap(124, 102)).toBe(3);
+    expect(resolveCalendarCollageCap(168, 132)).toBe(4);
+
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 1, cellWidth: 180, cellHeight: 140 }),
+    ).toEqual({ count: 1, layout: "single" });
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 2, cellWidth: 180, cellHeight: 140 }),
+    ).toEqual({ count: 2, layout: "split-x" });
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 2, cellWidth: 100, cellHeight: 130 }),
+    ).toEqual({ count: 2, layout: "split-y" });
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 3, cellWidth: 180, cellHeight: 140 }),
+    ).toEqual({ count: 3, layout: "bento-left" });
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 3, cellWidth: 130, cellHeight: 140 }),
+    ).toEqual({ count: 3, layout: "bento-top" });
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 4, cellWidth: 180, cellHeight: 140 }),
+    ).toEqual({ count: 4, layout: "grid-2x2" });
+    expect(
+      resolveCalendarCollageLayout({ availablePhotoCount: 4, cellWidth: 48, cellHeight: 76 }),
+    ).toEqual({ count: 1, layout: "single" });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = nowSec + 300;
+    let mediaSignCalls = 0;
+
+    globalThis.fetch = mock(async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/api/session")) {
+        return Response.json({
+          user: { email: "nocoo@gmail.com", name: "Nocoo" },
+          environment: "local",
+          bridge: {
+            registered: true,
+            available: true,
+            deviceId: "mac-collage",
+            bridgeUrl: "https://picky-bridge.dev.hexly.ai",
+            libraryId: "LIB-COLLAGE/L0/040",
+            sessionToken: "tok-col",
+            expiresAt: nowSec + 600,
+          },
+        });
+      }
+      if (url.includes("/health")) {
+        return Response.json({
+          online: true,
+          version: "0.5.0",
+          deviceId: "mac-collage",
+          libraryId: "LIB-COLLAGE/L0/040",
+          photosAuthorized: true,
+          assetCount: 40,
+          canConsumeGrant: true,
+          canOrganize: true,
+        });
+      }
+      if (url.includes("/media/sign")) {
+        mediaSignCalls += 1;
+        return Response.json({ items: [] });
+      }
+      if (url.includes("/days/calendar")) {
+        if (url.includes("month=2026-11")) {
+          return Response.json({
+            totalDays: 1,
+            offset: 0,
+            limit: 60,
+            hasMore: false,
+            nextOffset: 1,
+            availableYears: [2026],
+            signExp: exp,
+            items: [
+              {
+                dayKey: "2026-11-10",
+                photoCount: 2,
+                coverLocalId: "N10_1/L0/001",
+                coverSignedThumbPath: `/assets/N10_1/image?size=512&network=0&exp=${exp}&sig=n101`,
+                previewLocalIds: ["N10_1/L0/001", "N10_2/L0/001"],
+                previewSignedThumbPaths: [
+                  `/assets/N10_1/image?size=512&network=0&exp=${exp}&sig=n101`,
+                  `/assets/N10_2/image?size=512&network=0&exp=${exp}&sig=n102`,
+                ],
+                latestTs: nowSec,
+              },
+            ],
+          });
+        }
+        return Response.json({
+          totalDays: 4,
+          offset: 0,
+          limit: 60,
+          hasMore: false,
+          nextOffset: 4,
+          availableYears: [2026],
+          signExp: exp,
+          items: [
+            {
+              dayKey: "2026-12-01",
+              photoCount: 1,
+              coverLocalId: "D1_1/L0/001",
+              coverSignedThumbPath: `/assets/D1_1/image?size=512&network=0&exp=${exp}&sig=d11`,
+              previewLocalIds: ["D1_1/L0/001"],
+              previewSignedThumbPaths: [`/assets/D1_1/image?size=512&network=0&exp=${exp}&sig=d11`],
+              latestTs: nowSec,
+            },
+            {
+              dayKey: "2026-12-02",
+              photoCount: 2,
+              coverLocalId: "D2_1/L0/001",
+              coverSignedThumbPath: `/assets/D2_1/image?size=512&network=0&exp=${exp}&sig=d21`,
+              previewLocalIds: ["D2_1/L0/001", "D2_2/L0/001"],
+              previewSignedThumbPaths: [
+                `/assets/D2_1/image?size=512&network=0&exp=${exp}&sig=d21`,
+                `/assets/D2_2/image?size=512&network=0&exp=${exp}&sig=d22`,
+              ],
+              latestTs: nowSec,
+            },
+            {
+              dayKey: "2026-12-03",
+              photoCount: 3,
+              coverLocalId: "D3_1/L0/001",
+              coverSignedThumbPath: `/assets/D3_1/image?size=512&network=0&exp=${exp}&sig=d31`,
+              previewLocalIds: ["D3_1/L0/001", "D3_2/L0/001", "D3_3/L0/001"],
+              previewSignedThumbPaths: [
+                `/assets/D3_1/image?size=512&network=0&exp=${exp}&sig=d31`,
+                `/assets/D3_2/image?size=512&network=0&exp=${exp}&sig=d32`,
+                `/assets/D3_3/image?size=512&network=0&exp=${exp}&sig=d33`,
+              ],
+              latestTs: nowSec,
+            },
+            {
+              dayKey: "2026-12-04",
+              photoCount: 12,
+              coverLocalId: "D4_1/L0/001",
+              coverSignedThumbPath: `/assets/D4_1/image?size=512&network=0&exp=${exp}&sig=d41`,
+              previewLocalIds: ["D4_1/L0/001", "D4_2/L0/001", "D4_3/L0/001", "D4_4/L0/001"],
+              previewSignedThumbPaths: [
+                `/assets/D4_1/image?size=512&network=0&exp=${exp}&sig=d41`,
+                `/assets/D4_2/image?size=512&network=0&exp=${exp}&sig=d42`,
+                `/assets/D4_3/image?size=512&network=0&exp=${exp}&sig=d43`,
+                `/assets/D4_4/image?size=512&network=0&exp=${exp}&sig=d44`,
+              ],
+              latestTs: nowSec,
+            },
+          ],
+        });
+      }
+      if (url.includes("/api/calendar")) {
+        if (url.includes("month=2026-11")) {
+          return Response.json({ availableYears: [2026], days: [] });
+        }
+        // Include a cloud-only day (2026-12-05, absent from Bridge) with 2 R2 highlights to prove
+        // P2-1: cloud-only days use R2 directly with ZERO wasted /media/sign requests even while Bridge is online!
+        return Response.json({
+          availableYears: [2026],
+          days: [
+            {
+              dayKey: "2026-12-05",
+              monthDay: "12-05",
+              photoCount: 2,
+              pendingCurationCount: 0,
+              syncPolicy: "thumb_only",
+              triageStatus: "done",
+              storyTitle: "云端日",
+              storyBody: "仅存云端",
+              highlights: [
+                {
+                  localId: "CLOUD_ONLY_1/L0/001",
+                  filename: "C1.JPG",
+                  dayKey: "2026-12-05",
+                  monthDay: "12-05",
+                  creationTs: nowSec,
+                  captureTzOffset: 28800,
+                  pixelWidth: 4000,
+                  pixelHeight: 3000,
+                  cloudSyncTier: "thumb_only",
+                  r2ThumbKey: "thumbs/2026-12-05/c1.jpg",
+                  r2PreviewKey: null,
+                  sceneTags: [],
+                },
+                {
+                  localId: "CLOUD_ONLY_2/L0/001",
+                  filename: "C2.JPG",
+                  dayKey: "2026-12-05",
+                  monthDay: "12-05",
+                  creationTs: nowSec + 60,
+                  captureTzOffset: 28800,
+                  pixelWidth: 4000,
+                  pixelHeight: 3000,
+                  cloudSyncTier: "thumb_only",
+                  r2ThumbKey: "thumbs/2026-12-05/c2.jpg",
+                  r2PreviewKey: null,
+                  sceneTags: [],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as unknown as typeof fetch;
+
+    // P3-1: Mock ResizeObserver to verify real component DOM transitions across a 4px threshold crossing (100px -> 96px)!
+    const origResizeObserver = globalThis.ResizeObserver;
+    let observedGrid: HTMLElement | null = null;
+    let observerCb: ResizeObserverCallback | null = null;
+    const measuredW = 7 * 150 + 6;
+    let measuredH = 5 * 100 + 4;
+    class MockResizeObserver {
+      private readonly cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        if (target.getAttribute("data-calendar-month-grid") !== "true") return;
+        observedGrid = target as HTMLElement;
+        observerCb = this.cb;
+        Object.defineProperty(observedGrid, "clientWidth", {
+          configurable: true,
+          get: () => measuredW,
+        });
+        Object.defineProperty(observedGrid, "clientHeight", {
+          configurable: true,
+          get: () => measuredH,
+        });
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+
+    try {
+      // P2-3: Discrete profile detects small 4px threshold crossing (100px -> 96px drops cap 4 -> 3)
+      expect(resolveCalendarCollageProfile(150, 100).cap).toBe(4);
+      expect(resolveCalendarCollageProfile(150, 96).cap).toBe(3);
+
+      const { findByLabelText, getByLabelText } = render(
+        <MemoryRouter initialEntries={["/?month=2026-12"]}>
+          <BridgeSessionProvider>
+            <CalendarView />
+          </BridgeSessionProvider>
+        </MemoryRouter>,
+      );
+
+      const d1 = await findByLabelText("2026-12-01 · 1 张 · 待整理");
+      const d2 = await findByLabelText("2026-12-02 · 2 张 · 待整理");
+      const d3 = await findByLabelText("2026-12-03 · 3 张 · 待整理");
+      const d4 = await findByLabelText("2026-12-04 · 12 张 · 待整理");
+      const d5Cloud = await findByLabelText("2026-12-05 · 2 张 · 已整理");
+
+      expect(d1.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "single",
+      );
+      expect(d2.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "split-x",
+      );
+      expect(d3.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "bento-left",
+      );
+      expect(d4.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "grid-2x2",
+      );
+      expect(
+        d5Cloud.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout"),
+      ).toBe("split-x");
+
+      // P3-1: Wait past the 20ms /media/sign batch debounce window and verify EVERY rendered img src (all 12 Bridge + 2 Cloud)!
+      await new Promise((r) => setTimeout(r, 45));
+      const srcsOf = (el: HTMLElement) =>
+        Array.from(el.querySelectorAll("img")).map((img) => img.getAttribute("src"));
+
+      expect(srcsOf(d1)).toEqual([
+        `https://picky-bridge.dev.hexly.ai/assets/D1_1/image?size=512&network=0&exp=${exp}&sig=d11`,
+      ]);
+      expect(srcsOf(d2)).toEqual([
+        `https://picky-bridge.dev.hexly.ai/assets/D2_1/image?size=512&network=0&exp=${exp}&sig=d21`,
+        `https://picky-bridge.dev.hexly.ai/assets/D2_2/image?size=512&network=0&exp=${exp}&sig=d22`,
+      ]);
+      expect(srcsOf(d3)).toEqual([
+        `https://picky-bridge.dev.hexly.ai/assets/D3_1/image?size=512&network=0&exp=${exp}&sig=d31`,
+        `https://picky-bridge.dev.hexly.ai/assets/D3_2/image?size=512&network=0&exp=${exp}&sig=d32`,
+        `https://picky-bridge.dev.hexly.ai/assets/D3_3/image?size=512&network=0&exp=${exp}&sig=d33`,
+      ]);
+      expect(srcsOf(d4)).toEqual([
+        `https://picky-bridge.dev.hexly.ai/assets/D4_1/image?size=512&network=0&exp=${exp}&sig=d41`,
+        `https://picky-bridge.dev.hexly.ai/assets/D4_2/image?size=512&network=0&exp=${exp}&sig=d42`,
+        `https://picky-bridge.dev.hexly.ai/assets/D4_3/image?size=512&network=0&exp=${exp}&sig=d43`,
+        `https://picky-bridge.dev.hexly.ai/assets/D4_4/image?size=512&network=0&exp=${exp}&sig=d44`,
+      ]);
+      expect(srcsOf(d5Cloud)).toEqual([
+        "/api/media/thumbs/2026-12-05/c1.jpg",
+        "/api/media/thumbs/2026-12-05/c2.jpg",
+      ]);
+      expect(mediaSignCalls).toBe(0);
+
+      // Trigger real ResizeObserver callback dropping cell height by 4px (100px -> 96px):
+      // Dec 4 must immediately switch in the DOM from grid-2x2 (4) to bento-left (3)!
+      expect(observedGrid).not.toBeNull();
+      expect(observerCb).not.toBeNull();
+      act(() => {
+        observerCb?.([], {} as ResizeObserver);
+      });
+      expect(d4.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "grid-2x2",
+      );
+      measuredH = 5 * 96 + 4;
+      act(() => {
+        observerCb?.([], {} as ResizeObserver);
+      });
+      expect(d4.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "bento-left",
+      );
+      expect(d4.querySelector("[data-collage-layout]")?.getAttribute("data-collage-count")).toBe(
+        "3",
+      );
+
+      // Restore 100px height and switch Dec -> Nov, wait past sign debounce -> still ZERO /media/sign calls + exact Nov srcs!
+      measuredH = 5 * 100 + 4;
+      fireEvent.click(getByLabelText("上个月"));
+      const n10 = await findByLabelText("2026-11-10 · 2 张 · 待整理");
+      await new Promise((r) => setTimeout(r, 45));
+      expect(n10.querySelector("[data-collage-layout]")?.getAttribute("data-collage-layout")).toBe(
+        "split-x",
+      );
+      expect(srcsOf(n10)).toEqual([
+        `https://picky-bridge.dev.hexly.ai/assets/N10_1/image?size=512&network=0&exp=${exp}&sig=n101`,
+        `https://picky-bridge.dev.hexly.ai/assets/N10_2/image?size=512&network=0&exp=${exp}&sig=n102`,
+      ]);
+      expect(mediaSignCalls).toBe(0);
+    } finally {
+      globalThis.ResizeObserver = origResizeObserver;
+    }
   });
 });

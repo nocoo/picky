@@ -799,7 +799,7 @@ export async function handleGetCalendar(request: Request, env: Env): Promise<Res
     daysRes.results,
     peopleData.byId,
     "display",
-    1,
+    scope === "month" ? 4 : 1,
     true,
   );
 

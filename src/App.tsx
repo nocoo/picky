@@ -479,9 +479,9 @@ export function AppFrame() {
               actions={<ThemeToggle aria-label="切换明暗主题" />}
             />
             <div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
-              <ContentIsland className="[scrollbar-gutter:stable]">
+              <ContentIsland className="flex flex-col [scrollbar-gutter:stable]">
                 {(live && live.status !== "ok") || liveError ? (
-                  <div className="mb-basalt-layout-lg">
+                  <div className="mb-basalt-layout-lg shrink-0">
                     <Banner
                       tone="danger"
                       size="sm"

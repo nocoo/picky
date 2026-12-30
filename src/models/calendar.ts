@@ -3,11 +3,21 @@ import type { BridgeDayCalendarItem } from "./organize.ts";
 
 export type CalendarViewMode = "month" | "year";
 export type CalendarDayStatus = "done" | "in_progress" | "unstarted" | "empty";
+export type CalendarCollageLayout =
+  "single" | "split-x" | "split-y" | "bento-left" | "bento-top" | "grid-2x2";
+
+export interface CalendarCollageProfile {
+  readonly cap: 1 | 2 | 3 | 4;
+  readonly splitLayout: "split-x" | "split-y";
+  readonly bentoLayout: "bento-left" | "bento-top";
+}
 
 export interface CalendarDayEntry {
   readonly dayKey: string;
   readonly photoCount: number;
   readonly coverPhoto: AlbumPhoto | null;
+  readonly previewPhotos: readonly AlbumPhoto[];
+  readonly previewSource: "bridge" | "cloud";
   readonly status: CalendarDayStatus;
   readonly storyTitle: string | null;
   readonly syncPolicy: SyncPolicy | null;
@@ -161,16 +171,16 @@ export function buildMonthGridCells(
   return cells;
 }
 
-export function buildBridgeCoverPhoto(item: BridgeDayCalendarItem): AlbumPhoto {
+function buildBridgePhotoStub(localId: string, dayKey: string, latestTs: number): AlbumPhoto {
   return {
-    localId: item.coverLocalId,
-    filename: item.dayKey,
+    localId,
+    filename: dayKey,
     uti: null,
     origBytes: null,
-    creationTs: item.latestTs,
-    captureTzOffset: -new Date(item.latestTs * 1000).getTimezoneOffset() * 60,
-    dayKey: item.dayKey,
-    monthDay: item.dayKey.slice(5),
+    creationTs: latestTs,
+    captureTzOffset: -new Date(latestTs * 1000).getTimezoneOffset() * 60,
+    dayKey,
+    monthDay: dayKey.slice(5),
     pixelWidth: 4,
     pixelHeight: 3,
     isLivePhoto: false,
@@ -200,6 +210,87 @@ export function buildBridgeCoverPhoto(item: BridgeDayCalendarItem): AlbumPhoto {
     decision: "pending",
     decidedBy: null,
   };
+}
+
+export function buildBridgeCoverPhoto(item: BridgeDayCalendarItem): AlbumPhoto {
+  return buildBridgePhotoStub(item.coverLocalId, item.dayKey, item.latestTs);
+}
+
+export function buildBridgePreviewPhotos(item: BridgeDayCalendarItem): readonly AlbumPhoto[] {
+  const rawIds =
+    Array.isArray(item.previewLocalIds) && item.previewLocalIds.length > 0
+      ? item.previewLocalIds
+      : [item.coverLocalId];
+  const seen = new Set<string>();
+  const out: AlbumPhoto[] = [];
+  for (const id of rawIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(buildBridgePhotoStub(id, item.dayKey, item.latestTs));
+    if (out.length >= 4) break;
+  }
+  if (out.length === 0 && item.coverLocalId) {
+    out.push(buildBridgeCoverPhoto(item));
+  }
+  return out;
+}
+
+/**
+ * Determines the maximum readable collage photo count for a calendar day cell given its
+ * measured width & height so small screens stay crisp while larger displays showcase 1-4 photos.
+ */
+export function resolveCalendarCollageCap(cellWidth: number, cellHeight: number): 1 | 2 | 3 | 4 {
+  if (
+    !Number.isFinite(cellWidth) ||
+    !Number.isFinite(cellHeight) ||
+    cellWidth <= 0 ||
+    cellHeight <= 0
+  ) {
+    return 4;
+  }
+  if (cellWidth < 88 || cellHeight < 70) return 1;
+  if (cellWidth < 116 || cellHeight < 86) return 2;
+  if (cellWidth < 134 || cellHeight < 98) return 3;
+  return 4;
+}
+
+export function resolveCalendarCollageProfile(
+  cellWidth: number,
+  cellHeight: number,
+): CalendarCollageProfile {
+  const cap = resolveCalendarCollageCap(cellWidth, cellHeight);
+  const aspect =
+    Number.isFinite(cellWidth) && Number.isFinite(cellHeight) && cellWidth > 0 && cellHeight > 0
+      ? cellWidth / cellHeight
+      : 1.25;
+  return {
+    cap,
+    splitLayout: aspect >= 0.9 ? "split-x" : "split-y",
+    bentoLayout: aspect >= 1.05 ? "bento-left" : "bento-top",
+  };
+}
+
+/**
+ * Picks both the displayed photo count (1..4) and the aspect-matched collage layout based on
+ * how many photos the day has and either raw cell dimensions or a precomputed discrete profile.
+ */
+export function resolveCalendarCollageLayout(params: {
+  readonly availablePhotoCount: number;
+  readonly cellWidth?: number;
+  readonly cellHeight?: number;
+  readonly profile?: CalendarCollageProfile;
+}): { readonly count: number; readonly layout: CalendarCollageLayout } {
+  const { availablePhotoCount, cellWidth = 0, cellHeight = 0, profile } = params;
+  if (availablePhotoCount <= 0) {
+    return { count: 0, layout: "single" };
+  }
+  const resolved = profile ?? resolveCalendarCollageProfile(cellWidth, cellHeight);
+  const count = Math.min(4, Math.min(availablePhotoCount, resolved.cap));
+
+  if (count <= 1) return { count: 1, layout: "single" };
+  if (count === 2) return { count: 2, layout: resolved.splitLayout };
+  if (count === 3) return { count: 3, layout: resolved.bentoLayout };
+  return { count: 4, layout: "grid-2x2" };
 }
 
 export function resolveCalendarDayStatus(
@@ -237,18 +328,31 @@ export function mergeCalendarDayEntries(
     const photoCount =
       preferBridgeCover && b ? b.photoCount : Math.max(b?.photoCount ?? 0, c?.photoCount ?? 0);
     if (photoCount <= 0) continue;
-    const cloudCover = c?.highlights?.[0] ?? null;
-    const coverPhoto = preferBridgeCover
-      ? b
-        ? buildBridgeCoverPhoto(b)
-        : cloudCover
-      : (cloudCover ?? (b ? buildBridgeCoverPhoto(b) : null));
+
+    const cloudPreviews: readonly AlbumPhoto[] = (c?.highlights ?? []).slice(0, 4);
+    const bridgePreviews: readonly AlbumPhoto[] = b ? buildBridgePreviewPhotos(b) : [];
+
+    // Enrich Bridge preview stubs with any matching cloud R2 fallback keys when available.
+    const cloudById = new Map<string, AlbumPhoto>(cloudPreviews.map((p) => [p.localId, p]));
+    const enrichedBridgePreviews = bridgePreviews.map(
+      (stub) => cloudById.get(stub.localId) ?? stub,
+    );
+
+    const useBridge = preferBridgeCover
+      ? enrichedBridgePreviews.length > 0
+      : cloudPreviews.length === 0 && enrichedBridgePreviews.length > 0;
+    const previewPhotos = useBridge ? enrichedBridgePreviews : cloudPreviews;
+    const previewSource: "bridge" | "cloud" = useBridge ? "bridge" : "cloud";
+
+    const coverPhoto = previewPhotos[0] ?? null;
     const status = resolveCalendarDayStatus(photoCount, c);
 
     merged[dayKey] = {
       dayKey,
       photoCount,
       coverPhoto,
+      previewPhotos,
+      previewSource,
       status,
       storyTitle: c?.storyTitle ?? null,
       syncPolicy: c?.syncPolicy ?? null,

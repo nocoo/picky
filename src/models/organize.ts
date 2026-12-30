@@ -49,6 +49,8 @@ export interface BridgeDayCalendarItem {
   readonly photoCount: number;
   readonly coverLocalId: string;
   readonly coverSignedThumbPath: string;
+  readonly previewLocalIds?: readonly string[];
+  readonly previewSignedThumbPaths?: readonly string[];
   readonly latestTs: number;
 }
 

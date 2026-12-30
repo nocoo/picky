@@ -17,16 +17,20 @@ import {
   Image,
   RefreshCw,
 } from "@nocoo/basalt/icons";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
+import type { AlbumPhoto } from "../models/album.ts";
 import {
+  type CalendarCollageProfile,
   type CalendarDayEntry,
   type CalendarDayStatus,
   type CalendarViewMode,
   WEEKDAY_LABELS,
   buildMonthGridCells,
   formatMonthKey,
+  resolveCalendarCollageLayout,
+  resolveCalendarCollageProfile,
   summarizeCalendarEntries,
 } from "../models/calendar.ts";
 import { useCompactViewport } from "../viewmodels/ViewportContext.tsx";
@@ -70,6 +74,83 @@ function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
   );
 }
 
+function DayPhotoCollage({
+  photos,
+  profile,
+  preferCloudOnly,
+}: {
+  readonly photos: readonly AlbumPhoto[];
+  readonly profile: CalendarCollageProfile;
+  readonly preferCloudOnly: boolean;
+}) {
+  const { count, layout } = resolveCalendarCollageLayout({
+    availablePhotoCount: photos.length,
+    profile,
+  });
+
+  if (count <= 0) return null;
+  const shown = photos.slice(0, count);
+
+  if (layout === "single") {
+    const p0 = shown[0];
+    if (!p0) return null;
+    return (
+      <div
+        data-collage-layout="single"
+        data-collage-count="1"
+        className="pointer-events-none absolute inset-0 z-0"
+      >
+        <PhotoFrame
+          photo={p0}
+          desiredSize="thumb"
+          preferCloudOnly={preferCloudOnly}
+          compactPlaceholder
+          className="size-full"
+          imgClassName="size-full object-cover"
+        />
+      </div>
+    );
+  }
+
+  const gridClass =
+    layout === "split-x"
+      ? "grid-cols-2 grid-rows-1"
+      : layout === "split-y"
+        ? "grid-cols-1 grid-rows-2"
+        : "grid-cols-2 grid-rows-2";
+
+  return (
+    <div
+      data-collage-layout={layout}
+      data-collage-count={String(shown.length)}
+      className={`pointer-events-none absolute inset-0 z-0 grid gap-[1.5px] bg-black/55 ${gridClass}`}
+    >
+      {shown.map((photo, idx) => {
+        const spanClass =
+          idx === 0 && layout === "bento-left"
+            ? "row-span-2"
+            : idx === 0 && layout === "bento-top"
+              ? "col-span-2"
+              : "";
+        return (
+          <div key={photo.localId} className={`min-h-0 min-w-0 overflow-hidden ${spanClass}`}>
+            <PhotoFrame
+              photo={photo}
+              desiredSize="thumb"
+              preferCloudOnly={preferCloudOnly}
+              compactPlaceholder
+              className="size-full"
+              imgClassName="size-full object-cover"
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const DEFAULT_COLLAGE_PROFILE: CalendarCollageProfile = resolveCalendarCollageProfile(0, 0);
+
 function MonthCalendarGrid({
   year,
   month,
@@ -84,28 +165,65 @@ function MonthCalendarGrid({
   readonly loading: boolean;
 }) {
   const cells = useMemo(() => buildMonthGridCells(year, month, todayKey), [month, todayKey, year]);
+  const rowCount = Math.max(5, Math.ceil(cells.length / 7));
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [collageProfile, setCollageProfile] =
+    useState<CalendarCollageProfile>(DEFAULT_COLLAGE_PROFILE);
+
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
+      // Subtract 1px gap-px tracks so threshold checks use exact rendered cell width & height.
+      const cellW = Math.max(0, (el.clientWidth - 6) / 7);
+      const cellH = Math.max(0, (el.clientHeight - (rowCount - 1)) / rowCount);
+      if (cellW <= 0 || cellH <= 0) return;
+      const next = resolveCalendarCollageProfile(cellW, cellH);
+      setCollageProfile((prev) =>
+        prev.cap === next.cap &&
+        prev.splitLayout === next.splitLayout &&
+        prev.bentoLayout === next.bentoLayout
+          ? prev
+          : next,
+      );
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [rowCount]);
 
   return (
-    <LayerCard className="overflow-hidden">
-      <div className="grid grid-cols-7 border-b border-basalt-border/70 bg-basalt-muted/30">
+    <LayerCard className="flex grow shrink-0 basis-auto flex-col overflow-hidden">
+      <div className="grid shrink-0 grid-cols-7 border-b border-basalt-border/70 bg-basalt-muted/30">
         {WEEKDAY_LABELS.map((label) => (
           <div
             key={label}
-            className="py-2 text-center text-basalt-xs font-medium text-basalt-muted-foreground"
+            className="py-1.5 text-center text-basalt-xs font-medium text-basalt-muted-foreground sm:py-2"
           >
             周{label}
           </div>
         ))}
       </div>
 
-      <div className="grid grid-cols-7 gap-px bg-basalt-border/50">
+      <div
+        ref={gridRef}
+        data-calendar-month-grid="true"
+        data-calendar-rows={String(rowCount)}
+        style={{ gridTemplateRows: `repeat(${rowCount}, minmax(76px, 1fr))` }}
+        className="grid grow shrink-0 basis-auto grid-cols-7 gap-px bg-basalt-border/50"
+      >
         {cells.map((cell) => {
           const entry = cell.inCurrentMonth ? entries[cell.dayKey] : undefined;
           const hasPhotos = Boolean(entry && entry.photoCount > 0);
 
           if (!cell.inCurrentMonth) {
             return (
-              <div key={cell.dayKey} className="h-24 bg-basalt-background/60 p-2 md:h-32">
+              <div key={cell.dayKey} className="min-h-0 bg-basalt-background/60 p-1.5 sm:p-2">
                 <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/40">
                   {cell.dayNumber}
                 </span>
@@ -115,18 +233,18 @@ function MonthCalendarGrid({
 
           if (loading && !hasPhotos) {
             return (
-              <div key={cell.dayKey} className="h-24 bg-basalt-card p-2 md:h-32">
+              <div key={cell.dayKey} className="flex min-h-0 flex-col bg-basalt-card p-1.5 sm:p-2">
                 <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
                   {cell.dayNumber}
                 </span>
-                <Skeleton width="100%" height={64} className="mt-2 rounded-basalt-sm" />
+                <Skeleton width="100%" height="100%" className="mt-1.5 flex-1 rounded-basalt-sm" />
               </div>
             );
           }
 
           if (!hasPhotos || !entry) {
             return (
-              <div key={cell.dayKey} className="h-24 bg-basalt-card p-2 md:h-32">
+              <div key={cell.dayKey} className="min-h-0 bg-basalt-card p-1.5 sm:p-2">
                 <span
                   className={
                     cell.isToday
@@ -146,29 +264,29 @@ function MonthCalendarGrid({
               : entry.status === "in_progress"
                 ? "进行中"
                 : "待整理";
+          const collagePhotos =
+            entry.previewPhotos.length > 0
+              ? entry.previewPhotos
+              : entry.coverPhoto
+                ? [entry.coverPhoto]
+                : [];
 
           return (
             <Link
               key={cell.dayKey}
               to={`/photos?day=${encodeURIComponent(cell.dayKey)}`}
               aria-label={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
-              className="group relative block h-24 overflow-hidden bg-basalt-muted/40 hover:ring-2 hover:ring-inset hover:ring-basalt-primary focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring md:h-32"
+              className="group relative block min-h-0 overflow-hidden bg-basalt-muted/40 hover:ring-2 hover:ring-inset hover:ring-basalt-primary focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
             >
-              {entry.coverPhoto ? (
-                <div className="pointer-events-none absolute inset-0 z-0">
-                  <PhotoFrame
-                    photo={entry.coverPhoto}
-                    desiredSize="thumb"
-                    compactPlaceholder
-                    className="size-full"
-                    imgClassName="size-full object-cover"
-                  />
-                </div>
-              ) : null}
+              <DayPhotoCollage
+                photos={collagePhotos}
+                profile={collageProfile}
+                preferCloudOnly={entry.previewSource === "cloud"}
+              />
 
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-black/45 via-transparent to-black/65"
+                className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-black/50 via-transparent to-black/70"
               />
 
               <div className="relative z-10 flex h-full flex-col justify-between p-1.5 md:p-2">
@@ -177,7 +295,7 @@ function MonthCalendarGrid({
                     className={
                       cell.isToday
                         ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm"
-                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-black/60 px-1.5 font-mono text-basalt-xs font-semibold tabular-nums text-white"
+                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-black/65 px-1.5 font-mono text-basalt-xs font-semibold tabular-nums text-white"
                     }
                   >
                     {cell.dayNumber}
@@ -219,7 +337,7 @@ function YearCalendarGrid({
   readonly onSelectMonth: (month: number) => void;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-basalt-layout sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <div className="grid flex-1 auto-rows-fr grid-cols-1 gap-basalt-layout sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {MONTH_NUMBERS.map((m) => {
         const monthPrefix = `${formatMonthKey(year, m)}-`;
         const cells = buildMonthGridCells(year, m, todayKey);
@@ -229,9 +347,18 @@ function YearCalendarGrid({
           .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
           .slice(0, 4);
 
+        const stripColsClass =
+          monthCovers.length === 1
+            ? "grid-cols-1"
+            : monthCovers.length === 2
+              ? "grid-cols-2"
+              : monthCovers.length === 3
+                ? "grid-cols-3"
+                : "grid-cols-4";
+
         return (
-          <LayerCard key={m} className="overflow-hidden">
-            <LayerCard.Body className="space-y-basalt-space-lg p-3">
+          <LayerCard key={m} className="flex flex-col overflow-hidden">
+            <LayerCard.Body className="flex flex-1 flex-col space-y-basalt-space-lg p-3">
               <div className="flex items-center justify-between gap-2">
                 <Button
                   size="sm"
@@ -260,45 +387,28 @@ function YearCalendarGrid({
               </div>
 
               {loading && monthCovers.length === 0 ? (
-                <div className="grid grid-cols-4 gap-1">
-                  <Skeleton
-                    width="100%"
-                    height="auto"
-                    style={{ aspectRatio: "1" }}
-                    className="rounded-basalt-sm"
-                  />
-                  <Skeleton
-                    width="100%"
-                    height="auto"
-                    style={{ aspectRatio: "1" }}
-                    className="rounded-basalt-sm"
-                  />
-                  <Skeleton
-                    width="100%"
-                    height="auto"
-                    style={{ aspectRatio: "1" }}
-                    className="rounded-basalt-sm"
-                  />
-                  <Skeleton
-                    width="100%"
-                    height="auto"
-                    style={{ aspectRatio: "1" }}
-                    className="rounded-basalt-sm"
-                  />
+                <div className="grid h-16 grid-cols-4 gap-1">
+                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
+                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
+                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
+                  <Skeleton width="100%" height="100%" className="rounded-basalt-sm" />
                 </div>
               ) : monthCovers.length > 0 ? (
-                <div className="grid grid-cols-4 gap-1">
+                <div
+                  className={`grid h-16 gap-1 overflow-hidden rounded-basalt-sm ${stripColsClass}`}
+                >
                   {monthCovers.map((item) => (
                     <Link
                       key={item.dayKey}
                       to={`/photos?day=${encodeURIComponent(item.dayKey)}`}
                       aria-label={`${item.dayKey} · ${item.photoCount} 张`}
-                      className="relative aspect-square overflow-hidden rounded-basalt-sm bg-basalt-muted/40"
+                      className="relative h-full min-w-0 overflow-hidden rounded-basalt-sm bg-basalt-muted/40"
                     >
                       {item.coverPhoto ? (
                         <PhotoFrame
                           photo={item.coverPhoto}
                           desiredSize="thumb"
+                          preferCloudOnly={item.previewSource === "cloud"}
                           compactPlaceholder
                           className="size-full"
                           imgClassName="size-full object-cover"
@@ -309,7 +419,7 @@ function YearCalendarGrid({
                 </div>
               ) : null}
 
-              <div className="space-y-1">
+              <div className="mt-auto space-y-1">
                 <div className="grid grid-cols-7 gap-0.5 text-center text-[11px] text-basalt-muted-foreground/70">
                   {WEEKDAY_LABELS.map((w) => (
                     <span key={w}>{w}</span>
@@ -394,16 +504,24 @@ export function CalendarView() {
   );
 
   return (
-    <div className="space-y-basalt-layout">
+    <div
+      className={
+        cal.mode === "month"
+          ? "flex grow shrink-0 basis-auto flex-col gap-basalt-space-lg"
+          : "flex shrink-0 flex-col gap-basalt-layout"
+      }
+    >
       {!compact ? (
-        <PageHeader title="照片日历" actions={headerActions} />
+        <div className="shrink-0">
+          <PageHeader title="照片日历" actions={headerActions} />
+        </div>
       ) : (
-        <div className="flex items-center justify-end">{headerActions}</div>
+        <div className="flex shrink-0 items-center justify-end">{headerActions}</div>
       )}
 
       <LayerCard
         padding="sm"
-        className="flex flex-wrap items-center justify-between gap-basalt-space-lg"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-basalt-space-lg"
       >
         <div className="flex flex-wrap items-center gap-basalt-space-md">
           <Button
@@ -480,12 +598,14 @@ export function CalendarView() {
       </LayerCard>
 
       {cal.error ? (
-        <Banner
-          tone="warning"
-          size="sm"
-          title={cal.error}
-          action={<Banner.Action onClick={cal.refresh}>重试</Banner.Action>}
-        />
+        <div className="shrink-0">
+          <Banner
+            tone="warning"
+            size="sm"
+            title={cal.error}
+            action={<Banner.Action onClick={cal.refresh}>重试</Banner.Action>}
+          />
+        </div>
       ) : null}
 
       {cal.mode === "month" ? (

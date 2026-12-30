@@ -862,6 +862,8 @@ public final class BridgeRouter: Sendable {
         let photoCount: Int
         let coverLocalId: String
         let coverSignedThumbPath: String
+        let previewLocalIds: [String]?
+        let previewSignedThumbPaths: [String]?
         let latestTs: Double
     }
 
@@ -945,18 +947,50 @@ public final class BridgeRouter: Sendable {
             month: month
         )
         let exp = clock() + Self.mediaUrlTTLSec
+        let includeMultiPreview = month != nil
         let items = page.items.map { day -> DayCalendarItemPayload in
-            let signed = makeSignedMediaPath(
+            if includeMultiPreview {
+                let idsToSign = day.previewLocalIds.isEmpty
+                    ? [day.coverLocalId]
+                    : Array(day.previewLocalIds.prefix(4))
+                let signedPaths = idsToSign.map { id in
+                    makeSignedMediaPath(
+                        localId: id,
+                        size: .px512,
+                        allowNetwork: false,
+                        exp: exp
+                    ).path
+                }
+                let coverId = idsToSign.first ?? day.coverLocalId
+                let coverPath = signedPaths.first ?? makeSignedMediaPath(
+                    localId: day.coverLocalId,
+                    size: .px512,
+                    allowNetwork: false,
+                    exp: exp
+                ).path
+                return DayCalendarItemPayload(
+                    dayKey: day.dayKey,
+                    photoCount: day.photoCount,
+                    coverLocalId: coverId,
+                    coverSignedThumbPath: coverPath,
+                    previewLocalIds: idsToSign,
+                    previewSignedThumbPaths: signedPaths,
+                    latestTs: day.latestTs
+                )
+            }
+            let coverPath = makeSignedMediaPath(
                 localId: day.coverLocalId,
                 size: .px512,
                 allowNetwork: false,
                 exp: exp
-            )
+            ).path
             return DayCalendarItemPayload(
                 dayKey: day.dayKey,
                 photoCount: day.photoCount,
                 coverLocalId: day.coverLocalId,
-                coverSignedThumbPath: signed.path,
+                coverSignedThumbPath: coverPath,
+                previewLocalIds: nil,
+                previewSignedThumbPaths: nil,
                 latestTs: day.latestTs
             )
         }

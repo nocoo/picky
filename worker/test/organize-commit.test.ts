@@ -2087,5 +2087,39 @@ describe("Worker organize-commit, days/by-keys, privacy placeholders, CAS, and m
     expect(untilRes.status).toBe(200);
     const untilBody = (await untilRes.json()) as { days: Array<{ dayKey: string }> };
     expect(untilBody.days.map((d) => d.dayKey)).toEqual(["2025-07-10", "2024-03-01", "2023-08-15"]);
+
+    // Month /api/calendar returns up to 4 active highlights per day for collages, while year returns 1
+    await db.batch([
+      db.prepare(
+        `INSERT INTO days (day_key, month_day, photo_count, sync_policy, triage_status)
+         VALUES ('2026-09-12', '09-12', 5, 'thumb_only', 'done')`,
+      ),
+      ...[1, 2, 3, 4, 5].map((i) =>
+        db
+          .prepare(
+            `INSERT INTO photos (local_id, asset_hash, filename, creation_ts, capture_tz_offset, day_key, month_day, pixel_width, pixel_height, is_favorite, adjustments_state, can_delete, cloud_sync_tier, r2_thumb_key, asset_status, synced_at)
+             VALUES (?, ?, ?, ?, 28800, '2026-09-12', '09-12', 4000, 3000, 0, 0, 1, 'thumb_only', ?, 'active', ?)`,
+          )
+          .bind(
+            `COL9_${i}/L0/001`,
+            `hcol9_${i}`,
+            `C9_${i}.HEIC`,
+            now + i * 60,
+            `thumbs/2026-09-12/c${i}.jpg`,
+            now,
+          ),
+      ),
+    ]);
+    const sepMonth = (await (
+      await worker.fetch(new Request("http://127.0.0.1:7072/api/calendar?month=2026-09"), env)
+    ).json()) as { days: Array<{ dayKey: string; highlights: Array<{ localId: string }> }> };
+    expect(sepMonth.days[0]?.dayKey).toBe("2026-09-12");
+    expect(sepMonth.days[0]?.highlights.length).toBe(4);
+
+    const sepYear = (await (
+      await worker.fetch(new Request("http://127.0.0.1:7072/api/calendar?year=2026"), env)
+    ).json()) as { days: Array<{ dayKey: string; highlights: Array<{ localId: string }> }> };
+    const sepInYear = sepYear.days.find((d) => d.dayKey === "2026-09-12");
+    expect(sepInYear?.highlights.length).toBe(1);
   });
 });

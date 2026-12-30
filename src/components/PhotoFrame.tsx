@@ -17,6 +17,7 @@ export interface PhotoFrameProps {
   };
   readonly desiredSize?: DesiredMediaSize;
   readonly allowNetwork?: boolean;
+  readonly preferCloudOnly?: boolean;
   readonly alt?: string;
   readonly className?: string;
   readonly imgClassName?: string;
@@ -68,6 +69,7 @@ export function PhotoFrame({
   photo,
   desiredSize = "thumb",
   allowNetwork = false,
+  preferCloudOnly = false,
   alt,
   className = "",
   imgClassName = "size-full object-contain",
@@ -95,19 +97,20 @@ export function PhotoFrame({
     reportBridgeMediaFailure,
   } = useBridgeSession();
 
+  const effectiveForceOffline = forceOfflinePreview || preferCloudOnly;
   const bridgeSize = desiredSizeToBridgeParam(desiredSize);
   const bridgeAssetFailed = isBridgeAssetFailed(photo.localId, bridgeSize, allowNetwork);
   const signedBridgePath =
-    bridgeOnline && !forceOfflinePreview && !bridgeAssetFailed
+    bridgeOnline && !effectiveForceOffline && !bridgeAssetFailed
       ? getSignedBridgePath(photo.localId, bridgeSize, allowNetwork)
       : null;
 
   useEffect(() => {
-    if (!bridgeOnline || forceOfflinePreview || bridgeAssetFailed) return;
+    if (!bridgeOnline || effectiveForceOffline || bridgeAssetFailed) return;
     return retainSignedBridgePath(photo.localId, bridgeSize, allowNetwork);
   }, [
     bridgeOnline,
-    forceOfflinePreview,
+    effectiveForceOffline,
     bridgeAssetFailed,
     photo.localId,
     bridgeSize,
@@ -116,12 +119,12 @@ export function PhotoFrame({
   ]);
 
   useEffect(() => {
-    if (bridgeOnline && !forceOfflinePreview && !bridgeAssetFailed) {
+    if (bridgeOnline && !effectiveForceOffline && !bridgeAssetFailed) {
       requestSignedBridgePath(photo.localId, bridgeSize, allowNetwork);
     }
   }, [
     bridgeOnline,
-    forceOfflinePreview,
+    effectiveForceOffline,
     bridgeAssetFailed,
     signedBridgePath,
     sessionGeneration,
@@ -133,7 +136,7 @@ export function PhotoFrame({
 
   // Pin already-painted Bridge images across transparent 401 session token refreshes on the SAME
   // Bridge (excluding sessionGeneration), while still resetting unloaded failure states on refresh.
-  const mediaIdentityKey = `${photo.localId}|${desiredSize}|${allowNetwork ? 1 : 0}|${bridgeOnline ? 1 : 0}|${forceOfflinePreview ? 1 : 0}|${session?.bridge.bridgeUrl ?? ""}`;
+  const mediaIdentityKey = `${photo.localId}|${desiredSize}|${allowNetwork ? 1 : 0}|${bridgeOnline ? 1 : 0}|${effectiveForceOffline ? 1 : 0}|${session?.bridge.bridgeUrl ?? ""}`;
   const resourceKey = `${mediaIdentityKey}|${sessionGeneration}`;
 
   const [failureState, setFailureState] = useState<FailureState>({
@@ -183,7 +186,7 @@ export function PhotoFrame({
   const waitingForSign =
     !activePinnedUrl &&
     bridgeOnline &&
-    !forceOfflinePreview &&
+    !effectiveForceOffline &&
     !bridgeAssetFailed &&
     !signedBridgePath &&
     (!activeFailure.bridgeResignAttempted || activeFailure.resigningBridge);
@@ -209,7 +212,7 @@ export function PhotoFrame({
         photo,
         desiredSize,
         bridgeOnline: bridgeOnline && !bridgeAssetFailed,
-        forceOfflinePreview,
+        forceOfflinePreview: effectiveForceOffline,
         bridgeBaseUrl: session?.bridge.bridgeUrl ?? null,
         signedBridgePath,
       }),
@@ -218,7 +221,7 @@ export function PhotoFrame({
       desiredSize,
       bridgeOnline,
       bridgeAssetFailed,
-      forceOfflinePreview,
+      effectiveForceOffline,
       session?.bridge.bridgeUrl,
       signedBridgePath,
     ],
@@ -229,7 +232,7 @@ export function PhotoFrame({
   const hasAnyCloudAsset = Boolean(photo.r2ThumbKey || photo.r2PreviewKey);
   const awaitingBridgeSign =
     (waitingForSign && !signWaitTimedOut) ||
-    (!activePinnedUrl && !hasAnyCloudAsset && sessionLoading && !forceOfflinePreview);
+    (!activePinnedUrl && !hasAnyCloudAsset && sessionLoading && !effectiveForceOffline);
 
   const activeCandidate = awaitingBridgeSign
     ? null
@@ -255,7 +258,7 @@ export function PhotoFrame({
 
   const bridgeReadFallback =
     bridgeOnline &&
-    !forceOfflinePreview &&
+    !effectiveForceOffline &&
     (bridgeAssetFailed || activeFailure.failedUrls.length > 0);
   const placeholderTitle = bridgeReadFallback ? "本机暂不可读取" : "仅存本机图库";
   const placeholderHint = bridgeReadFallback

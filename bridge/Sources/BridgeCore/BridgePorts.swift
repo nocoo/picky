@@ -135,12 +135,21 @@ public struct DayCalendarSummary: Codable, Sendable, Equatable {
     public let dayKey: String
     public let photoCount: Int
     public let coverLocalId: String
+    public let previewLocalIds: [String]
     public let latestTs: Double
 
-    public init(dayKey: String, photoCount: Int, coverLocalId: String, latestTs: Double) {
+    public init(
+        dayKey: String,
+        photoCount: Int,
+        coverLocalId: String,
+        previewLocalIds: [String]? = nil,
+        latestTs: Double
+    ) {
         self.dayKey = dayKey
         self.photoCount = photoCount
         self.coverLocalId = coverLocalId
+        let raw = previewLocalIds?.filter { !$0.isEmpty } ?? []
+        self.previewLocalIds = raw.isEmpty ? [coverLocalId] : Array(raw.prefix(4))
         self.latestTs = latestTs
     }
 }
