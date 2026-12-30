@@ -1,14 +1,4 @@
-import {
-  Badge,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  LayerCard,
-  SegmentControl,
-} from "@nocoo/basalt";
+import { Badge, Button, LayerCard, SegmentControl } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import { SectionRule } from "@nocoo/basalt/components/section-rule";
@@ -23,11 +13,11 @@ import {
   Users,
   WandSparkles,
 } from "@nocoo/basalt/icons";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { ImmersiveLightbox } from "../components/ImmersiveLightbox.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import { DayTheaterSkeleton } from "../components/PageSkeletons.tsx";
-import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
   type AlbumPhoto,
   type SyncPolicy,
@@ -51,16 +41,6 @@ const DAY_SYNC_POLICY_OPTIONS = [
 ] as const;
 
 const EMPTY_PHOTOS: readonly AlbumPhoto[] = [];
-
-function isInteractiveKeyTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.closest(
-      'input, textarea, select, [role="radiogroup"], [role="group"], [role="tablist"], [role="slider"]',
-    ) !== null
-  );
-}
 
 function DayPhotoCard({
   photo,
@@ -119,7 +99,12 @@ export function DayTheaterView() {
     reload,
   } = useDayTheater(dayKey);
 
-  const [lightboxSize, setLightboxSize] = useState<DesiredMediaSize>("hd");
+  // Bind lightbox resolution to the exact photoId so navigating from "original" to another photo
+  // resolves synchronously to "hd" in the very same render without triggering hd -> original -> hd remounts.
+  const [lightboxSizeOverride, setLightboxSizeOverride] = useState<{
+    readonly photoId: string;
+    readonly size: DesiredMediaSize;
+  } | null>(null);
 
   const photos = detail?.photos ?? EMPTY_PHOTOS;
   const selectedIndex = useMemo(
@@ -127,27 +112,31 @@ export function DayTheaterView() {
     [photos, selectedPhotoId],
   );
   const selectedPhoto = selectedIndex >= 0 ? photos[selectedIndex] : null;
+  const lightboxSize: DesiredMediaSize =
+    selectedPhotoId && lightboxSizeOverride?.photoId === selectedPhotoId
+      ? lightboxSizeOverride.size
+      : "hd";
 
-  useEffect(() => {
-    if (!selectedPhotoId) return;
-    setLightboxSize("hd");
-  }, [selectedPhotoId]);
-
-  useEffect(() => {
-    if (selectedIndex < 0) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isInteractiveKeyTarget(e.target)) return;
-      if (e.key === "ArrowLeft" && selectedIndex > 0) {
-        const prev = photos[selectedIndex - 1];
-        if (prev) setSelectedPhotoId(prev.localId);
-      } else if (e.key === "ArrowRight" && selectedIndex < photos.length - 1) {
-        const next = photos[selectedIndex + 1];
-        if (next) setSelectedPhotoId(next.localId);
+  const selectPhotoIndex = useCallback(
+    (index: number) => {
+      const target = photos[index];
+      if (target) {
+        setLightboxSizeOverride(null);
+        setSelectedPhotoId(target.localId);
       }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedIndex, photos, setSelectedPhotoId]);
+    },
+    [photos, setSelectedPhotoId],
+  );
+
+  const handlePrevPhoto = useCallback(() => {
+    if (selectedIndex > 0) selectPhotoIndex(selectedIndex - 1);
+  }, [selectPhotoIndex, selectedIndex]);
+
+  const handleNextPhoto = useCallback(() => {
+    if (selectedIndex >= 0 && selectedIndex < photos.length - 1) {
+      selectPhotoIndex(selectedIndex + 1);
+    }
+  }, [photos.length, selectPhotoIndex, selectedIndex]);
 
   const fallbackHeading = dayKey ? formatDayHeading(dayKey) : "单日剧场";
 
@@ -409,133 +398,91 @@ export function DayTheaterView() {
         ) : null}
       </div>
 
-      {/* Lightbox Dialog */}
-      <Dialog
+      {/* Full-Screen Immersive Day Lightbox */}
+      <ImmersiveLightbox
         open={selectedPhoto !== null}
-        onOpenChange={(open) => {
-          if (!open) setSelectedPhotoId(null);
+        photos={photos}
+        currentIndex={selectedIndex}
+        desiredSize={lightboxSize}
+        showResolutionSwitch={bridgeOnline && !forceOfflinePreview}
+        onDesiredSizeChange={(size) => {
+          if (selectedPhotoId) {
+            setLightboxSizeOverride({ photoId: selectedPhotoId, size });
+          }
         }}
-      >
-        <DialogContent size="xl">
-          {selectedPhoto ? (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex flex-wrap items-center gap-basalt-space-lg">
-                  <span className="font-mono">{selectedPhoto.filename}</span>
+        onClose={() => {
+          setLightboxSizeOverride(null);
+          setSelectedPhotoId(null);
+        }}
+        onPrev={handlePrevPhoto}
+        onNext={handleNextPhoto}
+        onSelectIndex={selectPhotoIndex}
+        renderTopMeta={(photo) => (
+          <>
+            <span className="max-w-44 truncate font-mono text-white/95 sm:max-w-64">
+              {photo.filename}
+            </span>
+            <span className="hidden font-mono tabular-nums text-white/65 md:inline">
+              {photo.dayKey} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)} ·{" "}
+              {photo.pixelWidth}×{photo.pixelHeight} · {formatBytes(photo.origBytes)}
+            </span>
+            {photo.placeLabel ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-white/90">
+                <MapPin aria-hidden="true" className="size-3 text-basalt-primary" />
+                {photo.placeLabel}
+              </span>
+            ) : null}
+            <Badge tone="neutral" variant="soft">
+              {formatCategoryLabel(photo.effectiveCategory)}
+            </Badge>
+            <Badge tone={syncPolicyTone(photo.cloudSyncTier)} variant="soft">
+              {formatSyncPolicyLabel(photo.cloudSyncTier)}
+            </Badge>
+          </>
+        )}
+        renderBottomBar={(photo) => {
+          const namedFaces = (photo.faces ?? []).filter((f) => f.personLabel);
+          const hasMeta =
+            Boolean(photo.captionZh) ||
+            namedFaces.length > 0 ||
+            photo.sceneTags.length > 0 ||
+            photo.qualScore !== null ||
+            photo.blurProb !== null;
+          if (!hasMeta) return null;
+          return (
+            <div className="flex max-w-3xl flex-col items-center gap-1.5 text-center">
+              {photo.captionZh ? (
+                <p className="line-clamp-2 text-xs leading-relaxed text-white/90">
+                  {photo.captionZh}
+                </p>
+              ) : null}
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {namedFaces.map((face) => (
+                  <Badge key={face.id} tone="info" variant="soft">
+                    <Users aria-hidden="true" className="mr-1 size-3" />
+                    {face.personLabel}
+                  </Badge>
+                ))}
+                {photo.sceneTags.map((tag) => (
+                  <Badge key={tag} tone="neutral" variant="soft">
+                    #{tag}
+                  </Badge>
+                ))}
+                {photo.qualScore !== null ? (
                   <Badge tone="neutral" variant="soft">
-                    {formatCategoryLabel(selectedPhoto.effectiveCategory)}
+                    质检分 {photo.qualScore.toFixed(2)}
                   </Badge>
-                  <Badge tone={syncPolicyTone(selectedPhoto.cloudSyncTier)} variant="soft">
-                    {formatSyncPolicyLabel(selectedPhoto.cloudSyncTier)}
-                  </Badge>
-                </DialogTitle>
-                <DialogDescription>
-                  {selectedPhoto.dayKey}{" "}
-                  {formatTimeOfDay(selectedPhoto.creationTs, selectedPhoto.captureTzOffset)} ·{" "}
-                  {selectedPhoto.pixelWidth}×{selectedPhoto.pixelHeight} ·{" "}
-                  {formatBytes(selectedPhoto.origBytes)}
-                  {selectedPhoto.placeLabel ? ` · ${selectedPhoto.placeLabel}` : ""}
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-basalt-layout">
-                <div className="relative overflow-hidden rounded-basalt-md bg-basalt-background">
-                  <PhotoFrame
-                    photo={selectedPhoto}
-                    desiredSize={lightboxSize}
-                    loading="eager"
-                    className="flex max-h-[58vh] min-h-64 items-center justify-center"
-                    imgClassName="max-h-[58vh] w-auto max-w-full object-contain"
-                    showSourceBadge
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
-                  <div className="flex items-center gap-basalt-space-lg">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={selectedIndex <= 0}
-                      onClick={() => {
-                        const prev = photos[selectedIndex - 1];
-                        if (prev) setSelectedPhotoId(prev.localId);
-                      }}
-                    >
-                      <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
-                      上一张
-                    </Button>
-                    <span className="font-mono text-basalt-sm tabular-nums text-basalt-muted-foreground">
-                      {selectedIndex + 1} / {photos.length}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={selectedIndex >= photos.length - 1}
-                      onClick={() => {
-                        const next = photos[selectedIndex + 1];
-                        if (next) setSelectedPhotoId(next.localId);
-                      }}
-                    >
-                      下一张
-                      <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
-                    </Button>
-                  </div>
-
-                  {bridgeOnline && !forceOfflinePreview ? (
-                    <SegmentControl
-                      appearance="surface"
-                      aria-label="灯箱清晰度选择"
-                      value={lightboxSize}
-                      onValueChange={(val) => setLightboxSize(val as DesiredMediaSize)}
-                      options={[
-                        { value: "hd", label: "Bridge 2048px" },
-                        { value: "original", label: "Apple 原图" },
-                      ]}
-                    />
-                  ) : null}
-                </div>
-
-                {selectedPhoto.captionZh ? (
-                  <LayerCard padding="sm">
-                    <p className="text-basalt-base leading-basalt-relaxed text-basalt-foreground">
-                      {selectedPhoto.captionZh}
-                    </p>
-                  </LayerCard>
                 ) : null}
-
-                <div className="flex flex-wrap items-center gap-basalt-space-md">
-                  {(selectedPhoto.faces ?? [])
-                    .filter((f) => f.personLabel)
-                    .map((face) => (
-                      <Badge key={face.id} tone="info" variant="soft">
-                        <Users aria-hidden="true" className="mr-1 size-3" />
-                        {face.personLabel}
-                      </Badge>
-                    ))}
-                  {selectedPhoto.sceneTags.map((tag) => (
-                    <Badge key={tag} tone="neutral" variant="soft">
-                      #{tag}
-                    </Badge>
-                  ))}
-                  {selectedPhoto.qualScore !== null ? (
-                    <Badge tone="neutral" variant="soft">
-                      质检分 {selectedPhoto.qualScore.toFixed(2)}
-                    </Badge>
-                  ) : null}
-                  {selectedPhoto.blurProb !== null ? (
-                    <Badge
-                      tone={selectedPhoto.blurProb >= 0.5 ? "warning" : "success"}
-                      variant="soft"
-                    >
-                      模糊度 {(selectedPhoto.blurProb * 100).toFixed(0)}%
-                    </Badge>
-                  ) : null}
-                </div>
+                {photo.blurProb !== null ? (
+                  <Badge tone={photo.blurProb >= 0.5 ? "warning" : "success"} variant="soft">
+                    模糊度 {(photo.blurProb * 100).toFixed(0)}%
+                  </Badge>
+                ) : null}
               </div>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+            </div>
+          );
+        }}
+      />
     </div>
   );
 }

@@ -918,12 +918,32 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
       if (isOrganizePhotoProtected(photo, verdict)) return;
       setDecisions((prev) => {
         const current = prev[localId] ?? "keep";
+        if (current === "protected") return prev;
         const next: OrganizePhotoDecision = current === "stage_delete" ? "keep" : "stage_delete";
         return { ...prev, [localId]: next };
       });
       markUserEdited();
     },
     [dayBusy, markUserEdited, photos, snapshotMatchesActive, verdictById],
+  );
+
+  const setPhotoDecision = useCallback(
+    (localId: string, target: "keep" | "stage_delete") => {
+      if (dayBusy || !snapshotMatchesActive) return;
+      const photo = photos.find((p) => p.localId === localId);
+      if (!photo) return;
+      const verdict = verdictById.get(localId);
+      if (isOrganizePhotoProtected(photo, verdict)) return;
+      const current = decisions[localId] ?? "keep";
+      if (current === "protected" || current === target) return;
+      setDecisions((prev) => {
+        const prevDec = prev[localId] ?? "keep";
+        if (prevDec === "protected" || prevDec === target) return prev;
+        return { ...prev, [localId]: target };
+      });
+      markUserEdited();
+    },
+    [dayBusy, decisions, markUserEdited, photos, snapshotMatchesActive, verdictById],
   );
 
   const applyAiRecommendations = useCallback(() => {
@@ -2094,6 +2114,7 @@ export function useOrganizeDay(routeDayKey: string | undefined) {
     decisions,
     verdictById,
     togglePhotoDecision,
+    setPhotoDecision,
     applyBurstKeepWinner,
     applyBurstKeepAll,
     applyBurstDeleteAll,

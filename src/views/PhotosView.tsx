@@ -1,35 +1,13 @@
-import {
-  Badge,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  LayerCard,
-  SegmentControl,
-  Spinner,
-  Switch,
-} from "@nocoo/basalt";
+import { Badge, Button, LayerCard, Spinner, Switch } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
-import {
-  BookOpen,
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
-  Heart,
-  MapPin,
-  RefreshCw,
-  WandSparkles,
-  X,
-} from "@nocoo/basalt/icons";
+import { BookOpen, Calendar, Heart, MapPin, RefreshCw, WandSparkles, X } from "@nocoo/basalt/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
+import { ImmersiveLightbox } from "../components/ImmersiveLightbox.tsx";
 import { InfiniteScrollSentinel } from "../components/InfiniteScrollSentinel.tsx";
 import { MasonryGrid, MasonryPhotoCard } from "../components/MasonryPhotoCard.tsx";
 import { MasonryPhotoSkeletonGrid } from "../components/PageSkeletons.tsx";
-import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
   type AlbumPhoto,
   type DaySummary,
@@ -286,13 +264,16 @@ export function PhotosView() {
     return map;
   }, [bridgeFeed.active, cloudAnchorDay, cloudDaysByKey, cloudFallback.days]);
 
-  const pendingAdvanceIndexRef = useRef<number | null>(null);
+  const pendingAdvanceRef = useRef<{
+    readonly fromPhotoId: string;
+    readonly fromIndex: number;
+  } | null>(null);
 
   // Close the full-library lightbox cleanly whenever Bridge goes offline, switches library,
   // completes a snapshot reset/refresh, or the full-library feed becomes inactive.
   useEffect(() => {
     setLightboxState(null);
-    pendingAdvanceIndexRef.current = null;
+    pendingAdvanceRef.current = null;
   }, [bridgeFeed.active, bridgeFeed.bridgeIdentity, bridgeFeed.resetGeneration]);
 
   const lightboxIndex = useMemo(
@@ -307,7 +288,7 @@ export function PhotosView() {
   useEffect(() => {
     if (lightboxPhotoId !== null && lightboxIndex < 0) {
       setLightboxState(null);
-      pendingAdvanceIndexRef.current = null;
+      pendingAdvanceRef.current = null;
     }
   }, [lightboxIndex, lightboxPhotoId]);
 
@@ -333,18 +314,18 @@ export function PhotosView() {
   ]);
 
   useEffect(() => {
-    const pendingIdx = pendingAdvanceIndexRef.current;
-    if (pendingIdx === null) return;
-    if (lightboxIndex < 0) {
-      pendingAdvanceIndexRef.current = null;
+    const pending = pendingAdvanceRef.current;
+    if (pending === null) return;
+    if (lightboxIndex < 0 || lightboxPhotoId !== pending.fromPhotoId) {
+      pendingAdvanceRef.current = null;
       return;
     }
-    if (bridgeFeed.photos.length > pendingIdx + 1) {
-      const next = bridgeFeed.photos[pendingIdx + 1];
-      pendingAdvanceIndexRef.current = null;
+    if (bridgeFeed.photos.length > pending.fromIndex + 1) {
+      const next = bridgeFeed.photos[pending.fromIndex + 1];
+      pendingAdvanceRef.current = null;
       if (next) setLightboxState({ photoId: next.localId, size: "hd" });
     } else if (!bridgeFeed.loading && !bridgeFeed.loadingMore) {
-      pendingAdvanceIndexRef.current = null;
+      pendingAdvanceRef.current = null;
     }
   }, [
     bridgeFeed.error,
@@ -353,11 +334,12 @@ export function PhotosView() {
     bridgeFeed.loadingMore,
     bridgeFeed.photos,
     lightboxIndex,
+    lightboxPhotoId,
   ]);
 
   const advanceLightboxPrev = useCallback(() => {
+    pendingAdvanceRef.current = null;
     if (lightboxIndex <= 0) return;
-    pendingAdvanceIndexRef.current = null;
     const prev = bridgeFeed.photos[lightboxIndex - 1];
     if (prev) setLightboxState({ photoId: prev.localId, size: "hd" });
   }, [bridgeFeed.photos, lightboxIndex]);
@@ -366,12 +348,13 @@ export function PhotosView() {
     if (lightboxIndex < 0) return;
     const immediateNext = bridgeFeed.photos[lightboxIndex + 1];
     if (immediateNext) {
-      pendingAdvanceIndexRef.current = null;
+      pendingAdvanceRef.current = null;
       setLightboxState({ photoId: immediateNext.localId, size: "hd" });
       return;
     }
-    if (bridgeFeed.hasMore) {
-      pendingAdvanceIndexRef.current = lightboxIndex;
+    const current = bridgeFeed.photos[lightboxIndex];
+    if (bridgeFeed.hasMore && current) {
+      pendingAdvanceRef.current = { fromPhotoId: current.localId, fromIndex: lightboxIndex };
       if (bridgeFeed.error) {
         bridgeFeed.retryLoadMore();
       } else {
@@ -380,31 +363,16 @@ export function PhotosView() {
     }
   }, [bridgeFeed, lightboxIndex]);
 
-  useEffect(() => {
-    if (lightboxIndex < 0) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      const target = e.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          target.closest(
-            'input, textarea, select, [role="radiogroup"], [role="slider"], [role="tablist"]',
-          ) !== null)
-      ) {
-        return;
+  const selectLightboxIndex = useCallback(
+    (index: number) => {
+      pendingAdvanceRef.current = null;
+      const target = bridgeFeed.photos[index];
+      if (target) {
+        setLightboxState({ photoId: target.localId, size: "hd" });
       }
-      if (e.key === "ArrowLeft" && lightboxIndex > 0) {
-        e.preventDefault();
-        advanceLightboxPrev();
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        advanceLightboxNext();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [advanceLightboxNext, advanceLightboxPrev, lightboxIndex]);
+    },
+    [bridgeFeed.photos],
+  );
 
   const bridgeHasAnchorDay = useMemo(
     () =>
@@ -707,122 +675,69 @@ export function PhotosView() {
         />
       )}
 
-      {/* Full-Library Lightbox Dialog */}
-      <Dialog
+      {/* Full-Screen Immersive Library Lightbox */}
+      <ImmersiveLightbox
         open={lightboxPhoto !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            pendingAdvanceIndexRef.current = null;
-            setLightboxState(null);
-          }
+        photos={bridgeFeed.photos}
+        currentIndex={lightboxIndex}
+        totalCount={bridgeFeed.totalCount || bridgeFeed.photos.length}
+        hasMore={bridgeFeed.hasMore}
+        loadingMore={bridgeFeed.loadingMore}
+        desiredSize={lightboxSize}
+        showResolutionSwitch={bridgeOnline && !forceOfflinePreview}
+        onDesiredSizeChange={(size) =>
+          setLightboxState((prev) => (prev ? { ...prev, size } : null))
+        }
+        onClose={() => {
+          pendingAdvanceRef.current = null;
+          setLightboxState(null);
         }}
-      >
-        <DialogContent size="xl">
-          {lightboxPhoto ? (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex flex-wrap items-center gap-basalt-space-lg">
-                  <span className="font-mono">{lightboxPhoto.filename}</span>
-                  {lightboxPhoto.isFavorite ? (
-                    <Badge tone="danger" variant="soft">
-                      <Heart aria-hidden="true" className="mr-0.5 size-3" />
-                      收藏
-                    </Badge>
-                  ) : null}
-                  {lightboxPhoto.isScreenshot ? (
-                    <Badge tone="neutral" variant="soft">
-                      截图
-                    </Badge>
-                  ) : null}
-                </DialogTitle>
-                <DialogDescription>
-                  {lightboxPhoto.dayKey}{" "}
-                  {formatTimeOfDay(lightboxPhoto.creationTs, lightboxPhoto.captureTzOffset)} ·{" "}
-                  {lightboxPhoto.pixelWidth}×{lightboxPhoto.pixelHeight}
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-basalt-layout">
-                <div className="relative overflow-hidden rounded-basalt-md bg-basalt-background">
-                  <PhotoFrame
-                    photo={lightboxPhoto}
-                    desiredSize={lightboxSize}
-                    loading="eager"
-                    className="flex max-h-[58vh] min-h-64 items-center justify-center"
-                    imgClassName="max-h-[58vh] w-auto max-w-full object-contain"
-                    showSourceBadge
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
-                  <div className="flex flex-wrap items-center gap-basalt-space-md">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={lightboxIndex <= 0}
-                      onClick={advanceLightboxPrev}
-                    >
-                      <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
-                      上一张
-                    </Button>
-                    <span className="font-mono text-basalt-sm tabular-nums text-basalt-muted-foreground">
-                      {lightboxIndex + 1} /{" "}
-                      {(bridgeFeed.totalCount || bridgeFeed.photos.length).toLocaleString()}
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={
-                        lightboxIndex >= bridgeFeed.photos.length - 1 && !bridgeFeed.hasMore
-                      }
-                      aria-busy={
-                        lightboxIndex >= bridgeFeed.photos.length - 1 && bridgeFeed.loadingMore
-                          ? true
-                          : undefined
-                      }
-                      onClick={advanceLightboxNext}
-                    >
-                      {lightboxIndex >= bridgeFeed.photos.length - 1 && bridgeFeed.loadingMore ? (
-                        <Spinner size="sm" className="mr-1.5" />
-                      ) : null}
-                      下一张
-                      <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
-                    </Button>
-                    <Button asChild size="sm" variant="ghost">
-                      <Link to={`/organize/${lightboxPhoto.dayKey}`}>
-                        <WandSparkles aria-hidden="true" className="mr-1 size-3.5" />
-                        整理这一天
-                      </Link>
-                    </Button>
-                    {mergedDaysByKey[lightboxPhoto.dayKey] ? (
-                      <Button asChild size="sm" variant="ghost">
-                        <Link to={`/day/${lightboxPhoto.dayKey}`}>打开当日剧场</Link>
-                      </Button>
-                    ) : null}
-                  </div>
-
-                  {bridgeOnline && !forceOfflinePreview ? (
-                    <SegmentControl
-                      appearance="surface"
-                      aria-label="灯箱清晰度选择"
-                      value={lightboxSize}
-                      onValueChange={(val) =>
-                        setLightboxState((prev) =>
-                          prev ? { ...prev, size: val as DesiredMediaSize } : null,
-                        )
-                      }
-                      options={[
-                        { value: "hd", label: "Bridge 2048px" },
-                        { value: "original", label: "Apple 原图" },
-                      ]}
-                    />
-                  ) : null}
-                </div>
-              </div>
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+        onPrev={advanceLightboxPrev}
+        onNext={advanceLightboxNext}
+        onSelectIndex={selectLightboxIndex}
+        renderTopMeta={(photo) => (
+          <>
+            <span className="max-w-44 truncate font-mono text-white/95 sm:max-w-64">
+              {photo.filename}
+            </span>
+            <span className="hidden font-mono tabular-nums text-white/65 md:inline">
+              {photo.dayKey} {formatTimeOfDay(photo.creationTs, photo.captureTzOffset)} ·{" "}
+              {photo.pixelWidth}×{photo.pixelHeight}
+            </span>
+            {photo.isFavorite ? (
+              <Badge tone="danger" variant="soft">
+                <Heart aria-hidden="true" className="mr-0.5 size-3" />
+                收藏
+              </Badge>
+            ) : null}
+            {photo.isScreenshot ? (
+              <Badge tone="neutral" variant="soft">
+                截图
+              </Badge>
+            ) : null}
+          </>
+        )}
+        renderBottomBar={(photo) => (
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 backdrop-blur-xl">
+            <Link
+              to={`/organize/${photo.dayKey}`}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-white/25"
+            >
+              <WandSparkles aria-hidden="true" className="size-3.5" />
+              整理这一天
+            </Link>
+            {mergedDaysByKey[photo.dayKey] ? (
+              <Link
+                to={`/day/${photo.dayKey}`}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/85 transition-colors hover:bg-white/20 hover:text-white"
+              >
+                <BookOpen aria-hidden="true" className="size-3.5" />
+                打开当日剧场
+              </Link>
+            ) : null}
+          </div>
+        )}
+      />
     </div>
   );
 }

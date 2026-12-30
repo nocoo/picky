@@ -1,12 +1,8 @@
 import {
   Badge,
   Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   Input,
+  Kbd,
   LayerCard,
   SegmentControl,
   Spinner,
@@ -57,6 +53,7 @@ import {
 } from "@nocoo/basalt/icons";
 import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import { ImmersiveLightbox } from "../components/ImmersiveLightbox.tsx";
 import { MasonryGrid } from "../components/MasonryPhotoCard.tsx";
 import { PhotoFrame } from "../components/PhotoFrame.tsx";
 import {
@@ -68,6 +65,7 @@ import {
 import { resolveCalendarDayStatus } from "../models/calendar.ts";
 import { MAX_DELETE_JOB_BATCH_SIZE } from "../models/curation.ts";
 import { computeMasonryAspectRatio, photoMasonryWeight } from "../models/masonry.ts";
+import type { DesiredMediaSize } from "../models/media-router.ts";
 import {
   type DayContextInfo,
   type DayOrganizeClusterDraft,
@@ -615,7 +613,13 @@ export function OrganizeDayView() {
     readonly filter: "delete" | "keep" | "protected";
     readonly ids: readonly string[];
   } | null>(null);
-  const [inspectPhotoId, setInspectPhotoId] = useState<string | null>(null);
+  const [inspectState, setInspectState] = useState<{
+    readonly photoId: string;
+    readonly size: DesiredMediaSize;
+  } | null>(null);
+  const openInspectPhoto = useCallback((photoId: string) => {
+    setInspectState({ photoId, size: "hd" });
+  }, []);
   const [newTagInput, setNewTagInput] = useState("");
   const [showScenes, setShowScenes] = useState(true);
 
@@ -656,7 +660,7 @@ export function OrganizeDayView() {
   useEffect(() => {
     setFilter("all");
     setFrozenFilterIds(null);
-    setInspectPhotoId(null);
+    setInspectState(null);
   }, [org.activeDayKey]);
 
   const latestComputeSubsetIdsRef = useRef(computeSubsetIds);
@@ -691,9 +695,108 @@ export function OrganizeDayView() {
     return ids.map((id) => photoById.get(id)).filter((p): p is AlbumPhoto => p !== undefined);
   }, [computeSubsetIds, filter, frozenFilterIds, photoById]);
 
-  const inspectPhoto = useMemo(
-    () => (inspectPhotoId ? (org.photos.find((p) => p.localId === inspectPhotoId) ?? null) : null),
-    [inspectPhotoId, org.photos],
+  const inspectPhotos = useMemo((): readonly AlbumPhoto[] => {
+    if (filter === "all") return org.photos;
+    if (filter === "burst") {
+      // Follow visible burst timeline block.photos order so preview matches the rendered grid.
+      const seen = new Set<string>();
+      const out: AlbumPhoto[] = [];
+      for (const block of burstBlocks) {
+        for (const p of block.photos) {
+          if (!seen.has(p.localId)) {
+            seen.add(p.localId);
+            out.push(p);
+          }
+        }
+      }
+      return out;
+    }
+    return frozenFilteredPhotos;
+  }, [burstBlocks, filter, frozenFilteredPhotos, org.photos]);
+
+  const inspectIndex = useMemo(
+    () => (inspectState ? inspectPhotos.findIndex((p) => p.localId === inspectState.photoId) : -1),
+    [inspectPhotos, inspectState],
+  );
+  const inspectPhoto = inspectIndex >= 0 ? (inspectPhotos[inspectIndex] ?? null) : null;
+  const inspectSize: DesiredMediaSize = inspectState?.size ?? "hd";
+
+  // Close inspect lightbox cleanly if active photo leaves current list (e.g. reload/filter change).
+  useEffect(() => {
+    if (inspectState !== null && inspectIndex < 0) {
+      setInspectState(null);
+    }
+  }, [inspectIndex, inspectState]);
+
+  const burstMetaByPhotoId = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        readonly cluster: DayOrganizeClusterDraft;
+        readonly burstIndex: number;
+        readonly position: number;
+        readonly total: number;
+        readonly memberIds: ReadonlySet<string>;
+      }
+    >();
+    const seenClusters = new Set<string>();
+    for (const block of burstBlocks) {
+      if (seenClusters.has(block.cluster.id)) continue;
+      seenClusters.add(block.cluster.id);
+      const memberIds = new Set(block.allClusterPhotos.map((p) => p.localId));
+      block.allClusterPhotos.forEach((p, idx) => {
+        map.set(p.localId, {
+          cluster: block.cluster,
+          burstIndex: block.burstIndex,
+          position: idx + 1,
+          total: block.allClusterPhotos.length,
+          memberIds,
+        });
+      });
+    }
+    return map;
+  }, [burstBlocks]);
+
+  const activeInspectBurst = inspectPhoto
+    ? (burstMetaByPhotoId.get(inspectPhoto.localId) ?? null)
+    : null;
+
+  const selectInspectIndex = useCallback(
+    (index: number) => {
+      const target = inspectPhotos[index];
+      if (target) {
+        setInspectState({ photoId: target.localId, size: "hd" });
+      }
+    },
+    [inspectPhotos],
+  );
+
+  const handleInspectPrev = useCallback(() => {
+    if (inspectIndex <= 0) return;
+    selectInspectIndex(inspectIndex - 1);
+  }, [inspectIndex, selectInspectIndex]);
+
+  const handleInspectNext = useCallback(() => {
+    if (inspectIndex < 0 || inspectIndex >= inspectPhotos.length - 1) return;
+    selectInspectIndex(inspectIndex + 1);
+  }, [inspectIndex, inspectPhotos.length, selectInspectIndex]);
+
+  const handleLightboxKeyDown = useCallback(
+    (event: KeyboardEvent, photo: AlbumPhoto) => {
+      if (event.shiftKey || org.dayBusy) return;
+      const lower = event.key.toLowerCase();
+      if (lower === "k") {
+        event.preventDefault();
+        org.setPhotoDecision(photo.localId, "keep");
+      } else if (lower === "x") {
+        event.preventDefault();
+        org.setPhotoDecision(photo.localId, "stage_delete");
+      } else if (event.key === " ") {
+        event.preventDefault();
+        org.togglePhotoDecision(photo.localId);
+      }
+    },
+    [org],
   );
 
   const goToDay = (targetDay: string) => {
@@ -1081,7 +1184,7 @@ export function OrganizeDayView() {
                       enableWindowing={shouldWindowGrid}
                       disabled={org.dayBusy}
                       onTogglePhoto={org.togglePhotoDecision}
-                      onInspectPhoto={setInspectPhotoId}
+                      onInspectPhoto={openInspectPhoto}
                       onKeepWinner={org.applyBurstKeepWinner}
                       onKeepAll={org.applyBurstKeepAll}
                       onDeleteAll={org.applyBurstDeleteAll}
@@ -1103,7 +1206,7 @@ export function OrganizeDayView() {
                           tzOffsetSec={photoTimeZones[photo.localId] ?? photo.captureTzOffset}
                           disabled={org.dayBusy}
                           onToggle={() => org.togglePhotoDecision(photo.localId)}
-                          onInspect={() => setInspectPhotoId(photo.localId)}
+                          onInspect={() => openInspectPhoto(photo.localId)}
                         />
                       )}
                     />
@@ -1129,7 +1232,7 @@ export function OrganizeDayView() {
                       enableWindowing={shouldWindowGrid}
                       disabled={org.dayBusy}
                       onTogglePhoto={org.togglePhotoDecision}
-                      onInspectPhoto={setInspectPhotoId}
+                      onInspectPhoto={openInspectPhoto}
                       onKeepWinner={org.applyBurstKeepWinner}
                       onKeepAll={org.applyBurstKeepAll}
                       onDeleteAll={org.applyBurstDeleteAll}
@@ -1173,7 +1276,7 @@ export function OrganizeDayView() {
                     tzOffsetSec={photoTimeZones[photo.localId] ?? photo.captureTzOffset}
                     disabled={org.dayBusy}
                     onToggle={() => org.togglePhotoDecision(photo.localId)}
-                    onInspect={() => setInspectPhotoId(photo.localId)}
+                    onInspect={() => openInspectPhoto(photo.localId)}
                   />
                 )}
               />
@@ -1577,71 +1680,306 @@ export function OrganizeDayView() {
         </div>
       )}
 
-      {/* High-Res Photo Inspect Modal */}
-      <Dialog
+      {/* Full-Screen Immersive Triage Lightbox */}
+      <ImmersiveLightbox
         open={inspectPhoto !== null}
-        onOpenChange={(open) => {
-          if (!open) setInspectPhotoId(null);
-        }}
-      >
-        <DialogContent size="xl">
-          {inspectPhoto ? (
+        photos={inspectPhotos}
+        currentIndex={inspectIndex}
+        desiredSize={inspectSize}
+        showResolutionSwitch={org.canUseBridge}
+        onDesiredSizeChange={(size) => setInspectState((prev) => (prev ? { ...prev, size } : null))}
+        onClose={() => setInspectState(null)}
+        onPrev={handleInspectPrev}
+        onNext={handleInspectNext}
+        onSelectIndex={selectInspectIndex}
+        onKeyDown={handleLightboxKeyDown}
+        renderTopMeta={(photo) => {
+          const decision = org.decisions[photo.localId] ?? "keep";
+          const verdict = org.verdictById.get(photo.localId);
+          const isDelete = decision === "stage_delete";
+          const isProtected = decision === "protected";
+          const isRescued = !isDelete && !isProtected && verdict?.recommendedAction === "delete";
+          const place = photoPlaces[photo.localId] ?? photo.placeLabel;
+          const burst = burstMetaByPhotoId.get(photo.localId);
+          const isBurstWinner = burst?.cluster.winnerPhotoId === photo.localId;
+          const isBurstAlt = verdict?.clusterRole === "burst_distinct_alt";
+
+          return (
             <>
-              <DialogHeader>
-                <DialogTitle className="font-mono">{inspectPhoto.filename}</DialogTitle>
-                <DialogDescription>
-                  {inspectPhoto.dayKey}{" "}
-                  {formatTimeOfDay(
-                    inspectPhoto.creationTs,
-                    photoTimeZones[inspectPhoto.localId] ?? inspectPhoto.captureTzOffset,
-                  )}{" "}
-                  · {inspectPhoto.pixelWidth}×{inspectPhoto.pixelHeight}
-                  {photoPlaces[inspectPhoto.localId] || inspectPhoto.placeLabel
-                    ? ` · ${photoPlaces[inspectPhoto.localId] ?? inspectPhoto.placeLabel}`
-                    : ""}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-basalt-layout">
-                <div className="overflow-hidden rounded-basalt-md bg-basalt-background">
-                  <PhotoFrame
-                    photo={inspectPhoto}
-                    desiredSize="hd"
-                    loading="eager"
-                    className="flex max-h-[60vh] min-h-64 items-center justify-center"
-                    imgClassName="max-h-[60vh] w-auto max-w-full object-contain"
-                    showSourceBadge
-                  />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
-                  <p className="text-basalt-sm text-basalt-muted-foreground">
-                    {org.verdictById.get(inspectPhoto.localId)?.reason ?? "未运行 AI 质检"}
-                  </p>
-                  {org.decisions[inspectPhoto.localId] !== "protected" ? (
-                    <Button
-                      size="sm"
-                      disabled={org.dayBusy}
-                      variant={
-                        org.decisions[inspectPhoto.localId] === "stage_delete"
-                          ? "default"
-                          : "destructive"
-                      }
-                      onClick={() => org.togglePhotoDecision(inspectPhoto.localId)}
-                    >
-                      {org.decisions[inspectPhoto.localId] === "stage_delete"
-                        ? "勾回保留这张"
-                        : "标记为待清理"}
-                    </Button>
+              <span className="max-w-44 truncate font-mono text-white/95 sm:max-w-64">
+                {photo.filename}
+              </span>
+              <span className="hidden font-mono tabular-nums text-white/65 md:inline">
+                {photo.dayKey}{" "}
+                {formatTimeOfDay(
+                  photo.creationTs,
+                  photoTimeZones[photo.localId] ?? photo.captureTzOffset,
+                )}{" "}
+                · {photo.pixelWidth}×{photo.pixelHeight}
+              </span>
+              {place ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-white/90">
+                  <MapPin aria-hidden="true" className="size-3 text-basalt-primary" />
+                  {place}
+                </span>
+              ) : null}
+              {isDelete ? (
+                <Badge tone="danger" variant="solid">
+                  <Trash2 aria-hidden="true" className="mr-0.5 size-3" />
+                  待清理
+                </Badge>
+              ) : isProtected ? (
+                <Badge tone="info" variant="soft">
+                  {photo.isFavorite ? (
+                    <Heart aria-hidden="true" className="mr-0.5 size-3" />
                   ) : (
-                    <Badge tone="info" variant="soft">
-                      受保护照片
-                    </Badge>
+                    <Shield aria-hidden="true" className="mr-0.5 size-3" />
                   )}
-                </div>
+                  {photo.isFavorite
+                    ? "收藏保护"
+                    : verdict?.effectiveCategory === "document"
+                      ? "文档保护"
+                      : "受保护"}
+                </Badge>
+              ) : isRescued ? (
+                <Badge tone="success" variant="solid">
+                  <Check aria-hidden="true" className="mr-0.5 size-3" />
+                  已勾回
+                </Badge>
+              ) : (
+                <Badge tone="success" variant="soft">
+                  <Check aria-hidden="true" className="mr-0.5 size-3" />
+                  保留
+                </Badge>
+              )}
+              {burst ? (
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-white/10 px-2 py-0.5 font-mono tabular-nums text-white/90">
+                  <Layers aria-hidden="true" className="size-3 shrink-0 text-basalt-primary" />
+                  连拍 #{burst.burstIndex} · {burst.position}/{burst.total}
+                </span>
+              ) : null}
+              {isBurstWinner ? (
+                <Badge tone="warning" variant="solid">
+                  <Star aria-hidden="true" className="mr-0.5 size-3" />
+                  推荐
+                </Badge>
+              ) : isBurstAlt ? (
+                <Badge tone="info" variant="soft">
+                  备选
+                </Badge>
+              ) : null}
+            </>
+          );
+        }}
+        renderBottomBar={(photo) => {
+          const decision = org.decisions[photo.localId] ?? "keep";
+          const verdict = org.verdictById.get(photo.localId);
+          const isDelete = decision === "stage_delete";
+          const isProtected = decision === "protected";
+          const burst = burstMetaByPhotoId.get(photo.localId);
+
+          let burstKept = 0;
+          let burstDeleted = 0;
+          let burstHasDeletable = false;
+          if (burst) {
+            for (const memberId of burst.memberIds) {
+              const memberDec = org.decisions[memberId] ?? "keep";
+              if (memberDec === "stage_delete") {
+                burstDeleted += 1;
+                burstHasDeletable = true;
+              } else {
+                burstKept += 1;
+                if (memberDec !== "protected") burstHasDeletable = true;
+              }
+            }
+          }
+
+          return (
+            <>
+              {verdict?.reason ? (
+                <p
+                  className={`max-w-3xl truncate text-center text-xs ${
+                    isDelete ? "text-red-300" : "text-white/75"
+                  }`}
+                >
+                  {formatCategoryLabel(verdict.effectiveCategory)} · {verdict.reason}
+                </p>
+              ) : null}
+
+              <div
+                aria-label="预览筛选操作"
+                className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-full border border-white/15 bg-black/75 px-2.5 py-1.5 shadow-2xl backdrop-blur-xl [scrollbar-width:none] sm:flex-wrap sm:justify-center [&::-webkit-scrollbar]:hidden"
+              >
+                {/* Single-photo keep / delete triage */}
+                {!isProtected ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={org.dayBusy}
+                      aria-pressed={!isDelete}
+                      onClick={() => org.setPhotoDecision(photo.localId, "keep")}
+                      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                        !isDelete
+                          ? "bg-emerald-500 text-black shadow-sm"
+                          : "bg-white/10 text-white/90 hover:bg-white/20"
+                      }`}
+                    >
+                      <Check aria-hidden="true" className="size-3.5" />
+                      <span>保留</span>
+                      <Kbd className="border-current/25 bg-black/15 text-[10px] text-current">
+                        K
+                      </Kbd>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={org.dayBusy}
+                      aria-pressed={isDelete}
+                      onClick={() => org.setPhotoDecision(photo.localId, "stage_delete")}
+                      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                        isDelete
+                          ? "bg-red-500 text-white shadow-sm"
+                          : "bg-white/10 text-white/90 hover:bg-red-500/35"
+                      }`}
+                    >
+                      <Trash2 aria-hidden="true" className="size-3.5" />
+                      <span>待清理</span>
+                      <Kbd className="border-current/25 bg-black/15 text-[10px] text-current">
+                        X
+                      </Kbd>
+                    </button>
+                  </>
+                ) : (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-200">
+                    {photo.isFavorite ? (
+                      <Heart aria-hidden="true" className="size-3.5" />
+                    ) : (
+                      <Shield aria-hidden="true" className="size-3.5" />
+                    )}
+                    {photo.isFavorite
+                      ? "收藏保护"
+                      : verdict?.effectiveCategory === "document"
+                        ? "文档保护"
+                        : "受保护"}
+                  </span>
+                )}
+
+                {/* Burst-group triage buttons preserved inside full-screen preview */}
+                {burst ? (
+                  <>
+                    <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+                    <span className="hidden shrink-0 font-mono text-[11px] tabular-nums text-white/65 sm:inline">
+                      本组 留{burstKept}/删{burstDeleted}
+                    </span>
+                    {burst.cluster.winnerPhotoId ? (
+                      <button
+                        type="button"
+                        disabled={org.dayBusy}
+                        onClick={() => org.applyBurstKeepWinner(burst.cluster.id)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-400/30 disabled:cursor-default disabled:opacity-45"
+                      >
+                        <Star aria-hidden="true" className="size-3.5" />
+                        <span>仅留推荐</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={org.dayBusy || burstDeleted === 0}
+                      onClick={() => org.applyBurstKeepAll(burst.cluster.id)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 transition-colors hover:bg-white/20 disabled:cursor-default disabled:opacity-40"
+                    >
+                      <Check aria-hidden="true" className="size-3.5" />
+                      <span>全留</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={org.dayBusy || !burstHasDeletable}
+                      onClick={() => org.applyBurstDeleteAll(burst.cluster.id)}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 transition-colors hover:bg-red-500/35 disabled:cursor-default disabled:opacity-40"
+                    >
+                      <Trash2 aria-hidden="true" className="size-3.5" />
+                      <span>全删</span>
+                    </button>
+                  </>
+                ) : null}
+
+                {/* Day-level reset triage actions */}
+                {org.analysis || org.summaryCounts.deleteCount > 0 ? (
+                  <>
+                    <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+                    {org.analysis ? (
+                      <button
+                        type="button"
+                        disabled={org.dayBusy}
+                        onClick={org.applyAiRecommendations}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"
+                      >
+                        <RotateCcw aria-hidden="true" className="size-3.5" />
+                        <span>恢复 AI 推荐</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={org.dayBusy || org.summaryCounts.deleteCount === 0}
+                      onClick={org.keepAllPhotos}
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"
+                    >
+                      <Check aria-hidden="true" className="size-3.5" />
+                      <span>全部保留</span>
+                    </button>
+                  </>
+                ) : null}
               </div>
             </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+          );
+        }}
+        getFilmstripItemClassName={(photo, _index, isItemActive) => {
+          const decision = org.decisions[photo.localId] ?? "keep";
+          const inActiveBurst = Boolean(activeInspectBurst?.memberIds.has(photo.localId));
+          if (isItemActive) {
+            return decision === "stage_delete"
+              ? "border-red-400"
+              : decision === "protected"
+                ? "border-sky-400"
+                : "border-white";
+          }
+          if (decision === "stage_delete") {
+            return inActiveBurst
+              ? "border-red-400/75 opacity-45 ring-1 ring-amber-300/60"
+              : "border-red-400/60 opacity-45";
+          }
+          if (inActiveBurst) {
+            return "border-amber-300/80 opacity-95";
+          }
+          return "";
+        }}
+        renderFilmstripOverlay={(photo) => {
+          const decision = org.decisions[photo.localId] ?? "keep";
+          const burst = burstMetaByPhotoId.get(photo.localId);
+          const isWinner = burst?.cluster.winnerPhotoId === photo.localId;
+          return (
+            <>
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-x-0 bottom-0 h-1 ${
+                  decision === "stage_delete"
+                    ? "bg-red-500"
+                    : decision === "protected"
+                      ? "bg-sky-400"
+                      : "bg-emerald-400"
+                }`}
+              />
+              {isWinner ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full bg-amber-400 text-black"
+                >
+                  <Star className="size-2.5 fill-current" />
+                </span>
+              ) : null}
+            </>
+          );
+        }}
+      />
     </div>
   );
 }

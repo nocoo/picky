@@ -3786,4 +3786,243 @@ describe("OrganizeDayView single-screen AI workbench", () => {
     await retryView.findByText("2026-12-28 已同步");
     expect(secondCommitPlace).toBe("北京市 · 失败后恢复地点");
   });
+
+  test("opens full-screen immersive preview with horizontal swipe, trackpad wheel, keyboard triage, and burst controls intact", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const exp = nowSec + 300;
+    const baseFetch = makeOrganizeFetch({
+      analyzeResponse: () =>
+        Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalPhotos: 3,
+          analyzedAt: nowSec,
+          triageModel: "gemini-decision-2",
+          storyModel: "auto/gpt-6.1-terra",
+          durationMs: 900,
+          scenesComplete: true,
+          clustersComplete: true,
+          warnings: [],
+          verdicts: [
+            {
+              localId: "P1/L0/001",
+              analyzed: true,
+              recommendedAction: "keep",
+              bucket: "burst",
+              effectiveCategory: "people",
+              reason: "表情自然清晰",
+              clusterId: "burst_full",
+              clusterRole: "burst_best",
+              blurProb: 0.04,
+              pflawProb: null,
+              qualScore: 4.5,
+              categoryProbs: { people: 0.9 },
+            },
+            {
+              localId: "P2/L0/001",
+              analyzed: true,
+              recommendedAction: "delete",
+              bucket: "burst",
+              effectiveCategory: "people",
+              reason: "连拍轻微闭眼",
+              clusterId: "burst_full",
+              clusterRole: "burst_dup_high",
+              blurProb: 0.2,
+              pflawProb: null,
+              qualScore: 1.8,
+              categoryProbs: { people: 0.9 },
+            },
+            {
+              localId: "P3/L0/001",
+              analyzed: true,
+              recommendedAction: "protected",
+              bucket: "daily",
+              effectiveCategory: "daily",
+              reason: "收藏保护",
+              clusterId: null,
+              clusterRole: null,
+              blurProb: 0.05,
+              pflawProb: null,
+              qualScore: 4.2,
+              categoryProbs: { daily: 0.9 },
+            },
+          ],
+          scenes: [],
+          clusters: [
+            {
+              id: "burst_full",
+              kind: "manual_burst",
+              startTs: nowSec - 300,
+              spanSec: 3,
+              photoIds: ["P1/L0/001", "P2/L0/001"],
+              winnerPhotoId: "P1/L0/001",
+              winnerConfidence: 0.94,
+              distinctMulti: 0.2,
+              recommendedKeepCount: 1,
+              stage2Model: "gemini-decision-2",
+            },
+          ],
+          story: {
+            title: "全屏预览测试",
+            body: "测试内容",
+            placeSummary: "北京市 · 大兴区",
+            keyActivities: [],
+            moodTags: [],
+            highlightIds: ["P1/L0/001"],
+            model: "auto/gpt-6.1-terra",
+            tier: "standard",
+          },
+        }),
+    });
+
+    globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/assets/day/2026-12-28")) {
+        return Response.json({
+          dayKey: "2026-12-28",
+          libraryId: "LIB-ORG/L0/040",
+          totalCount: 3,
+          signExp: exp,
+          items: [
+            {
+              localId: "P1/L0/001",
+              filename: "IMG_A1.HEIC",
+              creationTs: nowSec - 300,
+              pixelWidth: 4032,
+              pixelHeight: 3024,
+              isFavorite: false,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: false,
+              canDelete: true,
+              lat: 39.78,
+              lng: 116.44,
+              signedThumbPath: `/assets/P1%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=p1`,
+            },
+            {
+              localId: "P2/L0/001",
+              filename: "IMG_A2.HEIC",
+              creationTs: nowSec - 297,
+              pixelWidth: 4032,
+              pixelHeight: 3024,
+              isFavorite: false,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: false,
+              canDelete: true,
+              lat: 39.78,
+              lng: 116.44,
+              signedThumbPath: `/assets/P2%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=p2`,
+            },
+            {
+              localId: "P3/L0/001",
+              filename: "IMG_FAV.HEIC",
+              creationTs: nowSec - 100,
+              pixelWidth: 3024,
+              pixelHeight: 4032,
+              isFavorite: true,
+              isScreenshot: false,
+              isLivePhoto: false,
+              isUserAdjusted: false,
+              canDelete: false,
+              lat: 39.78,
+              lng: 116.44,
+              signedThumbPath: `/assets/P3%2FL0%2F001/image?size=512&network=0&exp=${exp}&sig=p3`,
+            },
+          ],
+        });
+      }
+      return baseFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    const { container, findByText, getByLabelText, getByRole, queryByRole } = render(
+      <MemoryRouter initialEntries={["/organize/2026-12-28"]}>
+        <BridgeSessionProvider>
+          <Routes>
+            <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+          </Routes>
+        </BridgeSessionProvider>
+      </MemoryRouter>,
+    );
+
+    await findByText("待清理 1");
+
+    // Open full-screen immersive preview on P1 (burst member)
+    fireEvent.click(getByLabelText("查看大图 IMG_A1.HEIC"));
+    const dialog = getByRole("dialog");
+    expect(dialog.getAttribute("data-immersive-lightbox")).toBe("true");
+    expect(dialog.textContent).toContain("1 / 3");
+    expect(dialog.textContent).toContain("连拍 #1");
+    expect(dialog.textContent).toContain("仅留推荐");
+    expect(dialog.textContent).toContain("全留");
+    expect(dialog.textContent).toContain("全删");
+    expect(dialog.textContent).toContain("恢复 AI 推荐");
+
+    // Press X inside preview -> marks P1 stage_delete in place
+    fireEvent.keyDown(window, { key: "x" });
+    expect(
+      container.querySelector('[data-photo-id="P1/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+
+    // Click burst "仅留推荐" inside preview -> restores P1 keep & P2 stage_delete
+    const previewTriageBar = getByLabelText("预览筛选操作");
+    const keepWinnerBtn = Array.from(previewTriageBar.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("仅留推荐"),
+    );
+    expect(keepWinnerBtn).toBeDefined();
+    fireEvent.click(keepWinnerBtn!);
+    expect(
+      container.querySelector('[data-photo-id="P1/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("keep");
+    expect(
+      container.querySelector('[data-photo-id="P2/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("stage_delete");
+
+    // Horizontal pointer swipe LEFT advances to P2
+    const stage = dialog.querySelector('[data-lightbox-stage="true"]') as HTMLElement;
+    fireEvent.pointerDown(stage, {
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      clientX: 400,
+      clientY: 280,
+    });
+    fireEvent.pointerMove(stage, { pointerId: 1, isPrimary: true, clientX: 160, clientY: 284 });
+    fireEvent.pointerUp(stage, { pointerId: 1, isPrimary: true, clientX: 160, clientY: 284 });
+    expect(dialog.textContent).toContain("2 / 3");
+    expect(dialog.textContent).toContain("IMG_A2.HEIC");
+
+    // Press K -> rescues P2 to keep
+    fireEvent.keyDown(window, { key: "k" });
+    expect(
+      container.querySelector('[data-photo-id="P2/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("keep");
+
+    // Press ArrowRight -> moves to protected P3 (favorite protected, K/X cannot delete)
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(dialog.textContent).toContain("3 / 3");
+    expect(dialog.textContent).toContain("收藏保护");
+    fireEvent.keyDown(window, { key: "x" });
+    expect(
+      container.querySelector('[data-photo-id="P3/L0/001"]')?.getAttribute("data-decision"),
+    ).toBe("protected");
+
+    // Escape closes preview cleanly
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(queryByRole("dialog")).toBeNull();
+
+    // Switch to frozen "待清理" filter, restore AI recommendations so P2 is stage_delete,
+    // open full-screen preview on P2, rescue via K -> stays open in place without jumping!
+    fireEvent.click(await findByText("恢复 AI 推荐"));
+    fireEvent.click(await findByText("待清理 1"));
+    fireEvent.click(getByLabelText("查看大图 IMG_A2.HEIC"));
+    const filteredDialog = getByRole("dialog");
+    expect(filteredDialog.textContent).toContain("1 / 1");
+    expect(filteredDialog.textContent).toContain("IMG_A2.HEIC");
+    fireEvent.keyDown(window, { key: "k" });
+    expect(getByRole("dialog").textContent).toContain("IMG_A2.HEIC");
+    expect(getByRole("dialog").textContent).toContain("已勾回");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(queryByRole("dialog")).toBeNull();
+  });
 });

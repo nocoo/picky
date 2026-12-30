@@ -27,6 +27,7 @@ export interface PhotoFrameProps {
   readonly onImageError?: () => void;
   readonly onImageSrcChange?: (src: string | null) => void;
   readonly onImageUnmount?: () => void;
+  readonly onResolvedModeChange?: (mode: ResolvedMediaMode | null) => void;
 }
 
 const BRIDGE_SIGN_WAIT_TIMEOUT_MS = 450;
@@ -77,6 +78,7 @@ export function PhotoFrame({
   onImageError,
   onImageSrcChange,
   onImageUnmount,
+  onResolvedModeChange,
 }: PhotoFrameProps) {
   const {
     session,
@@ -245,6 +247,11 @@ export function PhotoFrame({
       onImageUnmount?.();
     };
   }, [activeSrc, onImageSrcChange, onImageUnmount]);
+
+  const reportedMode: ResolvedMediaMode | null = awaitingBridgeSign ? null : effectiveMode;
+  useEffect(() => {
+    onResolvedModeChange?.(reportedMode);
+  }, [onResolvedModeChange, reportedMode]);
 
   const bridgeReadFallback =
     bridgeOnline &&
