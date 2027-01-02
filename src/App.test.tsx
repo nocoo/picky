@@ -261,6 +261,7 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
 
   test("sidebar and header use the approved transparent logo and Hexly project entry", async () => {
     mockMatchMedia(false);
+    window.history.pushState({}, "", "/?month=2026-12");
     globalThis.fetch = makeStubFetch();
     const { container, findByText } = render(<App />);
     await findByText("带小团子公园散步");
@@ -751,18 +752,23 @@ describe("App shell, bottom-left monitoring footer, breadcrumbs, masonry layout,
     window.history.pushState({}, "", "/?month=2026-12");
     globalThis.fetch = makeStubFetch();
 
-    const { getByLabelText, container, findByText, queryByRole } = render(<App />);
+    const { getByLabelText, container, findByText, getByRole, queryByRole } = render(<App />);
     await findByText("带小团子公园散步");
     const menuBtn = getByLabelText("打开导航菜单");
-    expect(container.querySelectorAll("nav[aria-label='Picky 主导航']").length).toBe(0);
+    expect(menuBtn.className).toContain("md:hidden");
+    expect(queryByRole("dialog")).toBeNull();
+    const desktopSidebar = container.querySelector("[data-basalt-sidebar]");
+    expect(desktopSidebar?.parentElement?.className).toContain("hidden");
+    expect(desktopSidebar?.parentElement?.className).toContain("md:flex");
     expect(container.querySelectorAll("h1").length).toBe(1);
 
     fireEvent.click(menuBtn);
-    const drawer = await findByText("模拟离线");
-    fireEvent.click(drawer);
-    await findByText("恢复 Bridge 直出");
+    const dialog = await waitFor(() => getByRole("dialog"));
+    const drawerToggle = await within(dialog).findByText("模拟离线");
+    fireEvent.click(drawerToggle);
+    await within(dialog).findByText("恢复 Bridge 直出");
 
-    const closeBtn = getByLabelText("Close navigation");
+    const closeBtn = within(dialog).getByLabelText("Close navigation");
     fireEvent.click(closeBtn);
     await waitFor(() => {
       expect(queryByRole("dialog")).toBeNull();

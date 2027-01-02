@@ -54,7 +54,7 @@ function DayPhotoCard({
       <>
         {photo.isFavorite ? (
           <Badge tone="danger" variant="soft">
-            <Heart aria-hidden="true" className="mr-0.5 size-3" />
+            <Heart aria-hidden="true" className="mr-1 size-3" />
             收藏
           </Badge>
         ) : null}
@@ -141,11 +141,11 @@ export function DayTheaterView() {
   const fallbackHeading = dayKey ? formatDayHeading(dayKey) : "单日剧场";
 
   const dayNavActions = (
-    <div className="flex flex-wrap items-center gap-basalt-space-md">
+    <div className="flex flex-wrap items-center gap-basalt-space-lg">
       {detail?.day.dayKey || dayKey ? (
         <Button asChild size="sm" variant="default">
           <Link to={`/organize/${detail?.day.dayKey ?? dayKey}`}>
-            <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+            <WandSparkles aria-hidden="true" />
             AI 整理
           </Link>
         </Button>
@@ -158,7 +158,7 @@ export function DayTheaterView() {
           detail?.navigation.prevDayKey && navigate(`/day/${detail.navigation.prevDayKey}`)
         }
       >
-        <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
+        <ChevronLeft aria-hidden="true" />
         前一天
       </Button>
       <Button
@@ -170,7 +170,7 @@ export function DayTheaterView() {
         }
       >
         后一天
-        <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+        <ChevronRight aria-hidden="true" />
       </Button>
     </div>
   );
@@ -260,14 +260,14 @@ export function DayTheaterView() {
               {day.storyTitle ?? `${day.dayKey} 的这一天`}
             </h2>
             {day.placeSummary ? (
-              <p className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-muted-foreground">
+              <p className="flex items-center gap-basalt-space-lg text-basalt-sm text-basalt-muted-foreground">
                 <MapPin aria-hidden="true" className="size-basalt-icon shrink-0" />
                 <span>{day.placeSummary}</span>
               </p>
             ) : null}
           </div>
 
-          <div className="flex shrink-0 flex-col items-start gap-basalt-space-md lg:items-end">
+          <div className="flex min-w-0 max-w-full shrink-0 flex-col items-start gap-basalt-space-lg lg:items-end">
             <span className="text-basalt-xs text-basalt-muted-foreground">
               云端策略 · 降级即时清理 R2
             </span>
@@ -278,6 +278,7 @@ export function DayTheaterView() {
               value={activePolicyValue}
               onValueChange={(next) => void updateSyncPolicy(next as SyncPolicy)}
               options={DAY_SYNC_POLICY_OPTIONS}
+              className="max-w-full"
             />
           </div>
         </LayerCard.Body>
@@ -292,7 +293,7 @@ export function DayTheaterView() {
 
         {day.keyActivities.length > 0 || day.moodTags.length > 0 || burstClusters.length > 0 ? (
           <LayerCard.Footer className="justify-between gap-basalt-layout-sm">
-            <div className="flex flex-wrap items-center gap-basalt-space-md">
+            <div className="flex flex-wrap items-center gap-basalt-space-lg">
               {day.keyActivities.map((act) => (
                 <Badge key={act} tone="neutral" variant="soft">
                   {act}
@@ -305,9 +306,9 @@ export function DayTheaterView() {
               ))}
             </div>
             {burstClusters.length > 0 ? (
-              <Button asChild size="sm" variant="secondary" className="shrink-0">
+              <Button asChild size="sm" variant="secondary">
                 <Link to={`/curation?day=${day.dayKey}`}>
-                  <Sparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+                  <Sparkles aria-hidden="true" />
                   当日 {burstClusters.length} 组连拍待精选
                 </Link>
               </Button>
@@ -346,14 +347,14 @@ export function DayTheaterView() {
               }
             >
               {scene.storySnippet || scene.decisionTip ? (
-                <LayerCard padding="sm" className="space-y-basalt-space-md">
+                <LayerCard padding="sm" className="space-y-basalt-space-lg">
                   {scene.storySnippet ? (
-                    <p className="max-w-[65ch] text-basalt-base leading-basalt-relaxed text-pretty text-basalt-foreground">
+                    <p className="max-w-prose text-basalt-base leading-basalt-relaxed text-pretty text-basalt-foreground">
                       {scene.storySnippet}
                     </p>
                   ) : null}
                   {scene.decisionTip ? (
-                    <p className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-muted-foreground">
+                    <p className="flex items-center gap-basalt-space-lg text-basalt-sm text-basalt-muted-foreground">
                       <Layers
                         aria-hidden="true"
                         className="size-basalt-icon shrink-0 text-basalt-primary"
@@ -427,7 +428,7 @@ export function DayTheaterView() {
               {photo.pixelWidth}×{photo.pixelHeight} · {formatBytes(photo.origBytes)}
             </span>
             {photo.placeLabel ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-white/90">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[hsl(0_0%_100%/0.12)] px-2 py-1 text-white/90">
                 <MapPin aria-hidden="true" className="size-3 text-basalt-primary" />
                 {photo.placeLabel}
               </span>
@@ -450,13 +451,13 @@ export function DayTheaterView() {
             photo.blurProb !== null;
           if (!hasMeta) return null;
           return (
-            <div className="flex max-w-3xl flex-col items-center gap-1.5 text-center">
+            <div className="flex max-w-3xl flex-col items-center gap-2 text-center">
               {photo.captionZh ? (
                 <p className="line-clamp-2 text-xs leading-relaxed text-white/90">
                   {photo.captionZh}
                 </p>
               ) : null}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 {namedFaces.map((face) => (
                   <Badge key={face.id} tone="info" variant="soft">
                     <Users aria-hidden="true" className="mr-1 size-3" />

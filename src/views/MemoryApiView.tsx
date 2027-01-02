@@ -59,7 +59,7 @@ export function MemoryApiView() {
     <div className="space-y-basalt-layout-lg">
       {!compact ? <PageHeader title="记忆 API" /> : null}
 
-      <div className="flex flex-wrap items-center gap-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
+      <div className="flex flex-wrap items-center gap-basalt-space-lg text-basalt-xs text-basalt-muted-foreground">
         {aliasMode === "external" ? (
           <Badge tone="info" variant="soft">
             <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
@@ -83,6 +83,7 @@ export function MemoryApiView() {
             value={endpoint}
             onValueChange={(val) => setEndpoint(val as MemoryApiEndpoint)}
             options={ENDPOINT_OPTIONS}
+            className="max-w-full"
           />
           <SegmentControl
             appearance="surface"
@@ -90,6 +91,7 @@ export function MemoryApiView() {
             value={aliasMode}
             onValueChange={(val) => setAliasMode(val as AliasMode)}
             options={ALIAS_MODE_OPTIONS}
+            className="max-w-full"
           />
         </LayerCard.Body>
 
@@ -97,20 +99,20 @@ export function MemoryApiView() {
           {endpoint === "day" ? (
             <div className="space-y-basalt-layout">
               <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
-                <Field label="日期" className="flex-1">
+                <Field label="日期" className="min-w-0 flex-1">
                   <Input
                     value={dayKey}
                     onChange={(e) => setDayKey(e.target.value)}
                     placeholder="2026-12-26"
                   />
                 </Field>
-                <Button onClick={executePreview} loading={loading} className="shrink-0">
-                  <Play aria-hidden="true" className="mr-1.5 size-3.5" />
+                <Button onClick={executePreview} loading={loading}>
+                  <Play aria-hidden="true" />
                   运行
                 </Button>
               </div>
               {availableDays.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-basalt-space-md">
+                <div className="flex flex-wrap items-center gap-basalt-space-lg">
                   {availableDays.slice(0, 8).map((d) => (
                     <Button
                       key={d}
@@ -128,14 +130,14 @@ export function MemoryApiView() {
 
           {endpoint === "range" ? (
             <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
-              <Field label="开始" className="flex-1">
+              <Field label="开始" className="min-w-0 flex-1">
                 <Input value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
               </Field>
-              <Field label="结束（≤90 天）" className="flex-1">
+              <Field label="结束（≤90 天）" className="min-w-0 flex-1">
                 <Input value={toDate} onChange={(e) => setToDate(e.target.value)} />
               </Field>
-              <Button onClick={executePreview} loading={loading} className="shrink-0">
-                <Play aria-hidden="true" className="mr-1.5 size-3.5" />
+              <Button onClick={executePreview} loading={loading}>
+                <Play aria-hidden="true" />
                 运行
               </Button>
             </div>
@@ -143,45 +145,45 @@ export function MemoryApiView() {
 
           {endpoint === "on-this-day" ? (
             <div className="flex flex-col gap-basalt-layout sm:flex-row sm:items-end sm:gap-x-basalt-layout-sm">
-              <Field label="月日 (MM-DD)" className="flex-1">
+              <Field label="月日 (MM-DD)" className="min-w-0 flex-1">
                 <Input
                   value={monthDay}
                   onChange={(e) => setMonthDay(e.target.value)}
                   placeholder="12-26"
                 />
               </Field>
-              <Button onClick={executePreview} loading={loading} className="shrink-0">
-                <Play aria-hidden="true" className="mr-1.5 size-3.5" />
+              <Button onClick={executePreview} loading={loading}>
+                <Play aria-hidden="true" />
                 运行
               </Button>
             </div>
           ) : null}
 
           {endpoint === "search" ? (
-            <div className="grid grid-cols-1 gap-basalt-layout sm:grid-cols-[1fr_140px_140px_auto] sm:items-end sm:gap-x-basalt-layout-sm">
-              <Field label="关键词">
+            <div className="grid grid-cols-1 gap-basalt-layout sm:grid-cols-[minmax(0,1fr)_140px_140px_auto] sm:items-end sm:gap-x-basalt-layout-sm">
+              <Field label="关键词" className="min-w-0">
                 <Input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="餐厅 / 公园 / 银杏"
                 />
               </Field>
-              <Field label="分类">
+              <Field label="分类" className="min-w-0">
                 <Input
                   value={searchCategory}
                   onChange={(e) => setSearchCategory(e.target.value)}
                   placeholder="people / food"
                 />
               </Field>
-              <Field label="城市">
+              <Field label="城市" className="min-w-0">
                 <Input
                   value={searchCity}
                   onChange={(e) => setSearchCity(e.target.value)}
                   placeholder="北京"
                 />
               </Field>
-              <Button onClick={executePreview} loading={loading} className="shrink-0">
-                <Play aria-hidden="true" className="mr-1.5 size-3.5" />
+              <Button onClick={executePreview} loading={loading}>
+                <Play aria-hidden="true" />
                 运行
               </Button>
             </div>

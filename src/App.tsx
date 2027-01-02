@@ -78,23 +78,23 @@ function renderNavIcon(icon: NavIconName): ReactNode {
   const cls = "size-basalt-icon-lg shrink-0";
   switch (icon) {
     case "calendar-days":
-      return <CalendarDays aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <CalendarDays aria-hidden="true" className={cls} />;
     case "images":
-      return <Images aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <Images aria-hidden="true" className={cls} />;
     case "book":
-      return <BookOpen aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <BookOpen aria-hidden="true" className={cls} />;
     case "calendar":
-      return <Calendar aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <Calendar aria-hidden="true" className={cls} />;
     case "users":
-      return <Users aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <Users aria-hidden="true" className={cls} />;
     case "wand":
-      return <WandSparkles aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <WandSparkles aria-hidden="true" className={cls} />;
     case "sparkles":
-      return <Sparkles aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <Sparkles aria-hidden="true" className={cls} />;
     case "trash":
-      return <Trash2 aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <Trash2 aria-hidden="true" className={cls} />;
     case "code":
-      return <Code2 aria-hidden="true" className={cls} strokeWidth={1.5} />;
+      return <Code2 aria-hidden="true" className={cls} />;
   }
 }
 
@@ -219,11 +219,11 @@ function SidebarMonitoringCard({
         : "neutral";
 
   const collapsedIcon = forceOfflinePreview ? (
-    <CloudOff aria-hidden="true" strokeWidth={1.5} />
+    <CloudOff aria-hidden="true" />
   ) : bridgeOnline ? (
-    <Laptop aria-hidden="true" strokeWidth={1.5} />
+    <Laptop aria-hidden="true" />
   ) : (
-    <Cloud aria-hidden="true" strokeWidth={1.5} />
+    <Cloud aria-hidden="true" />
   );
 
   const collapsedTooltip = `${bridgeStatusText} · ${cloudStatusText}${envName === "local" ? " · DEV" : ""}`;
@@ -236,7 +236,7 @@ function SidebarMonitoringCard({
       className="space-y-basalt-space-lg"
     >
       <div className="flex items-center justify-between gap-basalt-space-lg">
-        <div className="flex min-w-0 items-center gap-basalt-space-md">
+        <div className="flex min-w-0 items-center gap-basalt-space-lg">
           <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${bridgeDotClass}`} />
           <span className="truncate text-basalt-xs font-semibold text-basalt-foreground">
             {bridgeStatusText}
@@ -250,7 +250,6 @@ function SidebarMonitoringCard({
               disabled={bridgeProbing}
               onClick={() => void refreshBridgeStatus()}
               aria-label="探测本机 Mac Bridge 连接状态"
-              className="size-6 shrink-0 text-basalt-muted-foreground hover:text-basalt-foreground"
             >
               <RefreshCw
                 aria-hidden="true"
@@ -270,8 +269,8 @@ function SidebarMonitoringCard({
         {bridgeDetail}
       </p>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-basalt-space-lg gap-y-basalt-space-md border-t border-basalt-border/50 pt-basalt-space-lg">
-        <div className="flex shrink-0 items-center gap-basalt-space-md">
+      <div className="flex flex-wrap items-center justify-between gap-x-basalt-space-lg gap-y-basalt-space-sm border-t border-basalt-border/50 pt-basalt-space-lg">
+        <div className="flex shrink-0 items-center gap-basalt-space-lg">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${cloudDotClass}`} />
           <span
             className={`whitespace-nowrap text-basalt-xs ${
@@ -293,16 +292,16 @@ function SidebarMonitoringCard({
         variant={forceOfflinePreview ? "secondary" : "outline"}
         onClick={() => setForceOfflinePreview(!forceOfflinePreview)}
         aria-pressed={forceOfflinePreview}
-        className="w-full justify-center"
+        className="w-full"
       >
         {forceOfflinePreview ? (
           <>
-            <Laptop aria-hidden="true" className="mr-1.5 size-3.5" />
+            <Laptop aria-hidden="true" />
             恢复 Bridge 直出
           </>
         ) : (
           <>
-            <CloudOff aria-hidden="true" className="mr-1.5 size-3.5" />
+            <CloudOff aria-hidden="true" />
             模拟离线
           </>
         )}
@@ -398,6 +397,12 @@ export function AppFrame() {
   }, [location.pathname]);
 
   useEffect(() => {
+    if (!compact) {
+      setDrawerOpen(false);
+    }
+  }, [compact]);
+
+  useEffect(() => {
     const controller = new AbortController();
     fetch("/api/live", { signal: controller.signal })
       .then(async (res) => {
@@ -423,31 +428,9 @@ export function AppFrame() {
   return (
     <ViewportProvider value={compact}>
       <SidebarProvider storageKey="picky:sidebar">
-        <AppShell layout="responsive">
+        <AppShell>
           <AppSkipLink href="#main-content">跳到主内容</AppSkipLink>
-          {compact ? (
-            <SidebarDrawer
-              id="picky-navigation"
-              open={drawerOpen}
-              onOpenChange={setDrawerOpen}
-              returnFocusRef={menuButtonRef}
-              title="Picky 主导航"
-              description="选择功能分区"
-            >
-              <Sidebar resizable={false}>
-                <SidebarContent
-                  activeHref={current.href}
-                  isDrawer
-                  userName={userName}
-                  userEmail={userEmail}
-                  live={live}
-                  liveError={liveError}
-                  envName={envName}
-                  onNavigate={() => setDrawerOpen(false)}
-                />
-              </Sidebar>
-            </SidebarDrawer>
-          ) : (
+          <div className="hidden md:flex">
             <Sidebar>
               <SidebarContent
                 activeHref={current.href}
@@ -459,7 +442,28 @@ export function AppFrame() {
                 envName={envName}
               />
             </Sidebar>
-          )}
+          </div>
+          <SidebarDrawer
+            id="picky-navigation"
+            open={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            returnFocusRef={menuButtonRef}
+            title="Picky 主导航"
+            description="选择功能分区"
+          >
+            <Sidebar resizable={false}>
+              <SidebarContent
+                activeHref={current.href}
+                isDrawer
+                userName={userName}
+                userEmail={userEmail}
+                live={live}
+                liveError={liveError}
+                envName={envName}
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </Sidebar>
+          </SidebarDrawer>
           <AppMain id="main-content" tabIndex={-1}>
             <AppHeader
               breadcrumbs={chrome.breadcrumbs.length > 0 ? [...chrome.breadcrumbs] : undefined}
@@ -471,7 +475,9 @@ export function AppFrame() {
                 compact ? (
                   <AppHeaderMenuButton
                     ref={menuButtonRef}
+                    className="md:hidden"
                     label="打开导航菜单"
+                    aria-expanded={drawerOpen}
                     aria-controls="picky-navigation"
                     onClick={() => setDrawerOpen(true)}
                   />
@@ -492,38 +498,36 @@ export function AppFrame() {
                 </>
               }
             />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col px-basalt-space-lg pb-basalt-space-lg md:px-basalt-layout-sm md:pb-basalt-layout-sm">
-              <ContentIsland className="flex flex-col [scrollbar-gutter:stable]">
-                {(live && live.status !== "ok") || liveError ? (
-                  <div className="mb-basalt-layout-lg shrink-0">
-                    <Banner
-                      tone="danger"
-                      size="sm"
-                      title="云端依赖健康告警"
-                      description={
-                        live
-                          ? `D1: ${live.database.connected ? "connected" : "disconnected"} · R2: ${live.media.connected ? "connected" : "disconnected"}`
-                          : (liveError ?? "服务健康探测失败")
-                      }
-                    />
-                  </div>
-                ) : null}
-                <Routes>
-                  <Route path="/" element={<CalendarView />} />
-                  <Route path="/photos" element={<PhotosView />} />
-                  <Route path="/stories" element={<StoriesView />} />
-                  <Route path="/organize" element={<OrganizeDayView />} />
-                  <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
-                  <Route path="/day" element={<DayTheaterView />} />
-                  <Route path="/day/:dayKey" element={<DayTheaterView />} />
-                  <Route path="/people" element={<PeopleView />} />
-                  <Route path="/memories-api" element={<MemoryApiView />} />
-                  <Route path="/curation" element={<CurationView />} />
-                  <Route path="/staging" element={<StagingView />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </ContentIsland>
-            </div>
+            <ContentIsland className="flex flex-col [scrollbar-gutter:stable]">
+              {(live && live.status !== "ok") || liveError ? (
+                <div className="mb-basalt-layout-lg shrink-0">
+                  <Banner
+                    tone="danger"
+                    size="sm"
+                    title="云端依赖健康告警"
+                    description={
+                      live
+                        ? `D1: ${live.database.connected ? "connected" : "disconnected"} · R2: ${live.media.connected ? "connected" : "disconnected"}`
+                        : (liveError ?? "服务健康探测失败")
+                    }
+                  />
+                </div>
+              ) : null}
+              <Routes>
+                <Route path="/" element={<CalendarView />} />
+                <Route path="/photos" element={<PhotosView />} />
+                <Route path="/stories" element={<StoriesView />} />
+                <Route path="/organize" element={<OrganizeDayView />} />
+                <Route path="/organize/:dayKey" element={<OrganizeDayView />} />
+                <Route path="/day" element={<DayTheaterView />} />
+                <Route path="/day/:dayKey" element={<DayTheaterView />} />
+                <Route path="/people" element={<PeopleView />} />
+                <Route path="/memories-api" element={<MemoryApiView />} />
+                <Route path="/curation" element={<CurationView />} />
+                <Route path="/staging" element={<StagingView />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </ContentIsland>
           </AppMain>
         </AppShell>
       </SidebarProvider>

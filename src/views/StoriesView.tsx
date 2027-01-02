@@ -78,7 +78,7 @@ function DayCoverMosaic({ day }: { day: DaySummary }) {
   return (
     <div className="grid w-full grid-cols-2 items-start gap-1 bg-basalt-muted/25 p-1">
       {columns.map((col, colIdx) => (
-        <div key={colIdx} className="flex flex-col gap-1">
+        <div key={colIdx} className="flex min-w-0 flex-col gap-1">
           {col.map((photo) => {
             const ratio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
             return (
@@ -127,15 +127,15 @@ function dayCardWeight(day: DaySummary): number {
 
 function DayMasonryCard({ day }: { day: DaySummary }) {
   return (
-    <LayerCard className="group transition-colors hover:ring-basalt-ring/50">
+    <LayerCard className="group">
       <Link
         to={`/day/${day.dayKey}`}
         aria-label={`打开 ${day.dayKey} 单日剧场`}
         className="relative block focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
       >
         <DayCoverMosaic day={day} />
-        <div className="pointer-events-none absolute top-basalt-space-lg left-basalt-space-lg flex flex-wrap items-center gap-basalt-space-md">
-          <span className="rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground">
+        <div className="pointer-events-none absolute top-basalt-space-lg left-basalt-space-lg flex flex-wrap items-center gap-basalt-space-lg">
+          <span className="rounded-basalt-sm bg-basalt-card/95 px-2 py-1 font-mono text-basalt-xs font-semibold tabular-nums text-basalt-foreground">
             {day.dayKey}
           </span>
           {day.pendingCurationCount > 0 ? (
@@ -145,14 +145,14 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
           ) : null}
         </div>
         <div className="pointer-events-none absolute top-basalt-space-lg right-basalt-space-lg">
-          <span className="rounded-basalt-sm bg-basalt-card/95 px-2 py-0.5 text-basalt-xs font-medium tabular-nums text-basalt-foreground">
+          <span className="rounded-basalt-sm bg-basalt-card/95 px-2 py-1 text-basalt-xs font-medium tabular-nums text-basalt-foreground">
             {day.photoCount} 张
           </span>
         </div>
       </Link>
 
       <LayerCard.Body className="space-y-basalt-space-lg">
-        <div className="flex items-start justify-between gap-basalt-space-md">
+        <div className="flex items-start justify-between gap-basalt-space-lg">
           <Link to={`/day/${day.dayKey}`} className="min-w-0 flex-1">
             <h3 className="line-clamp-1 text-basalt-lg font-semibold text-basalt-foreground transition-colors group-hover:text-basalt-primary">
               {day.storyTitle ?? `${day.dayKey} 的生活记录`}
@@ -192,17 +192,17 @@ function DayMasonryCard({ day }: { day: DaySummary }) {
         ) : null}
       </LayerCard.Body>
 
-      <LayerCard.Footer className="justify-between gap-basalt-space-md">
-        <Button asChild size="sm" variant="ghost" className="shrink-0 whitespace-nowrap px-2">
+      <LayerCard.Footer className="justify-between gap-basalt-space-lg">
+        <Button asChild size="sm" variant="ghost">
           <Link to={`/organize/${day.dayKey}`}>
-            <WandSparkles aria-hidden="true" className="mr-1 size-3.5" />
+            <WandSparkles aria-hidden="true" />
             重新整理
           </Link>
         </Button>
-        <Button asChild size="sm" variant="ghost" className="shrink-0 whitespace-nowrap px-2">
+        <Button asChild size="sm" variant="ghost">
           <Link to={`/day/${day.dayKey}`}>
             进入剧场
-            <ChevronRight aria-hidden="true" className="ml-0.5 size-3.5" />
+            <ChevronRight aria-hidden="true" />
           </Link>
         </Button>
       </LayerCard.Footer>
@@ -248,10 +248,10 @@ export function StoriesView() {
         <PageHeader
           title="每日故事"
           actions={
-            <div className="flex items-center gap-basalt-space-md">
+            <div className="flex items-center gap-basalt-space-lg">
               <Button asChild size="sm" variant="default">
                 <Link to="/organize">
-                  <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+                  <WandSparkles aria-hidden="true" />
                   每日整理
                 </Link>
               </Button>
@@ -326,20 +326,21 @@ export function StoriesView() {
               aria-label="清空搜索词"
               size="icon-sm"
               variant="ghost"
-              className="absolute top-1/2 right-1.5 -translate-y-1/2"
+              className="absolute top-1/2 right-1 -translate-y-1/2"
               onClick={() => setSearchInput("")}
             >
               <X aria-hidden="true" className="size-3.5" />
             </Button>
           ) : null}
         </div>
-        <div className="shrink-0">
+        <div className="min-w-0 max-w-full shrink-0">
           <SegmentControl
             appearance="surface"
             aria-label="云端预览策略筛选"
             value={policyFilter}
             onValueChange={(val) => setPolicyFilter(val as TimelinePolicyFilter)}
             options={POLICY_FILTER_OPTIONS}
+            className="max-w-full"
           />
         </div>
       </LayerCard>
@@ -412,7 +413,7 @@ export function StoriesView() {
                           {d.storyTitle ?? d.placeSummary ?? d.dayKey}
                         </p>
                       </div>
-                      <Button asChild size="sm" variant="ghost" className="shrink-0">
+                      <Button asChild size="sm" variant="ghost">
                         <Link to={`/day/${d.dayKey}`}>打开</Link>
                       </Button>
                     </LayerCard>
@@ -444,7 +445,7 @@ export function StoriesView() {
             <SectionRule
               title={otdCards.title}
               actions={
-                <span className="inline-flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+                <span className="inline-flex items-center gap-2 text-basalt-xs text-basalt-muted-foreground">
                   <Clock aria-hidden="true" className="size-3.5" />
                   同期回忆速览
                 </span>
@@ -458,10 +459,7 @@ export function StoriesView() {
                 }
               >
                 {otdCards.items.slice(0, 3).map((day) => (
-                  <LayerCard
-                    key={day.dayKey}
-                    className="group transition-colors hover:ring-basalt-ring/50"
-                  >
+                  <LayerCard key={day.dayKey} className="group">
                     <Link to={`/day/${day.dayKey}`} className="block">
                       <LayerCard.Body className="flex items-center gap-basalt-layout-sm">
                         {day.highlights[0] ? (
@@ -476,11 +474,11 @@ export function StoriesView() {
                           </div>
                         ) : null}
                         <div className="min-w-0 flex-1 space-y-basalt-space-sm">
-                          <div className="flex items-center gap-basalt-space-md">
+                          <div className="flex flex-wrap items-center gap-x-basalt-space-lg gap-y-1">
                             <span className="font-mono text-basalt-xs font-semibold text-basalt-primary">
                               {formatDayHeading(day.dayKey)}
                             </span>
-                            <span className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
+                            <span className="shrink-0 whitespace-nowrap text-basalt-xs tabular-nums text-basalt-muted-foreground">
                               {day.photoCount} 张
                             </span>
                           </div>

@@ -57,7 +57,7 @@ export function MasonryPhotoSkeletonGrid({
         1 / item.ratio + (withFooter ? 0.65 : captionLines === 1 && !withSubMeta ? 0.34 : 0.42)
       }
       renderItem={(item) => (
-        <LayerCard padding="none" className="overflow-hidden">
+        <LayerCard padding="none">
           <Skeleton
             variant="block"
             width="100%"
@@ -66,7 +66,7 @@ export function MasonryPhotoSkeletonGrid({
             style={{ aspectRatio: String(item.ratio) }}
           />
           <div className="space-y-basalt-space-sm p-basalt-card-sm">
-            <div className="flex items-center justify-between gap-basalt-space-md">
+            <div className="flex items-center justify-between gap-basalt-space-lg">
               <Skeleton width={48} height={12} />
               <Skeleton width={32} height={12} />
             </div>
@@ -79,7 +79,7 @@ export function MasonryPhotoSkeletonGrid({
               {footerMode === "single" ? (
                 <Skeleton variant="block" width="100%" height={28} className="rounded-basalt-sm" />
               ) : footerMode === "readonly" ? (
-                <div className="flex items-center justify-between gap-basalt-space-md py-basalt-space-sm">
+                <div className="flex items-center justify-between gap-basalt-space-lg py-basalt-space-sm">
                   <Skeleton width="62%" height={12} />
                   <Skeleton width={44} height={20} className="rounded-basalt-sm" />
                 </div>
@@ -116,18 +116,18 @@ export function GroupedPhotosSkeleton({ groups = 2 }: { groups?: number }) {
           }
         >
           <div className="space-y-basalt-space-lg">
-            <div className="flex flex-wrap items-center justify-between gap-x-basalt-layout-sm gap-y-basalt-space-md">
+            <div className="flex flex-wrap items-center justify-between gap-x-basalt-layout-sm gap-y-basalt-space-lg">
               <div className="flex flex-wrap items-center gap-x-basalt-space-lg gap-y-basalt-space-sm">
                 <Skeleton width={148} height={20} />
                 <Skeleton width={42} height={14} />
                 <Skeleton width={58} height={20} className="rounded-basalt-full" />
               </div>
-              <div className="flex items-center gap-basalt-space-md">
+              <div className="flex items-center gap-basalt-space-lg">
                 <Skeleton variant="block" width={76} height={28} className="rounded-basalt-sm" />
                 <Skeleton variant="block" width={76} height={28} className="rounded-basalt-sm" />
               </div>
             </div>
-            <div className="flex items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/70 bg-basalt-muted/20 px-basalt-card py-basalt-space-md">
+            <div className="flex items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/70 bg-basalt-muted/20 px-basalt-card py-basalt-space-lg">
               <Skeleton width="42%" height={14} />
               <Skeleton width={52} height={14} />
             </div>
@@ -206,10 +206,10 @@ export function MasonryDaySkeletonGrid({ count = 10 }: { count?: number }) {
       getKey={(item) => item.id}
       getWeight={(item) => (item.isMosaic ? 0.85 : 1 / item.ratio) + 0.85}
       renderItem={(item) => (
-        <LayerCard className="overflow-hidden">
+        <LayerCard>
           {item.isMosaic ? (
             <div className="grid w-full grid-cols-2 items-start gap-1 bg-basalt-muted/25 p-1">
-              <div className="flex flex-col gap-1">
+              <div className="flex min-w-0 flex-col gap-1">
                 <Skeleton
                   variant="block"
                   width="100%"
@@ -225,7 +225,7 @@ export function MasonryDaySkeletonGrid({ count = 10 }: { count?: number }) {
                   style={{ aspectRatio: "0.85" }}
                 />
               </div>
-              <div className="flex flex-col gap-1">
+              <div className="flex min-w-0 flex-col gap-1">
                 <Skeleton
                   variant="block"
                   width="100%"
@@ -252,12 +252,12 @@ export function MasonryDaySkeletonGrid({ count = 10 }: { count?: number }) {
             />
           )}
           <LayerCard.Body className="space-y-basalt-space-lg">
-            <div className="flex items-center justify-between gap-basalt-space-md">
+            <div className="flex items-center justify-between gap-basalt-space-lg">
               <Skeleton width="66%" height={18} />
               <Skeleton width={52} height={18} className="shrink-0 rounded-basalt-full" />
             </div>
             <Skeleton width="52%" height={14} />
-            <div className="space-y-basalt-space-md">
+            <div className="space-y-basalt-space-lg">
               <Skeleton width="100%" height={14} />
               <Skeleton width="84%" height={14} />
             </div>
@@ -266,7 +266,7 @@ export function MasonryDaySkeletonGrid({ count = 10 }: { count?: number }) {
               <Skeleton width={52} height={18} className="rounded-basalt-full" />
             </div>
           </LayerCard.Body>
-          <LayerCard.Footer className="justify-between gap-basalt-space-md">
+          <LayerCard.Footer className="justify-between gap-basalt-space-lg">
             <Skeleton variant="block" width={84} height={28} className="rounded-basalt-sm" />
             <Skeleton variant="block" width={88} height={28} className="rounded-basalt-sm" />
           </LayerCard.Footer>
@@ -289,9 +289,14 @@ export function DayTheaterSkeleton() {
             <Skeleton width="64%" height={24} />
             <Skeleton width="46%" height={14} />
           </div>
-          <div className="flex shrink-0 flex-col items-start gap-basalt-space-md lg:items-end">
-            <Skeleton width={180} height={14} />
-            <Skeleton variant="block" width={240} height={32} className="rounded-basalt-md" />
+          <div className="flex min-w-0 max-w-full shrink-0 flex-col items-start gap-basalt-space-lg lg:items-end">
+            <Skeleton width={180} height={14} className="max-w-full" />
+            <Skeleton
+              variant="block"
+              width={240}
+              height={32}
+              className="max-w-full rounded-basalt-md"
+            />
           </div>
         </LayerCard.Body>
         <LayerCard.Well className="space-y-basalt-space-lg">
@@ -300,7 +305,7 @@ export function DayTheaterSkeleton() {
           <Skeleton width="74%" height={14} />
         </LayerCard.Well>
         <LayerCard.Footer className="justify-between gap-basalt-layout-sm">
-          <div className="flex items-center gap-basalt-space-md">
+          <div className="flex flex-wrap items-center gap-basalt-space-lg">
             <Skeleton width={64} height={20} className="rounded-basalt-full" />
             <Skeleton width={56} height={20} className="rounded-basalt-full" />
             <Skeleton width={56} height={20} className="rounded-basalt-full" />
@@ -310,11 +315,11 @@ export function DayTheaterSkeleton() {
       </LayerCard>
 
       <div className="space-y-basalt-layout">
-        <div className="flex items-center justify-between gap-basalt-space-lg border-b border-basalt-border/60 pb-basalt-space-md">
+        <div className="flex items-center justify-between gap-basalt-space-lg border-b border-basalt-border/60 pb-basalt-space-lg">
           <Skeleton width={192} height={20} />
           <Skeleton width={96} height={14} />
         </div>
-        <LayerCard padding="sm" className="space-y-basalt-space-md">
+        <LayerCard padding="sm" className="space-y-basalt-space-lg">
           <Skeleton width="66%" height={14} />
           <Skeleton width="44%" height={12} />
         </LayerCard>
@@ -340,9 +345,9 @@ export function OrganizeDaySkeleton() {
       <div className="min-w-0 space-y-basalt-layout">
         <LayerCard
           padding="sm"
-          className="flex flex-wrap items-center justify-between gap-basalt-space-md"
+          className="flex flex-wrap items-center justify-between gap-basalt-space-lg"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Skeleton variant="block" width={64} height={28} className="rounded-basalt-sm" />
             <Skeleton variant="block" width={72} height={28} className="rounded-basalt-sm" />
             <Skeleton variant="block" width={68} height={28} className="rounded-basalt-sm" />
@@ -365,7 +370,7 @@ export function OrganizeDaySkeleton() {
                 className="rounded-none"
                 style={{ aspectRatio: String(item.ratio) }}
               />
-              <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <Skeleton width={40} height={12} />
                 <Skeleton width={56} height={12} />
               </div>
@@ -374,40 +379,40 @@ export function OrganizeDaySkeleton() {
         />
       </div>
 
-      <LayerCard>
+      <LayerCard className="min-w-0">
         <LayerCard.Body className="space-y-basalt-layout-sm">
           <div className="flex items-center justify-between gap-2">
             <Skeleton width={72} height={18} />
             <Skeleton width={44} height={20} className="rounded-basalt-full" />
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-basalt-md bg-basalt-muted/40 p-2.5">
+          <div className="grid grid-cols-3 gap-2 rounded-basalt-md bg-basalt-muted/40 p-3">
             {Array.from({ length: 3 }).map((_, idx) => (
-              <div key={idx} className="flex flex-col items-center gap-1.5 py-0.5">
+              <div key={idx} className="flex min-w-0 flex-col items-center gap-2 py-1">
                 <Skeleton width={28} height={20} />
                 <Skeleton width={36} height={12} />
               </div>
             ))}
           </div>
 
-          <div className="space-y-basalt-space-md">
+          <div className="space-y-basalt-space-lg">
             <Skeleton width={36} height={12} />
             <Skeleton variant="block" width="100%" height={36} className="rounded-basalt-md" />
           </div>
-          <div className="space-y-basalt-space-md">
+          <div className="space-y-basalt-space-lg">
             <Skeleton width={44} height={12} />
             <Skeleton variant="block" width="100%" height={36} className="rounded-basalt-md" />
           </div>
-          <div className="space-y-basalt-space-md">
+          <div className="space-y-basalt-space-lg">
             <Skeleton width={36} height={12} />
             <Skeleton variant="block" width="100%" height={92} className="rounded-basalt-md" />
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             <Skeleton width={54} height={20} className="rounded-basalt-full" />
             <Skeleton width={62} height={20} className="rounded-basalt-full" />
             <Skeleton width={48} height={20} className="rounded-basalt-full" />
           </div>
-          <div className="space-y-basalt-space-md border-t border-basalt-border/60 pt-basalt-space-lg">
+          <div className="space-y-basalt-space-lg border-t border-basalt-border/60 pt-basalt-space-lg">
             <Skeleton width={52} height={12} />
             <Skeleton variant="block" width="100%" height={32} className="rounded-basalt-md" />
           </div>
@@ -435,7 +440,7 @@ export function PeopleSkeletonGrid({ count = 3 }: { count?: number }) {
                 height={64}
                 className="shrink-0 rounded-basalt-md"
               />
-              <div className="min-w-0 flex-1 space-y-basalt-space-md">
+              <div className="min-w-0 flex-1 space-y-basalt-space-lg">
                 <div className="flex items-center justify-between gap-basalt-space-lg">
                   <Skeleton width={96} height={20} />
                   <Skeleton
@@ -445,17 +450,17 @@ export function PeopleSkeletonGrid({ count = 3 }: { count?: number }) {
                     className="shrink-0 rounded-basalt-sm"
                   />
                 </div>
-                <div className="flex flex-wrap gap-basalt-space-md">
+                <div className="flex flex-wrap gap-basalt-space-lg">
                   <Skeleton width={76} height={20} className="rounded-basalt-full" />
                   <Skeleton width={76} height={20} className="rounded-basalt-full" />
                   <Skeleton width={64} height={20} className="rounded-basalt-full" />
                 </div>
-                <Skeleton width={144} height={14} />
+                <Skeleton width={144} height={14} className="max-w-full" />
               </div>
             </div>
-            <div className="grid grid-cols-2 items-start gap-basalt-space-md">
+            <div className="grid grid-cols-2 items-start gap-basalt-space-lg">
               {PEOPLE_WATERFALL_COLUMNS.map((col, colIdx) => (
-                <div key={colIdx} className="flex flex-col gap-basalt-space-md">
+                <div key={colIdx} className="flex min-w-0 flex-col gap-basalt-space-lg">
                   {col.map((ratio, photoIdx) => (
                     <Skeleton
                       key={photoIdx}
@@ -501,11 +506,11 @@ export function CurationDarkroomSkeleton() {
         </div>
       </LayerCard>
 
-      <LayerCard className="overflow-hidden">
-        <div className="h-[380px] w-full md:h-[460px]">
+      <LayerCard>
+        <div className="h-96 w-full border-b border-basalt-border md:h-112">
           <Skeleton variant="block" width="100%" height="100%" className="rounded-none" />
         </div>
-        <LayerCard.Body className="border-t border-basalt-border">
+        <LayerCard.Body>
           <MasonryGrid
             items={filmstripItems}
             variant="action"
@@ -520,7 +525,7 @@ export function CurationDarkroomSkeleton() {
                   className="rounded-none"
                   style={{ aspectRatio: String(item.ratio) }}
                 />
-                <div className="flex items-center justify-between gap-basalt-space-sm bg-basalt-card px-basalt-space-lg py-basalt-space-md">
+                <div className="flex items-center justify-between gap-basalt-space-sm bg-basalt-card px-basalt-space-lg py-basalt-space-lg">
                   <Skeleton width={38} height={14} />
                   <Skeleton variant="block" width={48} height={28} className="rounded-basalt-sm" />
                 </div>
@@ -529,12 +534,17 @@ export function CurationDarkroomSkeleton() {
           />
         </LayerCard.Body>
         <LayerCard.Footer className="justify-between gap-basalt-layout-sm">
-          <div className="flex items-center gap-basalt-space-md">
+          <div className="flex flex-wrap items-center gap-basalt-space-lg">
             <Skeleton variant="block" width={64} height={28} className="rounded-basalt-sm" />
             <Skeleton variant="block" width={76} height={28} className="rounded-basalt-sm" />
             <Skeleton variant="block" width={104} height={28} className="rounded-basalt-sm" />
           </div>
-          <Skeleton variant="block" width={192} height={34} className="rounded-basalt-md" />
+          <Skeleton
+            variant="block"
+            width={192}
+            height={34}
+            className="max-w-full rounded-basalt-md"
+          />
         </LayerCard.Footer>
       </LayerCard>
     </div>
@@ -561,12 +571,12 @@ export function JsonResponseSkeleton() {
         />
       </div>
       <div className="flex py-basalt-panel-y">
-        <div className="flex shrink-0 flex-col gap-basalt-space-md border-r border-basalt-border px-basalt-row-x">
+        <div className="flex shrink-0 flex-col gap-basalt-space-lg border-r border-basalt-border px-basalt-row-x">
           {JSON_LINE_WIDTHS.map((_, idx) => (
             <Skeleton key={idx} width={20} height={14} />
           ))}
         </div>
-        <div className="flex min-w-0 flex-1 flex-col gap-basalt-space-md px-basalt-panel-x">
+        <div className="flex min-w-0 flex-1 flex-col gap-basalt-space-lg px-basalt-panel-x">
           {JSON_LINE_WIDTHS.map((widthPct, idx) => (
             <Skeleton key={idx} width={widthPct} height={14} />
           ))}

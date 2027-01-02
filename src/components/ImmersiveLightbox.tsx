@@ -213,7 +213,7 @@ const LightboxFilmstrip = memo(function LightboxFilmstrip({
   return (
     <div
       aria-label="照片胶片条"
-      className="flex max-w-full items-center gap-1.5 overflow-x-auto px-2 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      className="flex max-w-full items-center gap-2 overflow-x-auto px-2 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {items.map(({ photo, index }) => {
         const isItemActive = index === currentIndex;
@@ -226,9 +226,9 @@ const LightboxFilmstrip = memo(function LightboxFilmstrip({
             aria-label={`跳转到第 ${index + 1} 张 ${photo.filename ?? photo.localId}`}
             aria-current={isItemActive ? "true" : undefined}
             onClick={() => onSelectIndex(index)}
-            className={`relative shrink-0 cursor-pointer overflow-hidden rounded-md border-2 bg-white/5 transition-all focus-visible:outline-2 focus-visible:outline-white ${
+            className={`relative shrink-0 cursor-pointer overflow-hidden rounded-basalt-sm border-2 bg-[hsl(0_0%_100%/0.06)] transition-all focus-visible:outline-2 focus-visible:outline-white ${
               isItemActive
-                ? "h-11 w-11 scale-105 border-white shadow-[0_0_0_1px_rgba(255,255,255,0.45)] sm:h-12 sm:w-12"
+                ? "h-11 w-11 scale-105 border-white ring-1 ring-white/45 sm:h-12 sm:w-12"
                 : "h-9 w-9 border-white/15 opacity-70 hover:border-white/45 hover:opacity-100 sm:h-10 sm:w-10"
             } ${customClass}`}
           >
@@ -1085,7 +1085,7 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
       data-immersive-lightbox="true"
       data-chrome-visible={chromeVisible ? "true" : "false"}
       style={{ backgroundColor: "rgba(6, 7, 10, 1)" }}
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden text-white outline-none select-none"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden pt-basalt-safe-top pr-basalt-safe-right pb-basalt-safe-bottom pl-basalt-safe-left text-white outline-none select-none"
     >
       {/* Top HUD bar: participates in flex flow when visible so it NEVER occludes photos on compact screens */}
       <header
@@ -1094,12 +1094,12 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
         aria-hidden={!chromeVisible}
         className={
           chromeVisible
-            ? "z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:flex-nowrap sm:gap-3 sm:px-6 sm:py-3"
+            ? "z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-6 sm:py-3"
             : "pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-3 px-6 py-3 opacity-0"
         }
       >
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-white/85">
-          <span className="shrink-0 rounded-full border border-white/15 bg-white/10 px-2.5 py-0.5 font-mono text-xs font-medium tabular-nums text-white">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/85">
+          <span className="shrink-0 rounded-full border border-white/15 bg-[hsl(0_0%_100%/0.1)] px-3 py-1 font-mono text-xs font-medium tabular-nums text-white">
             {currentIndex + 1} / {effectiveTotal.toLocaleString()}
           </span>
           {renderTopMeta ? (
@@ -1111,9 +1111,9 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
           {degradedLabel ? (
-            <span className="rounded-full border border-amber-400/35 bg-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+            <span className="rounded-full border border-basalt-warning-solid/40 bg-basalt-warning-solid/20 px-2 py-1 text-basalt-xs font-medium text-white">
               {degradedLabel}
             </span>
           ) : null}
@@ -1123,7 +1123,7 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
               role="radiogroup"
               aria-label="灯箱清晰度选择"
               onKeyDown={handleResolutionKeyDown}
-              className="inline-flex items-center rounded-full border border-white/15 bg-white/10 p-0.5"
+              className="inline-flex items-center rounded-full border border-white/15 bg-[hsl(0_0%_100%/0.1)] p-1"
             >
               {(
                 [
@@ -1141,8 +1141,10 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
                     aria-checked={selected}
                     tabIndex={selected ? 0 : -1}
                     onClick={() => onDesiredSizeChange(opt.value)}
-                    className={`cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white ${
-                      selected ? "bg-white text-black" : "text-white/75 hover:text-white"
+                    className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+                      selected
+                        ? "bg-[hsl(0_0%_100%)] text-[hsl(0_0%_0%)]"
+                        : "text-white/75 hover:text-white"
                     }`}
                   >
                     {opt.label}
@@ -1160,8 +1162,8 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
             onClick={toggleZoom}
             className={`flex size-8 cursor-pointer items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-white sm:size-9 ${
               zoomed
-                ? "border-white/40 bg-white text-black"
-                : "border-white/15 bg-white/10 text-white/85 hover:border-white/30 hover:bg-white/20 hover:text-white"
+                ? "border-white/40 bg-[hsl(0_0%_100%)] text-[hsl(0_0%_0%)]"
+                : "border-white/15 bg-[hsl(0_0%_100%/0.1)] text-white/85 hover:border-white/30 hover:bg-[hsl(0_0%_100%/0.2)] hover:text-white"
             }`}
           >
             {zoomed ? (
@@ -1176,7 +1178,7 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
             aria-label={chromeVisible ? "纯享模式" : "显示界面"}
             title="纯享模式 (I)"
             onClick={() => setChromeVisible((v) => !v)}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/10 text-white/85 transition-colors hover:border-white/30 hover:bg-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:size-9"
+            className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[hsl(0_0%_100%/0.1)] text-white/85 transition-colors hover:border-white/30 hover:bg-[hsl(0_0%_100%/0.2)] hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:size-9"
           >
             {chromeVisible ? (
               <EyeOff aria-hidden="true" className="size-4" />
@@ -1190,7 +1192,7 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
             aria-label="关闭预览"
             title="关闭预览 (Esc)"
             onClick={onClose}
-            className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-white/10 text-white/90 transition-colors hover:border-white/30 hover:bg-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:size-9"
+            className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[hsl(0_0%_100%/0.1)] text-white/90 transition-colors hover:border-white/30 hover:bg-[hsl(0_0%_100%/0.2)] hover:text-white focus-visible:outline-2 focus-visible:outline-white sm:size-9"
           >
             <X aria-hidden="true" className="size-4" />
           </button>
@@ -1258,7 +1260,7 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
             disabled={!canPrev}
             aria-label="上一张"
             onClick={() => navigateByDelta(-1)}
-            className={`absolute top-1/2 left-2 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 backdrop-blur-md transition-all hover:border-white/30 hover:bg-black/80 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-0 sm:left-4 sm:size-11 ${
+            className={`absolute top-1/2 left-2 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[hsl(0_0%_0%/0.68)] text-white/90 transition-all hover:border-white/30 hover:bg-[hsl(0_0%_0%/0.85)] hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-0 sm:left-4 sm:size-11 ${
               chromeVisible ? "opacity-100" : "pointer-events-none opacity-0"
             }`}
           >
@@ -1277,7 +1279,7 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
             aria-label="下一张"
             aria-busy={currentIndex >= photos.length - 1 && loadingMore ? true : undefined}
             onClick={() => navigateByDelta(1)}
-            className={`absolute top-1/2 right-2 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 backdrop-blur-md transition-all hover:border-white/30 hover:bg-black/80 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-0 sm:right-4 sm:size-11 ${
+            className={`absolute top-1/2 right-2 z-20 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[hsl(0_0%_0%/0.68)] text-white/90 transition-all hover:border-white/30 hover:bg-[hsl(0_0%_0%/0.85)] hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:pointer-events-none disabled:opacity-0 sm:right-4 sm:size-11 ${
               chromeVisible ? "opacity-100" : "pointer-events-none opacity-0"
             }`}
           >
@@ -1297,12 +1299,12 @@ export function ImmersiveLightbox<T extends LightboxPhotoItem>({
         aria-hidden={!chromeVisible}
         className={
           chromeVisible
-            ? "z-30 flex shrink-0 flex-col items-center gap-2 px-3 pt-2 pb-3 sm:px-6 sm:pb-3.5"
-            : "pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-6 pb-3.5 opacity-0"
+            ? "z-30 flex shrink-0 flex-col items-center gap-2 px-3 pt-2 pb-3 sm:px-6 sm:pb-4"
+            : "pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-6 pb-4 opacity-0"
         }
       >
         {renderBottomBar ? (
-          <div className="flex w-full max-w-5xl flex-col items-center gap-1.5">
+          <div className="flex w-full max-w-5xl flex-col items-center gap-2">
             {renderBottomBar(currentPhoto)}
           </div>
         ) : null}

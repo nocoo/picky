@@ -27,7 +27,7 @@
     "db:migrate:prod": "cf d1 migrations apply c2d4d492-855a-465d-af65-d6b7f697b0fa --dir worker/migrations"
   },
   "dependencies": {
-    "@nocoo/basalt": "3.10.0",
+    "@nocoo/basalt": "^3.10.5",
     "clsx": "^2.1.1",
     "jose": "6.3.1",
     "react": "19.3.1",

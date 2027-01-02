@@ -101,7 +101,7 @@ function TopicPhotoGrid({
             <>
               {photo.isProtected ? (
                 <Badge tone="info" variant="soft">
-                  <ShieldCheck aria-hidden="true" className="mr-0.5 size-3" />
+                  <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
                   受保护
                 </Badge>
               ) : null}
@@ -128,7 +128,7 @@ function TopicPhotoGrid({
           );
 
           const footer = readOnly ? (
-            <div className="flex items-center justify-between gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+            <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
               <span className="truncate">
                 {photo.isFavorite
                   ? "红心收藏保护"
@@ -144,7 +144,6 @@ function TopicPhotoGrid({
                   variant="ghost"
                   disabled={submitting}
                   onClick={() => onToggleFavorite(photo.localId, false, photo.decisionVersion ?? 1)}
-                  className="shrink-0 whitespace-nowrap px-2"
                 >
                   取消收藏
                 </Button>
@@ -156,7 +155,6 @@ function TopicPhotoGrid({
                 size="sm"
                 variant={photo.decision === "keep" ? "secondary" : "ghost"}
                 disabled={submitting}
-                className="shrink-0 whitespace-nowrap px-2"
                 onClick={() =>
                   onDecide(
                     photo.localId,
@@ -182,7 +180,6 @@ function TopicPhotoGrid({
                 size="sm"
                 variant={photo.decision === "stage_delete" ? "destructive" : "secondary"}
                 disabled={submitting}
-                className="shrink-0 whitespace-nowrap px-2"
                 onClick={() =>
                   onDecide(
                     photo.localId,
@@ -604,11 +601,11 @@ export function CurationView() {
         disabled={undoStack.length === 0 || submitting}
         onClick={() => void undoLastAction()}
       >
-        <RotateCcw aria-hidden="true" className="mr-1.5 size-3.5" />
+        <RotateCcw aria-hidden="true" />
         撤销 ({undoStack.length})
       </Button>
       <Button size="sm" variant="secondary" disabled={submitting} onClick={refresh}>
-        <RefreshCw aria-hidden="true" className="mr-1.5 size-3.5" />
+        <RefreshCw aria-hidden="true" />
         刷新
       </Button>
     </div>
@@ -663,6 +660,7 @@ export function CurationView() {
           value={activeTab}
           onValueChange={(val) => setActiveTab(val as CurationTab)}
           options={tabOptions}
+          className="max-w-full"
         />
       </div>
 
@@ -730,14 +728,14 @@ export function CurationView() {
                 </Badge>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="ghost"
                   disabled={submitting || activeClusterIndex <= 0}
                   onClick={() => selectClusterByIndex(activeClusterIndex - 1)}
                 >
-                  <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
+                  <ChevronLeft aria-hidden="true" />
                   上一组
                 </Button>
                 <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
@@ -750,7 +748,7 @@ export function CurationView() {
                   onClick={() => selectClusterByIndex(activeClusterIndex + 1)}
                 >
                   下一组
-                  <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+                  <ChevronRight aria-hidden="true" />
                 </Button>
                 {queue?.pagination?.hasMoreClusters ? (
                   <Button
@@ -770,7 +768,7 @@ export function CurationView() {
             <LayerCard>
               <div
                 ref={stageRef}
-                className="relative flex h-[380px] items-center justify-center overflow-hidden bg-basalt-muted/60 dark:bg-basalt-background md:h-[460px]"
+                className="relative flex h-96 items-center justify-center overflow-hidden border-b border-basalt-border bg-basalt-muted/60 dark:bg-basalt-background md:h-112"
               >
                 <div
                   aria-hidden={effectiveBlinkActive}
@@ -828,90 +826,89 @@ export function CurationView() {
                   </div>
                 ) : null}
 
-                {/* Top-left Status Overlay */}
-                <div className="pointer-events-none absolute top-basalt-card-sm left-basalt-card-sm z-20 flex flex-wrap items-center gap-basalt-space-md">
-                  <Badge tone="neutral" variant="soft">
-                    #{displayedMember.rankOrder} · {displayedMember.photo.filename}
-                  </Badge>
-                  {displayedMember.isProtected ? (
-                    <Badge tone="info" variant="soft">
-                      <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
-                      自动保护 · 锁定保留
+                {/* Top Status & Controls Overlay (wraps cleanly on narrow mobile without overlapping) */}
+                <div className="pointer-events-none absolute inset-x-basalt-card-sm top-basalt-card-sm z-20 flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-basalt-space-lg">
+                    <Badge tone="neutral" variant="soft">
+                      #{displayedMember.rankOrder} · {displayedMember.photo.filename}
                     </Badge>
-                  ) : keepIds.has(displayedMember.photoId) ? (
-                    <Badge tone="success" variant="soft">
-                      <Check aria-hidden="true" className="mr-1 size-3" />
-                      已选保留
-                    </Badge>
-                  ) : (
-                    <Badge tone="warning" variant="soft">
-                      <Trash2 aria-hidden="true" className="mr-1 size-3" />
-                      待移入最近删除
-                    </Badge>
-                  )}
-                  {effectiveBlinkActive ? (
-                    <Badge tone="info" variant="soft">
-                      <Eye aria-hidden="true" className="mr-1 size-3" />
-                      Blink Diff 对比帧 (#{blinkPartnerIndex + 1})
-                    </Badge>
-                  ) : null}
-                  {loupeEnabled ? (
-                    <Badge tone="info" variant="soft">
-                      {displayedLoupe.isTrueOneToOne
-                        ? "1:1 像素放大"
-                        : `${displayedLoupe.scale}× 细节放大`}{" "}
-                      {displayedLoupe.hasFaceTarget ? "· 自动居中主脸" : "· 居中"}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                {/* Top-right Loupe & Blink Diff Controls */}
-                <div className="absolute top-basalt-card-sm right-basalt-card-sm z-20 flex flex-wrap items-center justify-end gap-basalt-space-md">
-                  <Button
-                    size="sm"
-                    variant={loupeEnabled ? "default" : "secondary"}
-                    onClick={() => setLoupeEnabled((v) => !v)}
-                  >
-                    {loupeEnabled ? (
-                      <ZoomOut aria-hidden="true" className="mr-1 size-3.5" />
+                    {displayedMember.isProtected ? (
+                      <Badge tone="info" variant="soft">
+                        <ShieldCheck aria-hidden="true" className="mr-1 size-3" />
+                        自动保护 · 锁定保留
+                      </Badge>
+                    ) : keepIds.has(displayedMember.photoId) ? (
+                      <Badge tone="success" variant="soft">
+                        <Check aria-hidden="true" className="mr-1 size-3" />
+                        已选保留
+                      </Badge>
                     ) : (
-                      <ZoomIn aria-hidden="true" className="mr-1 size-3.5" />
+                      <Badge tone="warning" variant="soft">
+                        <Trash2 aria-hidden="true" className="mr-1 size-3" />
+                        待移入最近删除
+                      </Badge>
                     )}
-                    1:1 放大 <Kbd className="ml-1">Z</Kbd>
-                  </Button>
-                  {blinkPartnerMember ? (
+                    {effectiveBlinkActive ? (
+                      <Badge tone="info" variant="soft">
+                        <Eye aria-hidden="true" className="mr-1 size-3" />
+                        Blink Diff 对比帧 (#{blinkPartnerIndex + 1})
+                      </Badge>
+                    ) : null}
+                    {loupeEnabled ? (
+                      <Badge tone="info" variant="soft">
+                        {displayedLoupe.isTrueOneToOne
+                          ? "1:1 像素放大"
+                          : `${displayedLoupe.scale}× 细节放大`}{" "}
+                        {displayedLoupe.hasFaceTarget ? "· 自动居中主脸" : "· 居中"}
+                      </Badge>
+                    ) : null}
+                  </div>
+
+                  <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-basalt-space-lg">
                     <Button
                       size="sm"
-                      variant={effectiveBlinkActive ? "default" : "secondary"}
-                      disabled={!blinkPartnerReady}
-                      onClick={() => setBlinkActive((v) => !v)}
+                      variant={loupeEnabled ? "default" : "secondary"}
+                      onClick={() => setLoupeEnabled((v) => !v)}
                     >
-                      <Eye aria-hidden="true" className="mr-1 size-3.5" />
-                      {blinkPartnerReady ? "Blink Diff" : "预加载对比帧"}{" "}
-                      <Kbd className="ml-1">B</Kbd>
+                      {loupeEnabled ? (
+                        <ZoomOut aria-hidden="true" />
+                      ) : (
+                        <ZoomIn aria-hidden="true" />
+                      )}
+                      1:1 放大 <Kbd>Z</Kbd>
                     </Button>
-                  ) : null}
-                  <Button
-                    size="sm"
-                    variant={displayedMember.photo.isFavorite ? "default" : "secondary"}
-                    disabled={submitting}
-                    onClick={() =>
-                      void toggleFavorite(
-                        displayedMember.photoId,
-                        !displayedMember.photo.isFavorite,
-                        displayedMember.photo.decisionVersion ?? 1,
-                      )
-                    }
-                  >
-                    <Heart aria-hidden="true" className="mr-1 size-3.5" />
-                    {displayedMember.photo.isFavorite ? "已收藏" : "收藏"}{" "}
-                    <Kbd className="ml-1">F</Kbd>
-                  </Button>
+                    {blinkPartnerMember ? (
+                      <Button
+                        size="sm"
+                        variant={effectiveBlinkActive ? "default" : "secondary"}
+                        disabled={!blinkPartnerReady}
+                        onClick={() => setBlinkActive((v) => !v)}
+                      >
+                        <Eye aria-hidden="true" />
+                        {blinkPartnerReady ? "Blink Diff" : "预加载对比帧"} <Kbd>B</Kbd>
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant={displayedMember.photo.isFavorite ? "default" : "secondary"}
+                      disabled={submitting}
+                      onClick={() =>
+                        void toggleFavorite(
+                          displayedMember.photoId,
+                          !displayedMember.photo.isFavorite,
+                          displayedMember.photo.decisionVersion ?? 1,
+                        )
+                      }
+                    >
+                      <Heart aria-hidden="true" />
+                      {displayedMember.photo.isFavorite ? "已收藏" : "收藏"} <Kbd>F</Kbd>
+                    </Button>
+                  </div>
                 </div>
               </div>
 
               {/* Filmstrip Multi-Keep Waterfall */}
-              <LayerCard.Body className="border-t border-basalt-border">
+              <LayerCard.Body>
                 <MasonryGrid
                   items={members}
                   variant="action"
@@ -951,7 +948,7 @@ export function CurationView() {
                             className="size-full"
                             imgClassName="size-full object-contain"
                           />
-                          <span className="absolute top-basalt-space-sm left-basalt-space-sm rounded-basalt-xs bg-basalt-card/95 px-1.5 py-0.5 font-mono text-basalt-xs font-semibold text-basalt-foreground">
+                          <span className="absolute top-basalt-space-sm left-basalt-space-sm rounded-basalt-xs bg-basalt-card/95 px-2 py-1 font-mono text-basalt-xs font-semibold text-basalt-foreground">
                             {idx + 1}
                           </span>
                           {member.recommendedKeep ? (
@@ -962,7 +959,7 @@ export function CurationView() {
                             </span>
                           ) : null}
                         </button>
-                        <div className="flex items-center justify-between gap-basalt-space-sm bg-basalt-card px-basalt-space-lg py-basalt-space-md">
+                        <div className="flex items-center justify-between gap-basalt-space-sm bg-basalt-card px-basalt-space-lg py-basalt-space-lg">
                           <span className="truncate text-basalt-xs tabular-nums text-basalt-muted-foreground">
                             {member.choiceProb !== null
                               ? `${Math.round(member.choiceProb * 100)}%`
@@ -975,7 +972,6 @@ export function CurationView() {
                             variant={isKept ? "secondary" : "ghost"}
                             disabled={member.isProtected || submitting}
                             onClick={() => toggleIndexKeep(idx)}
-                            className="px-2"
                           >
                             {member.isProtected ? "受保护" : isKept ? "保留" : "待删"}
                           </Button>
@@ -988,14 +984,14 @@ export function CurationView() {
 
               {/* Action & Shortcut Bar */}
               <LayerCard.Footer className="justify-between gap-basalt-layout-sm">
-                <div className="flex flex-wrap items-center gap-basalt-space-md">
+                <div className="flex flex-wrap items-center gap-basalt-space-lg">
                   <Button
                     size="sm"
                     variant="secondary"
                     disabled={submitting}
                     onClick={applyKeepAll}
                   >
-                    全留 <Kbd className="ml-1">A</Kbd>
+                    全留 <Kbd>A</Kbd>
                   </Button>
                   <Button
                     size="sm"
@@ -1003,7 +999,7 @@ export function CurationView() {
                     disabled={submitting}
                     onClick={applyStageAll}
                   >
-                    全待删 <Kbd className="ml-1">D</Kbd>
+                    全待删 <Kbd>D</Kbd>
                   </Button>
                   <Button
                     size="sm"
@@ -1011,7 +1007,7 @@ export function CurationView() {
                     disabled={submitting}
                     onClick={resetToAiRecommended}
                   >
-                    恢复 AI 推荐 <Kbd className="ml-1">R</Kbd>
+                    恢复 AI 推荐 <Kbd>R</Kbd>
                   </Button>
                   <span className="hidden text-basalt-xs text-basalt-muted-foreground xl:inline">
                     数字键 <Kbd>1</Kbd>–<Kbd>9</Kbd> 多选保留 · <Kbd>←</Kbd>/<Kbd>→</Kbd> 切帧 ·{" "}
@@ -1019,10 +1015,14 @@ export function CurationView() {
                   </span>
                 </div>
 
-                <Button loading={submitting} onClick={() => void confirmCurrentCluster()}>
-                  <Check aria-hidden="true" className="mr-1.5 size-4" />
+                <Button
+                  loading={submitting}
+                  onClick={() => void confirmCurrentCluster()}
+                  className="max-w-full"
+                >
+                  <Check aria-hidden="true" />
                   确认本组（保留 {plannedKeepCount} · 待删 {plannedStageCount}）
-                  <Kbd className="ml-2">↵</Kbd>
+                  <Kbd className="hidden sm:inline-flex">↵</Kbd>
                 </Button>
               </LayerCard.Footer>
             </LayerCard>

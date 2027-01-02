@@ -1753,6 +1753,7 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
 
+    await view.findByText("待清理 1");
     fireEvent.click(await view.findByText("一键同步"));
     // P3-2: Summary strictly distinguishes humanStagedDeleteCount (2) from AI-only staged (8)!
     await view.findByText("待删队列 2");
@@ -2729,7 +2730,13 @@ describe("OrganizeDayView single-screen AI workbench", () => {
       </MemoryRouter>,
     );
     try {
-      fireEvent.click(await view907.findByText("一键同步"));
+      const syncBtn907 = (await view907.findByRole("button", {
+        name: /一键同步/,
+      })) as HTMLButtonElement;
+      await waitFor(() => {
+        expect(syncBtn907.disabled).toBe(false);
+      });
+      fireEvent.click(syncBtn907);
       fireEvent.click(await view907.findByText("立即删除（3）"));
       await waitFor(() => {
         expect(resolveDelayed907).not.toBeNull();

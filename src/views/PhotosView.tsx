@@ -63,7 +63,7 @@ function DayDividerStoryStrip({
 
   return (
     <div className="space-y-basalt-space-lg">
-      <div className="flex flex-wrap items-center justify-between gap-x-basalt-layout-sm gap-y-basalt-space-md">
+      <div className="flex flex-wrap items-center justify-between gap-x-basalt-layout-sm gap-y-basalt-space-lg">
         <div className="flex min-w-0 flex-wrap items-center gap-x-basalt-space-lg gap-y-basalt-space-sm">
           <h2 className="font-basalt-display text-basalt-lg font-semibold tracking-tight text-basalt-foreground">
             {group.heading}
@@ -84,18 +84,18 @@ function DayDividerStoryStrip({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-basalt-space-md">
+        <div className="flex shrink-0 flex-wrap items-center gap-basalt-space-lg">
           {cloudDay ? (
             <Button asChild size="sm" variant="ghost">
               <Link to={`/day/${group.dayKey}`}>
-                <BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
+                <BookOpen aria-hidden="true" />
                 单日剧场
               </Link>
             </Button>
           ) : null}
           <Button asChild size="sm" variant={hasStory ? "secondary" : "default"}>
             <Link to={`/organize/${group.dayKey}`}>
-              <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+              <WandSparkles aria-hidden="true" />
               {hasStory ? "编辑故事" : "AI 整理"}
             </Link>
           </Button>
@@ -105,10 +105,10 @@ function DayDividerStoryStrip({
       {hasStory && cloudDay ? (
         <LayerCard
           padding="sm"
-          className="flex flex-col gap-basalt-space-md sm:flex-row sm:items-start sm:justify-between"
+          className="flex flex-col gap-basalt-space-lg sm:flex-row sm:items-start sm:justify-between"
         >
           <div className="min-w-0 flex-1 space-y-basalt-space-sm">
-            <div className="flex flex-wrap items-center gap-basalt-space-md">
+            <div className="flex flex-wrap items-center gap-basalt-space-lg">
               <Link
                 to={`/day/${group.dayKey}`}
                 className="text-basalt-base font-semibold text-basalt-foreground transition-colors hover:text-basalt-primary"
@@ -139,20 +139,20 @@ function DayDividerStoryStrip({
           </div>
         </LayerCard>
       ) : cloudStatus === "error" ? (
-        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-danger/50 bg-basalt-danger/5 px-basalt-card py-basalt-space-md">
+        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-danger/50 bg-basalt-danger/5 px-basalt-card py-basalt-space-lg">
           <span className="text-basalt-xs text-basalt-danger">云端状态查询失败</span>
           <Button size="sm" variant="ghost" onClick={onRetryCloudDay}>
             重试
           </Button>
         </div>
       ) : cloudStatus === "loading" ? (
-        <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-dashed border-basalt-border/60 bg-basalt-muted/20 px-basalt-card py-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
+        <div className="flex items-center gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/60 bg-basalt-muted/20 px-basalt-card py-basalt-space-lg text-basalt-xs text-basalt-muted-foreground">
           <Spinner size="sm" />
           <span>加载中</span>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/80 bg-basalt-muted/25 px-basalt-card py-basalt-space-md">
-          <span className="inline-flex items-center gap-1.5 text-basalt-xs text-basalt-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg rounded-basalt-md border border-dashed border-basalt-border/80 bg-basalt-muted/25 px-basalt-card py-basalt-space-lg">
+          <span className="inline-flex items-center gap-2 text-basalt-xs text-basalt-muted-foreground">
             <WandSparkles aria-hidden="true" className="size-3.5" />
             {bridgeOnline ? "未整理" : "未归档"}
           </span>
@@ -399,7 +399,7 @@ export function PhotosView() {
       const useBridgeLightbox = bridgeFeed.active && !isCloudOnlyGroup;
       const badges = photo.isFavorite ? (
         <Badge tone="danger" variant="soft">
-          <Heart aria-hidden="true" className="mr-0.5 size-3" />
+          <Heart aria-hidden="true" className="mr-1 size-3" />
           收藏
         </Badge>
       ) : null;
@@ -462,9 +462,9 @@ export function PhotosView() {
           title="照片瀑布流"
           description={statusSummary}
           actions={
-            <div className="flex flex-wrap items-center gap-basalt-space-md">
+            <div className="flex flex-wrap items-center gap-basalt-space-lg">
               {anchorDay ? (
-                <div className="flex items-center gap-1 rounded-basalt-md border border-basalt-primary/40 bg-basalt-primary/10 py-0.5 pr-1 pl-2.5 text-basalt-xs font-medium text-basalt-foreground">
+                <div className="flex items-center gap-1 rounded-basalt-md border border-basalt-primary/40 bg-basalt-primary/10 py-1 pr-1 pl-3 text-basalt-xs font-medium text-basalt-foreground">
                   <Calendar aria-hidden="true" className="size-3.5 text-basalt-primary" />
                   <span className="font-mono tabular-nums">{anchorDay}</span>
                   <Button
@@ -472,13 +472,12 @@ export function PhotosView() {
                     variant="ghost"
                     aria-label="回到最新照片"
                     onClick={clearAnchorDay}
-                    className="size-5 text-basalt-muted-foreground hover:text-basalt-foreground"
                   >
                     <X aria-hidden="true" className="size-3" />
                   </Button>
                 </div>
               ) : null}
-              <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-basalt-border/70 bg-basalt-card px-3 py-1.5">
+              <div className="flex items-center gap-basalt-space-lg rounded-basalt-md border border-basalt-border/70 bg-basalt-card px-3 py-1">
                 <Switch
                   id="photos-group-by-day"
                   checked={effectiveGroupByDay}
@@ -494,7 +493,7 @@ export function PhotosView() {
               </div>
               <Button asChild size="sm" variant="secondary">
                 <Link to={anchorDay ? `/organize/${anchorDay}` : "/organize"}>
-                  <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
+                  <WandSparkles aria-hidden="true" />
                   每日整理
                 </Link>
               </Button>
@@ -510,8 +509,8 @@ export function PhotosView() {
           }
         />
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
-          <div className="flex items-center gap-basalt-space-md">
+        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
+          <div className="flex items-center gap-basalt-space-lg">
             {anchorDay ? (
               <Button
                 size="sm"
@@ -519,9 +518,9 @@ export function PhotosView() {
                 aria-label={`回到最新照片（当前 ${anchorDay}）`}
                 onClick={clearAnchorDay}
               >
-                <Calendar aria-hidden="true" className="mr-1 size-3.5" />
+                <Calendar aria-hidden="true" />
                 <span className="font-mono">{anchorDay}</span>
-                <X aria-hidden="true" className="ml-1 size-3" />
+                <X aria-hidden="true" />
               </Button>
             ) : (
               <>
@@ -539,10 +538,10 @@ export function PhotosView() {
               </>
             )}
           </div>
-          <div className="flex items-center gap-basalt-space-md">
+          <div className="flex items-center gap-basalt-space-lg">
             <Button asChild size="sm" variant="secondary">
               <Link to={anchorDay ? `/organize/${anchorDay}` : "/organize"}>
-                <WandSparkles aria-hidden="true" className="mr-1 size-3.5" />
+                <WandSparkles aria-hidden="true" />
                 每日整理
               </Link>
             </Button>
@@ -710,7 +709,7 @@ export function PhotosView() {
             </span>
             {photo.isFavorite ? (
               <Badge tone="danger" variant="soft">
-                <Heart aria-hidden="true" className="mr-0.5 size-3" />
+                <Heart aria-hidden="true" className="mr-1 size-3" />
                 收藏
               </Badge>
             ) : null}
@@ -722,10 +721,10 @@ export function PhotosView() {
           </>
         )}
         renderBottomBar={(photo) => (
-          <div className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/15 bg-black/65 px-3 py-1.5 backdrop-blur-xl">
+          <div className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/15 bg-[hsl(0_0%_0%/0.78)] px-3 py-2">
             <Link
               to={`/organize/${photo.dayKey}`}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-white/25"
+              className="inline-flex items-center gap-2 rounded-full bg-[hsl(0_0%_100%/0.15)] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[hsl(0_0%_100%/0.25)]"
             >
               <WandSparkles aria-hidden="true" className="size-3.5" />
               整理这一天
@@ -733,7 +732,7 @@ export function PhotosView() {
             {mergedDaysByKey[photo.dayKey] ? (
               <Link
                 to={`/day/${photo.dayKey}`}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-white/85 transition-colors hover:bg-white/20 hover:text-white"
+                className="inline-flex items-center gap-2 rounded-full bg-[hsl(0_0%_100%/0.1)] px-3 py-1 text-xs font-medium text-white/85 transition-colors hover:bg-[hsl(0_0%_100%/0.2)] hover:text-white"
               >
                 <BookOpen aria-hidden="true" className="size-3.5" />
                 打开当日剧场

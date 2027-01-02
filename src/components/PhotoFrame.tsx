@@ -357,7 +357,7 @@ export function PhotoFrame({
         />
       )}
       {showSourceBadge && !awaitingBridgeSign && activeCandidate ? (
-        <div className="pointer-events-none absolute right-basalt-space-md bottom-basalt-space-md">
+        <div className="pointer-events-none absolute right-basalt-space-lg bottom-basalt-space-lg">
           <Badge tone={badge.tone} variant="soft">
             {badge.label}
           </Badge>

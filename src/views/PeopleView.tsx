@@ -113,19 +113,19 @@ function PersonCard({
             )}
           </div>
 
-          <div className="min-w-0 flex-1 space-y-basalt-space-md">
-            <div className="flex items-center justify-between gap-basalt-space-lg">
+          <div className="min-w-0 flex-1 space-y-basalt-space-lg">
+            <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
               <h3 className="truncate text-basalt-lg font-semibold text-basalt-foreground">
                 {person.effectiveDisplayLabel}
               </h3>
               {!editing ? (
-                <Button size="sm" variant="ghost" onClick={startEdit} className="shrink-0">
-                  <Pencil aria-hidden="true" className="mr-1 size-3.5" />
+                <Button size="sm" variant="ghost" onClick={startEdit}>
+                  <Pencil aria-hidden="true" />
                   编辑昵称
                 </Button>
               ) : null}
             </div>
-            <div className="flex flex-wrap items-center gap-basalt-space-md">
+            <div className="flex flex-wrap items-center gap-basalt-space-lg">
               <Badge tone="neutral" variant="soft">
                 识别角色：{person.roleHint ?? "未设定"}
               </Badge>
@@ -144,9 +144,9 @@ function PersonCard({
 
         {!editing ? (
           samples.length > 0 ? (
-            <div className="grid grid-cols-2 items-start gap-basalt-space-md">
+            <div className="grid grid-cols-2 items-start gap-basalt-space-lg">
               {distributeMiniWaterfallColumns(samples, 2).map((col, colIdx) => (
-                <div key={colIdx} className="flex flex-col gap-basalt-space-md">
+                <div key={colIdx} className="flex min-w-0 flex-col gap-basalt-space-lg">
                   {col.map((photo) => {
                     const ratio = computeMasonryAspectRatio(photo.pixelWidth, photo.pixelHeight);
                     return (
@@ -215,11 +215,11 @@ function PersonCard({
 
             <div className="flex items-center justify-end gap-basalt-space-lg">
               <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>
-                <X aria-hidden="true" className="mr-1 size-3.5" />
+                <X aria-hidden="true" />
                 取消
               </Button>
               <Button size="sm" type="submit" loading={saving}>
-                <Check aria-hidden="true" className="mr-1 size-3.5" />
+                <Check aria-hidden="true" />
                 保存
               </Button>
             </div>

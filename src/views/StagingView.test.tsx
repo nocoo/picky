@@ -521,7 +521,7 @@ describe("StagingView explicit photo_ids, signed Bridge grant, proxy 502/409 pro
       return Response.json({}, { status: 404 });
     }) as unknown as typeof fetch;
 
-    const { findByText, unmount } = render(
+    const { findByText, findByRole, unmount } = render(
       <BridgeSessionProvider>
         <MemoryRouter>
           <StagingView />
@@ -532,7 +532,7 @@ describe("StagingView explicit photo_ids, signed Bridge grant, proxy 502/409 pro
     const execBtn = await findByText("立即在当前 Mac 执行");
     fireEvent.click(execBtn);
 
-    const reconcileBtn = await findByText("查询本机结果 / 对账");
+    const reconcileBtn = await findByRole("button", { name: /查询本机结果/ });
     expect(completeCalled).toBe(false);
 
     // 1st reconcile hits 409 EXECUTION_IN_PROGRESS -> Worker /reconcile MUST NOT be called!
@@ -543,6 +543,9 @@ describe("StagingView explicit photo_ids, signed Bridge grant, proxy 502/409 pro
     expect(reconcileBody).toBeNull();
 
     // 2nd reconcile gets signed proof v3 bound to server reconcileToken -> submits mode: "bridge_verified"!
+    await waitFor(() => {
+      expect((reconcileBtn as HTMLButtonElement).disabled).toBe(false);
+    });
     fireEvent.click(reconcileBtn);
     await waitFor(() => {
       expect(reconcileBody).toEqual({

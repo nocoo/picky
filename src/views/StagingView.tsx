@@ -270,8 +270,8 @@ export function StagingView() {
 
       {/* Primary Execution Card */}
       <LayerCard className="flex flex-col gap-basalt-layout lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0 flex-1 space-y-basalt-space-md">
-          <div className="flex flex-wrap items-center gap-basalt-space-md">
+        <div className="min-w-0 flex-1 space-y-basalt-space-lg">
+          <div className="flex flex-wrap items-center gap-basalt-space-lg">
             <h2 className="text-basalt-base font-semibold text-basalt-foreground">
               {canExecuteSelectedLibraryLocally
                 ? "批量移入最近删除"
@@ -291,6 +291,7 @@ export function StagingView() {
               value={activeLibraryId}
               onValueChange={setSelectedLibraryId}
               options={libraryOptions}
+              className="max-w-full"
             />
           ) : null}
           <p className="text-basalt-xs tabular-nums text-basalt-muted-foreground">
@@ -314,7 +315,7 @@ export function StagingView() {
             loading={busyAction === "restore-all"}
             onClick={() => void restoreAllUnassigned()}
           >
-            <RotateCcw aria-hidden="true" className="mr-1.5 size-3.5" />
+            <RotateCcw aria-hidden="true" />
             全部保留
           </Button>
 
@@ -326,7 +327,7 @@ export function StagingView() {
                 loading={busyAction === "execute-now"}
                 onClick={openConfirmDialog}
               >
-                <Trash2 aria-hidden="true" className="mr-1.5 size-4" />
+                <Trash2 aria-hidden="true" />
                 移入最近删除 ({nextBatchCount})
               </Button>
               <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
@@ -360,7 +361,7 @@ export function StagingView() {
               loading={busyAction === "queue-cloud"}
               onClick={() => void queueForMacLater([...nextBatchPhotoIds])}
             >
-              <Cloud aria-hidden="true" className="mr-1.5 size-4" />
+              <Cloud aria-hidden="true" />
               创建云端待删任务 ({nextBatchCount})
             </Button>
           )}
@@ -408,7 +409,7 @@ export function StagingView() {
                   </div>
 
                   {job.status === "queued" ? (
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <Button
                         size="sm"
                         variant="ghost"
@@ -416,7 +417,7 @@ export function StagingView() {
                         loading={busyAction === `cancel:${job.id}`}
                         onClick={() => void cancelQueuedJob(job.id)}
                       >
-                        <X aria-hidden="true" className="mr-1 size-3.5" />
+                        <X aria-hidden="true" />
                         取消排队
                       </Button>
                       {canExecuteJobLocally(job) ? (
@@ -427,7 +428,7 @@ export function StagingView() {
                           loading={busyAction === `execute:${job.id}`}
                           onClick={() => void executeQueuedJobNow(job)}
                         >
-                          <Play aria-hidden="true" className="mr-1 size-3.5" />
+                          <Play aria-hidden="true" />
                           立即在当前 Mac 执行
                         </Button>
                       ) : canExecuteLocally && job.sourceLibraryId ? (
@@ -448,7 +449,7 @@ export function StagingView() {
                           loading={busyAction === `resume:${job.id}`}
                           onClick={() => void resumeClaimedJob(job)}
                         >
-                          <Play aria-hidden="true" className="mr-1 size-3.5" />
+                          <Play aria-hidden="true" />
                           继续本机执行
                         </Button>
                       ) : null}
@@ -460,7 +461,7 @@ export function StagingView() {
                           loading={busyAction === `abort:${job.id}`}
                           onClick={() => void abortClaimedJob(job)}
                         >
-                          <X aria-hidden="true" className="mr-1 size-3.5" />
+                          <X aria-hidden="true" />
                           中止未执行认领
                         </Button>
                       ) : (
@@ -471,7 +472,7 @@ export function StagingView() {
                           loading={busyAction === `reconcile:${job.id}`}
                           onClick={() => void reconcileRunningJob(job)}
                         >
-                          <RefreshCw aria-hidden="true" className="mr-1 size-3.5" />
+                          <RefreshCw aria-hidden="true" />
                           查询本机结果 / 对账
                         </Button>
                       )}
@@ -583,12 +584,12 @@ export function StagingView() {
                           <Button
                             size="sm"
                             variant="secondary"
-                            className="w-full justify-center whitespace-nowrap"
+                            className="w-full"
                             disabled={isLocked || isMissing || busyAction !== null}
                             loading={busyAction === `restore:${photo.localId}`}
                             onClick={() => void restorePhoto(photo)}
                           >
-                            <RotateCcw aria-hidden="true" className="mr-1 size-3.5 shrink-0" />
+                            <RotateCcw aria-hidden="true" />
                             {isLocked ? "请先取消任务" : isMissing ? "资产不可用" : "恢复保留"}
                           </Button>
                         }

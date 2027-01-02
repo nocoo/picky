@@ -10,6 +10,11 @@ import {
   Textarea,
 } from "@nocoo/basalt";
 import { Banner } from "@nocoo/basalt/components/banner";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@nocoo/basalt/components/collapsible";
 import { PageHeader } from "@nocoo/basalt/components/page-header";
 import {
   Select,
@@ -49,7 +54,6 @@ import {
   Sunset,
   Trash2,
   WandSparkles,
-  X,
 } from "@nocoo/basalt/icons";
 import { type SyntheticEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -157,8 +161,8 @@ function DayContextStrip({
 
   return (
     <LayerCard padding="sm" aria-label="当日背景信息" className="space-y-2">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-basalt-xs text-basalt-foreground">
-        <span className="inline-flex items-center gap-1.5 font-medium">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-basalt-xs text-basalt-foreground">
+        <span className="inline-flex items-center gap-2 font-medium">
           <Calendar aria-hidden="true" className="size-3.5 shrink-0 text-basalt-muted-foreground" />
           <span>
             {calendar.weekday} · 农历{calendar.lunarDate}
@@ -167,7 +171,7 @@ function DayContextStrip({
 
         {showSolarTerm ? (
           <Badge tone="warning" variant="soft">
-            <Sparkles aria-hidden="true" className="mr-0.5 size-3" />
+            <Sparkles aria-hidden="true" className="mr-1 size-3" />
             {calendar.solarTerm}
           </Badge>
         ) : null}
@@ -179,7 +183,7 @@ function DayContextStrip({
         ))}
 
         {weather ? (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-2">
             <WeatherGlyph iconKey={weather.iconKey} />
             <span>{weather.condition}</span>
             <span className="font-mono tabular-nums text-basalt-muted-foreground">
@@ -212,13 +216,13 @@ function DayContextStrip({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-basalt-border/50 pt-2 text-basalt-xs">
           <MapPin aria-hidden="true" className="size-3.5 shrink-0 text-basalt-primary" />
           {places.map((stop, idx) => (
-            <span key={stop.id} className="inline-flex items-center gap-1.5">
+            <span key={stop.id} className="inline-flex items-center gap-2">
               {idx > 0 ? (
                 <span aria-hidden="true" className="text-basalt-muted-foreground/70">
                   →
                 </span>
               ) : null}
-              <span className="inline-flex items-center gap-1 rounded-basalt-sm bg-basalt-muted/50 px-2 py-0.5 text-basalt-foreground">
+              <span className="inline-flex items-center gap-1 rounded-basalt-sm bg-basalt-muted/50 px-2 py-1 text-basalt-foreground">
                 <span className="font-mono tabular-nums text-basalt-muted-foreground">
                   {formatTimeOfDay(stop.firstTs, stop.tzOffsetSec ?? timezoneOffsetSec)}
                 </span>
@@ -231,7 +235,7 @@ function DayContextStrip({
           ))}
         </div>
       ) : hasPhotos && gpsPhotoCount === 0 ? (
-        <div className="flex items-center gap-1.5 border-t border-basalt-border/50 pt-2 text-basalt-xs text-basalt-muted-foreground">
+        <div className="flex items-center gap-2 border-t border-basalt-border/50 pt-2 text-basalt-xs text-basalt-muted-foreground">
           <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
           <span>无 GPS 定位</span>
         </div>
@@ -337,15 +341,15 @@ function OrganizePhotoTile({
         <div className="pointer-events-none absolute top-2 left-2 flex flex-wrap items-center gap-1">
           {isDelete ? (
             <Badge tone="danger" variant="solid">
-              <Trash2 aria-hidden="true" className="mr-0.5 size-3" />
+              <Trash2 aria-hidden="true" className="mr-1 size-3" />
               待清理
             </Badge>
           ) : isProtected ? (
             <Badge tone="info" variant="soft">
               {photo.isFavorite ? (
-                <Heart aria-hidden="true" className="mr-0.5 size-3" />
+                <Heart aria-hidden="true" className="mr-1 size-3" />
               ) : (
-                <Shield aria-hidden="true" className="mr-0.5 size-3" />
+                <Shield aria-hidden="true" className="mr-1 size-3" />
               )}
               {photo.isFavorite
                 ? "收藏保护"
@@ -355,12 +359,12 @@ function OrganizePhotoTile({
             </Badge>
           ) : isRescued ? (
             <Badge tone="success" variant="solid">
-              <Check aria-hidden="true" className="mr-0.5 size-3" />
+              <Check aria-hidden="true" className="mr-1 size-3" />
               已勾回
             </Badge>
           ) : (
             <Badge tone="success" variant="soft">
-              <Check aria-hidden="true" className="mr-0.5 size-3" />
+              <Check aria-hidden="true" className="mr-1 size-3" />
               保留
             </Badge>
           )}
@@ -371,7 +375,7 @@ function OrganizePhotoTile({
           <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1">
             {isBurstWinner ? (
               <Badge tone="warning" variant="solid">
-                <Star aria-hidden="true" className="mr-0.5 size-3" />
+                <Star aria-hidden="true" className="mr-1 size-3" />
                 推荐
               </Badge>
             ) : isBurstAlt ? (
@@ -380,7 +384,7 @@ function OrganizePhotoTile({
               </Badge>
             ) : null}
             {burstPosition ? (
-              <span className="rounded-basalt-sm bg-basalt-foreground/75 px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums text-basalt-background">
+              <span className="rounded-basalt-sm bg-basalt-foreground/75 px-2 py-1 font-mono text-basalt-xs leading-none tabular-nums text-basalt-background">
                 {burstPosition}
               </span>
             ) : null}
@@ -389,7 +393,7 @@ function OrganizePhotoTile({
 
         {/* Bottom-right hover toggle hint */}
         {!isProtected && !disabled ? (
-          <div className="pointer-events-none absolute right-2 bottom-2 rounded-basalt-sm bg-basalt-foreground/80 px-2 py-0.5 text-basalt-xs font-medium text-basalt-background opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="pointer-events-none absolute right-2 bottom-2 rounded-basalt-sm bg-basalt-foreground/80 px-2 py-1 text-basalt-xs font-medium text-basalt-background opacity-0 transition-opacity group-hover:opacity-100">
             {isDelete ? "点击保留" : "点击标删"}
           </div>
         ) : null}
@@ -409,11 +413,11 @@ function OrganizePhotoTile({
       </button>
 
       {/* Compact metadata, resolved place & AI reason footer */}
-      <div className="space-y-1 px-2.5 py-2">
+      <div className="space-y-1 px-3 py-2">
         <div className="flex items-center justify-between gap-2 text-basalt-xs text-basalt-muted-foreground">
           <span className="shrink-0 font-mono tabular-nums">{timeStr}</span>
           {placeLabel ? (
-            <span title={placeLabel} className="inline-flex min-w-0 items-center gap-0.5 truncate">
+            <span title={placeLabel} className="inline-flex min-w-0 items-center gap-1 truncate">
               <MapPin aria-hidden="true" className="size-3 shrink-0 text-basalt-primary/80" />
               <span className="truncate">{placeLabel}</span>
             </span>
@@ -514,11 +518,11 @@ function BurstClusterSection({
     <section
       aria-label={`连拍组 #${burstIndex}${segmentSuffix}`}
       data-burst-cluster-id={cluster.id}
-      className="space-y-basalt-space-md rounded-basalt-lg border border-basalt-primary/35 bg-basalt-primary/[0.025] p-basalt-card"
+      className="space-y-basalt-space-lg rounded-basalt-lg border border-basalt-primary/35 bg-basalt-primary/[0.025] p-basalt-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
+      <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-basalt-sm font-semibold text-basalt-foreground">
+          <span className="inline-flex items-center gap-2 text-basalt-sm font-semibold text-basalt-foreground">
             <Layers aria-hidden="true" className="size-4 text-basalt-primary" />
             {baseTitle}
             {segmentSuffix}
@@ -538,7 +542,7 @@ function BurstClusterSection({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {cluster.winnerPhotoId ? (
             <Button
               size="sm"
@@ -546,7 +550,7 @@ function BurstClusterSection({
               disabled={disabled}
               onClick={() => onKeepWinner(cluster.id)}
             >
-              <Star aria-hidden="true" className="mr-1 size-3.5" />
+              <Star aria-hidden="true" />
               仅留推荐
             </Button>
           ) : null}
@@ -556,7 +560,7 @@ function BurstClusterSection({
             disabled={disabled || deleteCount === 0}
             onClick={() => onKeepAll(cluster.id)}
           >
-            <Check aria-hidden="true" className="mr-1 size-3.5" />
+            <Check aria-hidden="true" />
             全留
           </Button>
           <Button
@@ -565,7 +569,7 @@ function BurstClusterSection({
             disabled={disabled || !hasDeletable}
             onClick={() => onDeleteAll(cluster.id)}
           >
-            <Trash2 aria-hidden="true" className="mr-1 size-3.5" />
+            <Trash2 aria-hidden="true" />
             全删
           </Button>
         </div>
@@ -822,8 +826,8 @@ export function OrganizeDayView() {
         <PageHeader
           title={org.activeDayKey ? `每日整理 · ${formatDayHeading(org.activeDayKey)}` : "每日整理"}
           actions={
-            <div className="flex flex-wrap items-center gap-basalt-space-md">
-              <div className="flex items-center gap-basalt-space-md rounded-basalt-md border border-basalt-border/70 bg-basalt-card px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-basalt-space-lg">
+              <div className="flex items-center gap-basalt-space-lg rounded-basalt-md border border-basalt-border/70 bg-basalt-card px-3 py-1">
                 <Switch
                   id="organize-auto-start"
                   checked={org.autoStart}
@@ -842,6 +846,7 @@ export function OrganizeDayView() {
                 value={org.storyModel}
                 onValueChange={(val) => org.setStoryModel(val as StoryModelId)}
                 options={COMPACT_MODEL_OPTIONS}
+                className="max-w-full"
               />
               <Button
                 size="sm"
@@ -854,19 +859,15 @@ export function OrganizeDayView() {
                 }
                 onClick={org.startAiAnalysis}
               >
-                {org.analyzing ? (
-                  <Spinner size="sm" className="mr-1.5" />
-                ) : (
-                  <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
-                )}
+                {org.analyzing ? <Spinner size="sm" /> : <WandSparkles aria-hidden="true" />}
                 {org.analysis || org.hasExistingStory ? "重跑 AI" : "AI 分析"}
               </Button>
             </div>
           }
         />
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-basalt-space-md">
-          <div className="flex items-center gap-basalt-space-md">
+        <div className="flex flex-wrap items-center justify-between gap-basalt-space-lg">
+          <div className="flex items-center gap-basalt-space-lg">
             <Switch
               id="organize-auto-start-mobile"
               checked={org.autoStart}
@@ -887,11 +888,7 @@ export function OrganizeDayView() {
             }
             onClick={org.startAiAnalysis}
           >
-            {org.analyzing ? (
-              <Spinner size="sm" className="mr-1.5" />
-            ) : (
-              <WandSparkles aria-hidden="true" className="mr-1.5 size-3.5" />
-            )}
+            {org.analyzing ? <Spinner size="sm" /> : <WandSparkles aria-hidden="true" />}
             {org.analysis || org.hasExistingStory ? "重跑 AI" : "AI 分析"}
           </Button>
         </div>
@@ -902,18 +899,18 @@ export function OrganizeDayView() {
         padding="sm"
         className="flex flex-wrap items-center justify-between gap-basalt-space-lg"
       >
-        <div className="flex flex-wrap items-center gap-basalt-space-md">
+        <div className="flex min-w-0 flex-wrap items-center gap-basalt-space-lg">
           <Button
             size="sm"
             variant="outline"
             disabled={!org.newerDayKey || org.committing || org.deletingNow}
             onClick={() => org.newerDayKey && goToDay(org.newerDayKey)}
           >
-            <ChevronLeft aria-hidden="true" className="mr-1 size-3.5" />
+            <ChevronLeft aria-hidden="true" />
             较新一天
           </Button>
-          <div className="flex items-center gap-basalt-space-md">
-            <Calendar aria-hidden="true" className="size-4 text-basalt-muted-foreground" />
+          <div className="flex min-w-0 max-w-full items-center gap-basalt-space-lg">
+            <Calendar aria-hidden="true" className="size-4 shrink-0 text-basalt-muted-foreground" />
             <Select
               disabled={org.committing || org.deletingNow}
               value={org.activeDayKey ?? ""}
@@ -922,7 +919,7 @@ export function OrganizeDayView() {
               <SelectTrigger
                 size="sm"
                 aria-label="选择整理日期"
-                className="min-w-52 font-mono tabular-nums"
+                className="min-w-0 max-w-full font-mono tabular-nums sm:min-w-52"
               >
                 <SelectValue placeholder="选择日期" />
               </SelectTrigger>
@@ -961,7 +958,7 @@ export function OrganizeDayView() {
             onClick={() => org.olderDayKey && goToDay(org.olderDayKey)}
           >
             较早一天
-            <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+            <ChevronRight aria-hidden="true" />
           </Button>
           {org.calendarHasMore ? (
             <Button
@@ -970,13 +967,13 @@ export function OrganizeDayView() {
               disabled={org.calendarLoadingMore}
               onClick={() => void org.loadMoreCalendarDays()}
             >
-              {org.calendarLoadingMore ? <Spinner size="sm" className="mr-1" /> : null}
+              {org.calendarLoadingMore ? <Spinner size="sm" /> : null}
               更多日期
             </Button>
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-basalt-space-md text-basalt-xs text-basalt-muted-foreground">
+        <div className="flex flex-wrap items-center gap-basalt-space-lg text-basalt-xs text-basalt-muted-foreground">
           {(() => {
             const activeStatus = resolveCalendarDayStatus(
               Math.max(org.photos.length, 1),
@@ -1053,8 +1050,8 @@ export function OrganizeDayView() {
       ) : null}
 
       {org.analyzing ? (
-        <LayerCard padding="sm" className="border-basalt-primary/40 bg-basalt-primary/5">
-          <div className="flex items-center gap-basalt-space-md text-basalt-sm text-basalt-foreground">
+        <LayerCard padding="sm">
+          <div className="flex items-center gap-basalt-space-lg text-basalt-sm text-basalt-foreground">
             <Spinner size="sm" />
             <span className="font-medium">
               AI 分析中 · {org.photos.length} 张 · {activeModelMeta?.label ?? org.storyModel}
@@ -1092,9 +1089,9 @@ export function OrganizeDayView() {
           <div className="min-w-0 space-y-basalt-layout">
             <LayerCard
               padding="sm"
-              className="flex flex-wrap items-center justify-between gap-basalt-space-md"
+              className="flex flex-wrap items-center justify-between gap-basalt-space-lg"
             >
-              <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 tabular-nums">
                 <Button
                   size="sm"
                   variant={filter === "all" ? "default" : "ghost"}
@@ -1108,7 +1105,7 @@ export function OrganizeDayView() {
                     variant={filter === "burst" ? "secondary" : "ghost"}
                     onClick={() => selectFilter("burst")}
                   >
-                    <Layers aria-hidden="true" className="mr-1 size-3.5" />
+                    <Layers aria-hidden="true" />
                     连拍组 {org.burstClusters.length}
                   </Button>
                 ) : null}
@@ -1136,7 +1133,7 @@ export function OrganizeDayView() {
               </div>
 
               {/* P3-3: Keep toolbar action count invariant across decision toggles so height never shifts */}
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-2">
                 {org.analysis ? (
                   <Button
                     size="sm"
@@ -1144,7 +1141,7 @@ export function OrganizeDayView() {
                     disabled={org.dayBusy}
                     onClick={org.applyAiRecommendations}
                   >
-                    <RotateCcw aria-hidden="true" className="mr-1 size-3.5" />
+                    <RotateCcw aria-hidden="true" />
                     恢复 AI 推荐
                   </Button>
                 ) : null}
@@ -1154,7 +1151,7 @@ export function OrganizeDayView() {
                   disabled={org.dayBusy || org.summaryCounts.deleteCount === 0}
                   onClick={org.keepAllPhotos}
                 >
-                  <Check aria-hidden="true" className="mr-1 size-3.5" />
+                  <Check aria-hidden="true" />
                   全部保留
                 </Button>
               </div>
@@ -1282,18 +1279,11 @@ export function OrganizeDayView() {
           {/* Right Sticky Panel: Post-Commit Status + Story Editor + Cloud Sync One-Click Commit */}
           {/* P3-2: Keeping commitResult in the right panel guarantees clearing it on first post-commit
               photo toggle NEVER shifts the left photo waterfall vertically on desktop or mobile! */}
-          <aside className="space-y-basalt-layout xl:sticky xl:top-0">
+          <aside className="min-w-0 space-y-basalt-layout xl:sticky xl:top-0">
             {org.commitResult ? (
-              <LayerCard
-                padding="sm"
-                className={
-                  org.commitResult.cloud.triageStatus === "done"
-                    ? "border-basalt-success/50 bg-basalt-success/5"
-                    : "border-basalt-warning/50 bg-basalt-warning/5"
-                }
-              >
-                <div className="space-y-basalt-space-md">
-                  <div className="space-y-1.5">
+              <LayerCard padding="sm">
+                <div className="space-y-basalt-space-lg">
+                  <div className="space-y-2">
                     <div className="flex items-center gap-2 text-basalt-sm font-semibold text-basalt-foreground">
                       <CheckCircle2
                         aria-hidden="true"
@@ -1380,7 +1370,7 @@ export function OrganizeDayView() {
                     ) : null}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     {org.commitResult.pendingDeleteIds.length > 0 ? (
                       <Button
                         size="sm"
@@ -1388,11 +1378,7 @@ export function OrganizeDayView() {
                         disabled={org.dayBusy}
                         onClick={() => void org.executeStagedDeletesNow()}
                       >
-                        {org.deletingNow ? (
-                          <Spinner size="sm" className="mr-1.5" />
-                        ) : (
-                          <Trash2 aria-hidden="true" className="mr-1.5 size-3.5" />
-                        )}
+                        {org.deletingNow ? <Spinner size="sm" /> : <Trash2 aria-hidden="true" />}
                         {org.commitResult.pendingDeleteIds.length > MAX_DELETE_JOB_BATCH_SIZE
                           ? `立即删除（本批 ${MAX_DELETE_JOB_BATCH_SIZE}/${org.commitResult.pendingDeleteIds.length}）`
                           : `立即删除（${org.commitResult.pendingDeleteIds.length}）`}
@@ -1407,7 +1393,7 @@ export function OrganizeDayView() {
                     ) : null}
                     <Button asChild size="sm" variant="secondary">
                       <Link to={`/day/${org.commitResult.dayKey}`}>
-                        <BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
+                        <BookOpen aria-hidden="true" />
                         单日剧场
                       </Link>
                     </Button>
@@ -1420,7 +1406,7 @@ export function OrganizeDayView() {
                         }}
                       >
                         下一天
-                        <ChevronRight aria-hidden="true" className="ml-1 size-3.5" />
+                        <ChevronRight aria-hidden="true" />
                       </Button>
                     ) : null}
                   </div>
@@ -1441,8 +1427,8 @@ export function OrganizeDayView() {
                 </div>
 
                 {/* Live decision counter pills */}
-                <div className="grid grid-cols-3 gap-2 rounded-basalt-md bg-basalt-muted/40 p-2.5 text-center">
-                  <div>
+                <div className="grid grid-cols-3 gap-2 rounded-basalt-md bg-basalt-muted/40 p-3 text-center">
+                  <div className="min-w-0">
                     <div className="font-mono text-basalt-lg font-bold tabular-nums text-basalt-success">
                       {org.summaryCounts.keepCount + org.summaryCounts.protectedCount}
                     </div>
@@ -1451,7 +1437,7 @@ export function OrganizeDayView() {
                       保留
                     </div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-mono text-basalt-lg font-bold tabular-nums text-basalt-danger">
                       {org.summaryCounts.deleteCount}
                     </div>
@@ -1460,7 +1446,7 @@ export function OrganizeDayView() {
                       待删
                     </div>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-mono text-basalt-lg font-bold tabular-nums text-basalt-foreground">
                       {org.summaryCounts.protectedCount}
                     </div>
@@ -1471,7 +1457,7 @@ export function OrganizeDayView() {
                   </div>
                 </div>
 
-                <div className="space-y-basalt-space-md">
+                <div className="space-y-basalt-space-lg">
                   <label
                     htmlFor="organize-story-title"
                     className="block text-basalt-xs font-medium text-basalt-muted-foreground"
@@ -1487,7 +1473,7 @@ export function OrganizeDayView() {
                   />
                 </div>
 
-                <div className="space-y-basalt-space-md">
+                <div className="space-y-basalt-space-lg">
                   <label
                     htmlFor="organize-story-place"
                     className="flex items-center gap-1 text-basalt-xs font-medium text-basalt-muted-foreground"
@@ -1504,7 +1490,7 @@ export function OrganizeDayView() {
                   />
                 </div>
 
-                <div className="space-y-basalt-space-md">
+                <div className="space-y-basalt-space-lg">
                   <label
                     htmlFor="organize-story-body"
                     className="block text-basalt-xs font-medium text-basalt-muted-foreground"
@@ -1522,44 +1508,45 @@ export function OrganizeDayView() {
                 </div>
 
                 {/* Editable Activity & Mood Tags */}
-                <div className="space-y-basalt-space-md">
+                <div className="space-y-basalt-space-lg">
                   <span className="block text-basalt-xs font-medium text-basalt-muted-foreground">
                     标签
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {org.keyActivities.map((tag) => (
-                      <Badge key={`act-${tag}`} tone="neutral" variant="soft" className="gap-1">
+                      <Badge
+                        key={`act-${tag}`}
+                        tone="neutral"
+                        variant="soft"
+                        dismissLabel={`移除活动标签 ${tag}`}
+                        onDismiss={
+                          org.dayBusy
+                            ? undefined
+                            : () => org.setKeyActivities(org.keyActivities.filter((t) => t !== tag))
+                        }
+                      >
                         {tag}
-                        <button
-                          type="button"
-                          disabled={org.dayBusy}
-                          aria-label={`移除活动标签 ${tag}`}
-                          onClick={() =>
-                            org.setKeyActivities(org.keyActivities.filter((t) => t !== tag))
-                          }
-                          className="cursor-pointer opacity-70 hover:opacity-100 disabled:cursor-default disabled:opacity-40"
-                        >
-                          <X aria-hidden="true" className="size-3" />
-                        </button>
                       </Badge>
                     ))}
                     {org.moodTags.map((mood) => (
-                      <Badge key={`mood-${mood}`} tone="info" variant="soft" className="gap-1">
+                      <Badge
+                        key={`mood-${mood}`}
+                        tone="info"
+                        variant="soft"
+                        dismissLabel={`移除氛围标签 ${mood}`}
+                        onDismiss={
+                          org.dayBusy
+                            ? undefined
+                            : () => org.setMoodTags(org.moodTags.filter((m) => m !== mood))
+                        }
+                      >
                         {mood}
-                        <button
-                          type="button"
-                          disabled={org.dayBusy}
-                          aria-label={`移除氛围标签 ${mood}`}
-                          onClick={() => org.setMoodTags(org.moodTags.filter((m) => m !== mood))}
-                          className="cursor-pointer opacity-70 hover:opacity-100 disabled:cursor-default disabled:opacity-40"
-                        >
-                          <X aria-hidden="true" className="size-3" />
-                        </button>
                       </Badge>
                     ))}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <Input
+                      size="sm"
                       aria-label="添加活动标签"
                       disabled={org.dayBusy}
                       value={newTagInput}
@@ -1571,7 +1558,6 @@ export function OrganizeDayView() {
                         }
                       }}
                       placeholder="添加标签..."
-                      className="h-8 text-basalt-xs"
                     />
                     <Button
                       size="icon-sm"
@@ -1587,23 +1573,30 @@ export function OrganizeDayView() {
 
                 {/* Collapsible AI Scene Chapters Preview */}
                 {org.scenes.length > 0 ? (
-                  <div className="space-y-basalt-space-md border-t border-basalt-border/60 pt-basalt-space-lg">
-                    <button
-                      type="button"
-                      onClick={() => setShowScenes((s) => !s)}
-                      className="flex w-full cursor-pointer items-center justify-between text-basalt-xs font-semibold text-basalt-foreground"
-                    >
-                      <span>场景（{org.scenes.length}）</span>
-                      <span className="text-basalt-muted-foreground">
-                        {showScenes ? "收起" : "展开"}
-                      </span>
-                    </button>
-                    {showScenes ? (
+                  <Collapsible
+                    open={showScenes}
+                    onOpenChange={setShowScenes}
+                    className="space-y-basalt-space-lg border-t border-basalt-border/60 pt-basalt-space-lg"
+                  >
+                    <CollapsibleTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        bleed="x"
+                        className="w-full justify-between"
+                      >
+                        <span>场景（{org.scenes.length}）</span>
+                        <span className="text-basalt-muted-foreground">
+                          {showScenes ? "收起" : "展开"}
+                        </span>
+                      </Button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent unstyled>
                       <div className="space-y-2">
                         {org.scenes.map((scene) => (
                           <div
                             key={scene.id}
-                            className="rounded-basalt-sm bg-basalt-muted/35 px-2.5 py-2 text-basalt-xs"
+                            className="rounded-basalt-sm bg-basalt-muted/35 px-3 py-2 text-basalt-xs"
                           >
                             <div className="flex items-center justify-between gap-2 font-medium text-basalt-foreground">
                               <span className="truncate">{scene.title}</span>
@@ -1619,12 +1612,12 @@ export function OrganizeDayView() {
                           </div>
                         ))}
                       </div>
-                    ) : null}
-                  </div>
+                    </CollapsibleContent>
+                  </Collapsible>
                 ) : null}
 
                 {/* Sync policy selector */}
-                <div className="space-y-basalt-space-md border-t border-basalt-border/60 pt-basalt-space-lg">
+                <div className="space-y-basalt-space-lg border-t border-basalt-border/60 pt-basalt-space-lg">
                   <span className="block text-basalt-xs font-medium text-basalt-muted-foreground">
                     同步策略
                   </span>
@@ -1634,6 +1627,7 @@ export function OrganizeDayView() {
                     value={org.syncPolicy}
                     onValueChange={(val) => org.setSyncPolicy(val as OrganizeSyncPolicyChoice)}
                     options={SYNC_POLICY_OPTIONS}
+                    className="max-w-full"
                   />
                 </div>
 
@@ -1661,13 +1655,9 @@ export function OrganizeDayView() {
                     org.dayBusy
                   }
                   onClick={() => void org.commitDay()}
-                  className="w-full justify-center"
+                  className="w-full"
                 >
-                  {org.committing ? (
-                    <Spinner size="sm" className="mr-1.5" />
-                  ) : (
-                    <CloudUpload aria-hidden="true" className="mr-1.5 size-4" />
-                  )}
+                  {org.committing ? <Spinner size="sm" /> : <CloudUpload aria-hidden="true" />}
                   {org.committing ? "同步中..." : org.userEdited ? "保存并同步" : "一键同步"}
                 </Button>
               </LayerCard.Body>
@@ -1714,22 +1704,22 @@ export function OrganizeDayView() {
                 · {photo.pixelWidth}×{photo.pixelHeight}
               </span>
               {place ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-white/90">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[hsl(0_0%_100%/0.12)] px-2 py-1 text-white/90">
                   <MapPin aria-hidden="true" className="size-3 text-basalt-primary" />
                   {place}
                 </span>
               ) : null}
               {isDelete ? (
                 <Badge tone="danger" variant="solid">
-                  <Trash2 aria-hidden="true" className="mr-0.5 size-3" />
+                  <Trash2 aria-hidden="true" className="mr-1 size-3" />
                   待清理
                 </Badge>
               ) : isProtected ? (
                 <Badge tone="info" variant="soft">
                   {photo.isFavorite ? (
-                    <Heart aria-hidden="true" className="mr-0.5 size-3" />
+                    <Heart aria-hidden="true" className="mr-1 size-3" />
                   ) : (
-                    <Shield aria-hidden="true" className="mr-0.5 size-3" />
+                    <Shield aria-hidden="true" className="mr-1 size-3" />
                   )}
                   {photo.isFavorite
                     ? "收藏保护"
@@ -1739,24 +1729,24 @@ export function OrganizeDayView() {
                 </Badge>
               ) : isRescued ? (
                 <Badge tone="success" variant="solid">
-                  <Check aria-hidden="true" className="mr-0.5 size-3" />
+                  <Check aria-hidden="true" className="mr-1 size-3" />
                   已勾回
                 </Badge>
               ) : (
                 <Badge tone="success" variant="soft">
-                  <Check aria-hidden="true" className="mr-0.5 size-3" />
+                  <Check aria-hidden="true" className="mr-1 size-3" />
                   保留
                 </Badge>
               )}
               {burst ? (
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-white/10 px-2 py-0.5 font-mono tabular-nums text-white/90">
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-[hsl(0_0%_100%/0.12)] px-2 py-1 font-mono tabular-nums text-white/90">
                   <Layers aria-hidden="true" className="size-3 shrink-0 text-basalt-primary" />
                   连拍 #{burst.burstIndex} · {burst.position}/{burst.total}
                 </span>
               ) : null}
               {isBurstWinner ? (
                 <Badge tone="warning" variant="solid">
-                  <Star aria-hidden="true" className="mr-0.5 size-3" />
+                  <Star aria-hidden="true" className="mr-1 size-3" />
                   推荐
                 </Badge>
               ) : isBurstAlt ? (
@@ -1795,7 +1785,7 @@ export function OrganizeDayView() {
               {verdict?.reason ? (
                 <p
                   className={`max-w-3xl truncate text-center text-xs ${
-                    isDelete ? "text-red-300" : "text-white/75"
+                    isDelete ? "text-basalt-danger" : "text-white/75"
                   }`}
                 >
                   {formatCategoryLabel(verdict.effectiveCategory)} · {verdict.reason}
@@ -1804,7 +1794,7 @@ export function OrganizeDayView() {
 
               <div
                 aria-label="预览筛选操作"
-                className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-full border border-white/15 bg-black/75 px-2.5 py-1.5 shadow-2xl backdrop-blur-xl [scrollbar-width:none] sm:flex-wrap sm:justify-center [&::-webkit-scrollbar]:hidden"
+                className="flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto rounded-full border border-white/15 bg-[hsl(0_0%_0%/0.82)] px-3 py-2 shadow-basalt-modal [scrollbar-width:none] sm:flex-wrap sm:justify-center [&::-webkit-scrollbar]:hidden"
               >
                 {/* Single-photo keep / delete triage */}
                 {!isProtected ? (
@@ -1814,15 +1804,15 @@ export function OrganizeDayView() {
                       disabled={org.dayBusy}
                       aria-pressed={!isDelete}
                       onClick={() => org.setPhotoDecision(photo.localId, "keep")}
-                      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                      className={`inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
                         !isDelete
-                          ? "bg-emerald-500 text-black shadow-sm"
-                          : "bg-white/10 text-white/90 hover:bg-white/20"
+                          ? "bg-basalt-success-solid text-basalt-success-solid-foreground shadow-basalt-solid"
+                          : "bg-[hsl(0_0%_100%/0.12)] text-white/90 hover:bg-[hsl(0_0%_100%/0.22)]"
                       }`}
                     >
                       <Check aria-hidden="true" className="size-3.5" />
                       <span>保留</span>
-                      <Kbd className="border-current/25 bg-black/15 text-[10px] text-current">
+                      <Kbd className="border-current/25 bg-[hsl(0_0%_0%/0.2)] text-basalt-xs text-current">
                         K
                       </Kbd>
                     </button>
@@ -1831,21 +1821,21 @@ export function OrganizeDayView() {
                       disabled={org.dayBusy}
                       aria-pressed={isDelete}
                       onClick={() => org.setPhotoDecision(photo.localId, "stage_delete")}
-                      className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
+                      className={`inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-45 ${
                         isDelete
-                          ? "bg-red-500 text-white shadow-sm"
-                          : "bg-white/10 text-white/90 hover:bg-red-500/35"
+                          ? "bg-basalt-danger-solid text-basalt-danger-solid-foreground shadow-basalt-solid"
+                          : "bg-[hsl(0_0%_100%/0.12)] text-white/90 hover:bg-basalt-danger-solid/40"
                       }`}
                     >
                       <Trash2 aria-hidden="true" className="size-3.5" />
                       <span>待清理</span>
-                      <Kbd className="border-current/25 bg-black/15 text-[10px] text-current">
+                      <Kbd className="border-current/25 bg-[hsl(0_0%_0%/0.2)] text-basalt-xs text-current">
                         X
                       </Kbd>
                     </button>
                   </>
                 ) : (
-                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-200">
+                  <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-basalt-info-solid/25 px-3 py-1 text-xs font-medium text-white">
                     {photo.isFavorite ? (
                       <Heart aria-hidden="true" className="size-3.5" />
                     ) : (
@@ -1862,8 +1852,11 @@ export function OrganizeDayView() {
                 {/* Burst-group triage buttons preserved inside full-screen preview */}
                 {burst ? (
                   <>
-                    <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
-                    <span className="hidden shrink-0 font-mono text-[11px] tabular-nums text-white/65 sm:inline">
+                    <span
+                      aria-hidden="true"
+                      className="mx-1 h-4 w-px shrink-0 bg-[hsl(0_0%_100%/0.15)]"
+                    />
+                    <span className="hidden shrink-0 font-mono text-basalt-xs tabular-nums text-white/65 sm:inline">
                       本组 留{burstKept}/删{burstDeleted}
                     </span>
                     {burst.cluster.winnerPhotoId ? (
@@ -1871,7 +1864,7 @@ export function OrganizeDayView() {
                         type="button"
                         disabled={org.dayBusy}
                         onClick={() => org.applyBurstKeepWinner(burst.cluster.id)}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-400/30 disabled:cursor-default disabled:opacity-45"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-basalt-warning-solid/25 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-basalt-warning-solid/40 disabled:cursor-default disabled:opacity-45"
                       >
                         <Star aria-hidden="true" className="size-3.5" />
                         <span>仅留推荐</span>
@@ -1881,7 +1874,7 @@ export function OrganizeDayView() {
                       type="button"
                       disabled={org.dayBusy || burstDeleted === 0}
                       onClick={() => org.applyBurstKeepAll(burst.cluster.id)}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 transition-colors hover:bg-white/20 disabled:cursor-default disabled:opacity-40"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[hsl(0_0%_100%/0.12)] px-3 py-1 text-xs font-medium text-white/90 transition-colors hover:bg-[hsl(0_0%_100%/0.22)] disabled:cursor-default disabled:opacity-40"
                     >
                       <Check aria-hidden="true" className="size-3.5" />
                       <span>全留</span>
@@ -1890,7 +1883,7 @@ export function OrganizeDayView() {
                       type="button"
                       disabled={org.dayBusy || !burstHasDeletable}
                       onClick={() => org.applyBurstDeleteAll(burst.cluster.id)}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 transition-colors hover:bg-red-500/35 disabled:cursor-default disabled:opacity-40"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[hsl(0_0%_100%/0.12)] px-3 py-1 text-xs font-medium text-white/90 transition-colors hover:bg-basalt-danger-solid/40 disabled:cursor-default disabled:opacity-40"
                     >
                       <Trash2 aria-hidden="true" className="size-3.5" />
                       <span>全删</span>
@@ -1901,13 +1894,16 @@ export function OrganizeDayView() {
                 {/* Day-level reset triage actions */}
                 {org.analysis || org.summaryCounts.deleteCount > 0 ? (
                   <>
-                    <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-white/15" />
+                    <span
+                      aria-hidden="true"
+                      className="mx-1 h-4 w-px shrink-0 bg-[hsl(0_0%_100%/0.15)]"
+                    />
                     {org.analysis ? (
                       <button
                         type="button"
                         disabled={org.dayBusy}
                         onClick={org.applyAiRecommendations}
-                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-white/75 transition-colors hover:bg-[hsl(0_0%_100%/0.12)] hover:text-white disabled:cursor-default disabled:opacity-40"
                       >
                         <RotateCcw aria-hidden="true" className="size-3.5" />
                         <span>恢复 AI 推荐</span>
@@ -1917,7 +1913,7 @@ export function OrganizeDayView() {
                       type="button"
                       disabled={org.dayBusy || org.summaryCounts.deleteCount === 0}
                       onClick={org.keepAllPhotos}
-                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-white/75 transition-colors hover:bg-white/10 hover:text-white disabled:cursor-default disabled:opacity-40"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-white/75 transition-colors hover:bg-[hsl(0_0%_100%/0.12)] hover:text-white disabled:cursor-default disabled:opacity-40"
                     >
                       <Check aria-hidden="true" className="size-3.5" />
                       <span>全部保留</span>
@@ -1933,18 +1929,18 @@ export function OrganizeDayView() {
           const inActiveBurst = Boolean(activeInspectBurst?.memberIds.has(photo.localId));
           if (isItemActive) {
             return decision === "stage_delete"
-              ? "border-red-400"
+              ? "border-basalt-danger-solid"
               : decision === "protected"
-                ? "border-sky-400"
+                ? "border-basalt-info-solid"
                 : "border-white";
           }
           if (decision === "stage_delete") {
             return inActiveBurst
-              ? "border-red-400/75 opacity-45 ring-1 ring-amber-300/60"
-              : "border-red-400/60 opacity-45";
+              ? "border-basalt-danger-solid/75 opacity-45 ring-1 ring-basalt-warning-solid/60"
+              : "border-basalt-danger-solid/60 opacity-45";
           }
           if (inActiveBurst) {
-            return "border-amber-300/80 opacity-95";
+            return "border-basalt-warning-solid/80 opacity-95";
           }
           return "";
         }}
@@ -1958,16 +1954,16 @@ export function OrganizeDayView() {
                 aria-hidden="true"
                 className={`pointer-events-none absolute inset-x-0 bottom-0 h-1 ${
                   decision === "stage_delete"
-                    ? "bg-red-500"
+                    ? "bg-basalt-danger-solid"
                     : decision === "protected"
-                      ? "bg-sky-400"
-                      : "bg-emerald-400"
+                      ? "bg-basalt-info-solid"
+                      : "bg-basalt-success-solid"
                 }`}
               />
               {isWinner ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full bg-amber-400 text-black"
+                  className="pointer-events-none absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full bg-basalt-warning-solid text-basalt-warning-solid-foreground"
                 >
                   <Star className="size-2.5 fill-current" />
                 </span>

@@ -104,9 +104,9 @@ function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
     return (
       <span
         title="已整理"
-        className="inline-flex size-5 items-center justify-center rounded-full bg-basalt-success-solid text-white shadow-sm"
+        className="inline-flex size-4 items-center justify-center rounded-full bg-basalt-success-solid text-basalt-success-solid-foreground sm:size-5"
       >
-        <CheckCircle2 aria-hidden="true" className="size-3.5" />
+        <CheckCircle2 aria-hidden="true" className="size-3 sm:size-3.5" />
       </span>
     );
   }
@@ -114,7 +114,7 @@ function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
     return (
       <span
         title="进行中"
-        className="inline-flex size-5 items-center justify-center rounded-full bg-basalt-warning-solid text-white shadow-sm"
+        className="inline-flex size-4 items-center justify-center rounded-full bg-basalt-warning-solid text-basalt-warning-solid-foreground sm:size-5"
       >
         <Clock aria-hidden="true" className="size-3" />
       </span>
@@ -123,7 +123,7 @@ function StatusCornerIcon({ status }: { readonly status: CalendarDayStatus }) {
   return (
     <span
       title="待整理"
-      className="inline-flex size-5 items-center justify-center rounded-full bg-black/60 text-white/95 shadow-sm"
+      className="inline-flex size-4 items-center justify-center rounded-full bg-[hsl(0_0%_0%/0.62)] text-white/95 sm:size-5"
     >
       <CircleDashed aria-hidden="true" className="size-3" />
     </span>
@@ -179,7 +179,7 @@ function DayPhotoCollage({
     <div
       data-collage-layout={layout}
       data-collage-count={String(shown.length)}
-      className={`pointer-events-none absolute inset-0 z-0 grid gap-[1.5px] bg-black/55 ${gridClass}`}
+      className={`pointer-events-none absolute inset-0 z-0 grid gap-px bg-[hsl(0_0%_0%/0.55)] ${gridClass}`}
     >
       {shown.map((photo, idx) => {
         const spanClass =
@@ -254,12 +254,12 @@ function MonthCalendarGrid({
   }, [rowCount]);
 
   return (
-    <LayerCard className="flex grow shrink-0 basis-auto flex-col overflow-hidden">
+    <LayerCard padding="none" className="flex grow shrink-0 basis-auto flex-col">
       <div className="grid shrink-0 grid-cols-7 border-b border-basalt-border/70 bg-basalt-muted/30">
         {WEEKDAY_LABELS.map((label) => (
           <div
             key={label}
-            className="py-1.5 text-center text-basalt-xs font-medium text-basalt-muted-foreground sm:py-2"
+            className="min-w-0 py-1 text-center text-basalt-xs font-medium text-basalt-muted-foreground sm:py-2"
           >
             周{label}
           </div>
@@ -283,7 +283,7 @@ function MonthCalendarGrid({
                 key={cell.dayKey}
                 data-calendar-filler="out-of-month"
                 style={OUT_OF_MONTH_PATTERN_STYLE}
-                className="min-h-0 bg-basalt-background/85 p-1.5 sm:p-2"
+                className="min-h-0 min-w-0 bg-basalt-background/85 p-1 sm:p-2"
               >
                 <span className="font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/35">
                   {cell.dayNumber}
@@ -297,7 +297,7 @@ function MonthCalendarGrid({
               <div
                 key={cell.dayKey}
                 data-calendar-day-skeleton="true"
-                className="relative min-h-0 overflow-hidden bg-basalt-card"
+                className="relative min-h-0 min-w-0 overflow-hidden bg-basalt-card"
               >
                 <Skeleton
                   variant="block"
@@ -308,8 +308,8 @@ function MonthCalendarGrid({
                 <span
                   className={
                     cell.isToday
-                      ? "pointer-events-none absolute top-1.5 left-1.5 z-10 inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm md:top-2 md:left-2"
-                      : "pointer-events-none absolute top-1.5 left-1.5 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-basalt-background/80 px-1.5 font-mono text-basalt-xs font-medium tabular-nums text-basalt-muted-foreground/80 md:top-2 md:left-2"
+                      ? "pointer-events-none absolute top-1 left-1 z-10 inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground md:top-2 md:left-2"
+                      : "pointer-events-none absolute top-1 left-1 z-10 inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-basalt-background/80 px-1 font-mono text-basalt-xs font-medium tabular-nums text-basalt-muted-foreground/80 md:top-2 md:left-2"
                   }
                 >
                   {cell.dayNumber}
@@ -328,7 +328,7 @@ function MonthCalendarGrid({
                 data-empty-day-state={motif.kind}
                 data-empty-day-icon={motif.icon}
                 style={EMPTY_CELL_PATTERN_STYLE}
-                className={`relative flex min-h-0 flex-col overflow-hidden p-1.5 md:p-2 ${
+                className={`relative flex min-h-0 min-w-0 flex-col overflow-hidden p-1 md:p-2 ${
                   isFuture ? "bg-basalt-muted/35" : "bg-basalt-muted/55"
                 }`}
               >
@@ -336,8 +336,8 @@ function MonthCalendarGrid({
                   <span
                     className={
                       cell.isToday
-                        ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm"
-                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-basalt-background/75 px-1.5 font-mono text-basalt-xs font-medium tabular-nums text-basalt-muted-foreground/80"
+                        ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground"
+                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-basalt-background/75 px-1 font-mono text-basalt-xs font-medium tabular-nums text-basalt-muted-foreground/80"
                     }
                   >
                     {cell.dayNumber}
@@ -363,14 +363,11 @@ function MonthCalendarGrid({
                           : "border-basalt-border/90 bg-basalt-background/75 text-basalt-muted-foreground/65"
                     }`}
                   >
-                    <EmptyDayGlyph
-                      icon={motif.icon}
-                      className={roomy ? "size-[17px]" : "size-3.5"}
-                    />
+                    <EmptyDayGlyph icon={motif.icon} className={roomy ? "size-4" : "size-3.5"} />
                   </span>
                   {roomy ? (
                     <span
-                      className={`text-[11px] font-medium tracking-wide ${
+                      className={`text-basalt-xs font-medium tracking-wide ${
                         cell.isToday
                           ? "text-basalt-primary/75"
                           : isFuture
@@ -404,7 +401,7 @@ function MonthCalendarGrid({
               key={cell.dayKey}
               to={`/photos?day=${encodeURIComponent(cell.dayKey)}`}
               aria-label={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
-              className="group relative block min-h-0 overflow-hidden bg-basalt-muted/40 hover:ring-2 hover:ring-inset hover:ring-basalt-primary focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
+              className="group relative block min-h-0 min-w-0 overflow-hidden bg-basalt-muted/40 hover:ring-2 hover:ring-inset hover:ring-basalt-primary focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-basalt-ring"
             >
               <DayPhotoCollage
                 photos={collagePhotos}
@@ -417,13 +414,13 @@ function MonthCalendarGrid({
                 className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-b from-black/50 via-transparent to-black/70"
               />
 
-              <div className="relative z-10 flex h-full flex-col justify-between p-1.5 md:p-2">
+              <div className="relative z-10 flex h-full flex-col justify-between p-1 md:p-2">
                 <div className="flex items-start justify-between gap-1">
                   <span
                     className={
                       cell.isToday
-                        ? "inline-flex size-6 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground shadow-sm"
-                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-black/65 px-1.5 font-mono text-basalt-xs font-semibold tabular-nums text-white"
+                        ? "inline-flex size-5 items-center justify-center rounded-full bg-basalt-primary font-mono text-basalt-xs font-bold tabular-nums text-basalt-primary-foreground sm:size-6"
+                        : "inline-flex h-5 min-w-5 items-center justify-center rounded-basalt-sm bg-[hsl(0_0%_0%/0.65)] px-1 font-mono text-basalt-xs font-semibold tabular-nums text-white"
                     }
                   >
                     {cell.dayNumber}
@@ -431,7 +428,7 @@ function MonthCalendarGrid({
                   <StatusCornerIcon status={entry.status} />
                 </div>
 
-                <div className="space-y-0.5">
+                <div className="space-y-1">
                   {entry.storyTitle ? (
                     <p className="hidden truncate text-basalt-xs font-medium text-white drop-shadow-sm md:block">
                       {entry.storyTitle}
@@ -485,25 +482,26 @@ function YearCalendarGrid({
                 : "grid-cols-4";
 
         return (
-          <LayerCard key={m} className="flex flex-col overflow-hidden">
-            <LayerCard.Body className="flex flex-1 flex-col space-y-basalt-space-lg p-3">
+          <LayerCard key={m} className="flex flex-col">
+            <LayerCard.Body className="flex flex-1 flex-col space-y-basalt-space-lg">
               <div className="flex items-center justify-between gap-2">
                 <Button
                   size="sm"
                   variant="ghost"
+                  bleed="start"
                   onClick={() => onSelectMonth(m)}
-                  className="-ml-1.5 h-auto px-1.5 py-0.5 font-basalt-display text-basalt-base font-semibold text-basalt-foreground hover:text-basalt-primary"
+                  className="font-basalt-display font-semibold"
                 >
                   {m} 月
                 </Button>
                 <div className="flex items-center gap-2 font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground">
                   {monthStats.activeDays > 0 ? (
                     <>
-                      <span className="inline-flex items-center gap-0.5 text-basalt-success">
+                      <span className="inline-flex items-center gap-1 text-basalt-success">
                         <CheckCircle2 aria-hidden="true" className="size-3" />
                         {monthStats.doneDays}/{monthStats.activeDays}
                       </span>
-                      <span className="inline-flex items-center gap-0.5">
+                      <span className="inline-flex items-center gap-1">
                         <Image aria-hidden="true" className="size-3" />
                         {monthStats.totalPhotos}
                       </span>
@@ -583,7 +581,7 @@ function YearCalendarGrid({
                       <span className="inline-flex size-7 items-center justify-center rounded-full border border-dashed border-basalt-border/80 bg-basalt-background/70">
                         <EmptyDayGlyph icon={monthMotif.icon} className="size-3.5" />
                       </span>
-                      <span className="text-[11px] font-medium tracking-wide">
+                      <span className="text-basalt-xs font-medium tracking-wide">
                         {isFutureMonth ? "尚未到来" : "本月留白"}
                       </span>
                     </div>
@@ -592,15 +590,17 @@ function YearCalendarGrid({
               )}
 
               <div className="mt-auto space-y-1">
-                <div className="grid grid-cols-7 gap-0.5 text-center text-[11px] text-basalt-muted-foreground/70">
+                <div className="grid grid-cols-7 gap-1 text-center text-basalt-xs text-basalt-muted-foreground/70">
                   {WEEKDAY_LABELS.map((w) => (
-                    <span key={w}>{w}</span>
+                    <span key={w} className="min-w-0">
+                      {w}
+                    </span>
                   ))}
                 </div>
-                <div className="grid grid-cols-7 gap-0.5">
+                <div className="grid grid-cols-7 gap-1">
                   {cells.map((cell) => {
                     if (!cell.inCurrentMonth) {
-                      return <span key={cell.dayKey} className="h-6" />;
+                      return <span key={cell.dayKey} className="h-6 min-w-0" />;
                     }
                     const entry = entries[cell.dayKey];
                     if (!entry || entry.photoCount <= 0) {
@@ -609,8 +609,8 @@ function YearCalendarGrid({
                           key={cell.dayKey}
                           className={
                             cell.isToday
-                              ? "flex h-6 items-center justify-center rounded-basalt-sm ring-1 ring-basalt-primary font-mono text-[11px] tabular-nums text-basalt-primary"
-                              : "flex h-6 items-center justify-center font-mono text-[11px] tabular-nums text-basalt-muted-foreground/45"
+                              ? "flex h-6 min-w-0 items-center justify-center rounded-basalt-sm ring-1 ring-basalt-primary font-mono text-basalt-xs tabular-nums text-basalt-primary"
+                              : "flex h-6 min-w-0 items-center justify-center font-mono text-basalt-xs tabular-nums text-basalt-muted-foreground/45"
                           }
                         >
                           {cell.dayNumber}
@@ -635,7 +635,7 @@ function YearCalendarGrid({
                         to={`/photos?day=${encodeURIComponent(cell.dayKey)}`}
                         title={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
                         aria-label={`${cell.dayKey} · ${entry.photoCount} 张 · ${statusLabel}`}
-                        className={`flex h-6 items-center justify-center rounded-basalt-sm font-mono text-[11px] tabular-nums transition-colors ${toneCls} ${
+                        className={`flex h-6 min-w-0 items-center justify-center rounded-basalt-sm font-mono text-basalt-xs tabular-nums transition-colors ${toneCls} ${
                           cell.isToday ? "ring-1 ring-basalt-primary" : ""
                         }`}
                       >
@@ -658,7 +658,7 @@ export function CalendarView() {
   const cal = useCalendarOverview();
 
   const headerActions = (
-    <div className="flex flex-wrap items-center gap-basalt-space-md">
+    <div className="flex flex-wrap items-center gap-basalt-space-lg">
       <SegmentControl
         appearance="surface"
         aria-label="日历视图切换"
@@ -695,7 +695,7 @@ export function CalendarView() {
         padding="sm"
         className="flex shrink-0 flex-wrap items-center justify-between gap-basalt-space-lg"
       >
-        <div className="flex flex-wrap items-center gap-basalt-space-md">
+        <div className="flex flex-wrap items-center gap-basalt-space-lg">
           <Button
             size="icon-sm"
             variant="outline"
